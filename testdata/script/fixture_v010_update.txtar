@@ -9,8 +9,8 @@
 # it keeps Lima's mmap, still warned of, and only devvm mount-cache none
 # changes it. On macOS, app left strict is on after the update, strict's
 # setting out of its .git/config. app stays legacy, and a test build's
-# DEVVM_LAYOUT=slim builds a slim base but is refused the VM, which stays
-# as it was. web, a --clone VM, is
+# DEVVM_LAYOUT=slim builds a slim base and moves app to it, or puts app
+# back as it was when its new machine fails. web, a --clone VM, is
 # refused before anything changes, so its clone's work stays.
 [!darwin] [!linux] skip 'a fixture for macOS and Linux only'
 env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -99,10 +99,11 @@ exec tar -xOf $STUB_DIR/sync.tar vm
 stdout '^DEVVM_TRANSPARENT_ADDR=''198\.18\.0\.1''$'
 
 # A test build's DEVVM_LAYOUT=slim asks for base in the slim layout, which
-# Lima builds (from slim_archive's made-up archive) but makes no VM of
-# yet: the remake's new machine is refused, naming the VM, and the old
-# one is put back as it was, still legacy. The cloud image's pin and the
-# legacy base stay as they were.
+# Lima builds (from slim_archive's made-up archive), and devvm update
+# moves app to it with the remake. A new machine whose start fails, here
+# making its root and modules disks, is deleted with its disks, and the
+# old one is put back as it was, still legacy. The cloud image's pin and
+# the legacy base stay as they were.
 exec devvm stop
 exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
 cp stdout $WORK/chain
@@ -110,11 +111,16 @@ cp $DATA/images/ubuntu.json $WORK/ubuntu.json
 slim_archive $WORK/archive
 env DEVVM_LAYOUT=slim
 stub_reset
+exec touch $STUB_DIR/disk-import-fails
 ! exec devvm update --force
 stdout '^==> image_ready image=base$'
-stderr '^devvm: image_layout_unbuilt backend=lima layout=slim what=devvm-app-[0-9a-f]{14}$'
+stderr '^devvm: slim_disks_failed vm=devvm-app-[0-9a-f]{14}$'
+stdout '^==> remake_undone vm=devvm-app-[0-9a-f]{14}$'
 stub_calls
-! stdout 'limactl (clone|delete) devvm-app-'
+stdout '^limactl clone --tty=false devvm-img-[0-9a-f]{12} devvm-app-[0-9a-f]{14} .* --set \.additionalDisks = \[\{"name":"devvm-[0-9a-f]{14}-[0-9a-f]{8}-root","format":false,"mount":false\},'
+# Its disk grows from the template's 4 GiB to base's 100.
+stdout '^limactl edit --tty=false devvm-app-[0-9a-f]{14} .*--disk 100'
+stdout '^limactl delete -f devvm-app-[0-9a-f]{14}\nlimactl disk delete --tty=false --force devvm-[0-9a-f]{14}-[0-9a-f]{8}-root devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods$'
 stdout '^limactl rename --tty=false devvm-[0-9a-f]{14}-old devvm-app-[0-9a-f]{14}$'
 exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
 cmp stdout $WORK/chain
@@ -123,3 +129,24 @@ cmp $DATA/images/ubuntu.json $WORK/ubuntu.json
 exec devvm images --json
 stdout '"layout": "legacy"'
 stdout '"layout": "slim"'
+
+# Again, its disks made: app is slim, its home folder kept, its old
+# machine gone, and its next launch makes its disks again and checks its
+# project folder is mounted.
+rm $STUB_DIR/disk-import-fails
+stub_reset
+exec devvm update --force
+! stderr 'refused|failed|remake_undone'
+grep '"layout": "slim"' $APP_dir/vm.json
+stub_calls
+[darwin] stdout '^limactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-root \S+/images/[0-9a-f]{12}/root\.erofs$'
+[darwin] stdout '^limactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods \S+/images/kernels/[0-9a-f]{12}/modules\.erofs$'
+[linux] stdout '^qemu-img create -q -f qcow2 -b \S+/images/[0-9a-f]{12}/root\.erofs -F raw \S+\nlimactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-root '
+[linux] stdout '^qemu-img create -q -f qcow2 -b \S+/images/kernels/[0-9a-f]{12}/modules\.erofs -F raw \S+\nlimactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods '
+stdout '^limactl delete -f devvm-[0-9a-f]{14}-old$'
+exec devvm stop
+stub_reset
+exec devvm
+stub_calls
+stdout '^limactl disk delete --tty=false --force devvm-[0-9a-f]{14}-[0-9a-f]{8}-root devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods\n(qemu-img create .*\n)?limactl disk import '
+stdout 'mountpoint -q'

@@ -12,6 +12,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/backendtest"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/stubtest"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
@@ -46,6 +47,27 @@ func TestConformance(t *testing.T) {
 			s.Boots = true
 			// A start outside Start: limactl's own, on a hostagent of
 			// its own, which lasts.
+			s.Restart = func(ctx context.Context, vm vmname.VM) error {
+				stubs.Write(t, "hostagent", strconv.Itoa(os.Getppid()))
+				for _, args := range [][]string{{"stop", vm.String()}, {"start", "--tty=false", vm.String()}} {
+					if err := l.Runner.Run(ctx, msg.M{}, l.limactl(ctx, args...)); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			return s
+		})
+	})
+	// On a slim base's image: its VMs are slim, their disks made again at
+	// each start.
+	t.Run("slim", func(t *testing.T) {
+		backendtest.Conformance(t, func(t *testing.T) backendtest.Subject {
+			stubs := stubtest.New(t)
+			l, _ := dummyLima(t, sandboxDirs(t), stubtest.ExecRunner{})
+			l.OS = "linux"
+			slimImage(t, l)
+			s := backendtest.Subject{Backend: l, Image: slimKey, Layout: state.SlimLayout, Dir: filepath.Join(l.Dirs.Home, "conformance"), Boots: true}
 			s.Restart = func(ctx context.Context, vm vmname.VM) error {
 				stubs.Write(t, "hostagent", strconv.Itoa(os.Getppid()))
 				for _, args := range [][]string{{"stop", vm.String()}, {"start", "--tty=false", vm.String()}} {

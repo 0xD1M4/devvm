@@ -2,6 +2,8 @@ package lima
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/redact"
 	"github.com/devvmhq/devvm/internal/stubtest"
 )
@@ -162,6 +165,63 @@ func TestLimactlStubContract(t *testing.T) {
 			t.Errorf("after %s, only Lima has\n\t%s\nand only the stub\n\t%s",
 				s.name, strings.Join(onlyR, "\n\t"), strings.Join(onlyS, "\n\t"))
 		}
+	}
+}
+
+// The stub's limactl disk is a contract with real Lima's, as slim VMs use
+// it: an import copies the file, keeping its mode (0444 here) on macOS
+// and not on Linux, and fails
+// on a name that's there; a delete skips a disk that isn't there, and
+// without --force one an instance names, exiting 0; with --force it
+// deletes that one too.
+func TestLimactlStubDiskContract(t *testing.T) {
+	if _, err := exec.LookPath("limactl"); err != nil {
+		t.Skip("limactl isn't on PATH: this test runs real Lima")
+	}
+	var got [2][]string
+	for i, side := range []string{"lima", "stub"} {
+		t.Run(side, func(t *testing.T) {
+			var l *Lima
+			if side == "lima" {
+				l, _ = dummyLima(t, sandboxDirs(t), realRunner{t})
+			} else {
+				stubtest.New(t)
+				l, _ = dummyLima(t, sandboxDirs(t), stubtest.ExecRunner{})
+			}
+			ctx := t.Context()
+			yaml, err := fs.ReadFile(l.Assets, originConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.createFromUbuntu(ctx, dummyBase, yaml, backend.Size{CPUs: 2, MemoryGiB: 3}, "--set", `.additionalDisks = [{"name":"named","format":false,"mount":false}]`); err != nil {
+				t.Fatal(err)
+			}
+			src := filepath.Join(l.Dirs.Home, "src.raw")
+			if err := os.WriteFile(src, make([]byte, 1<<20), 0o444); err != nil { //nolint:gosec // read-only, as devvm keeps a slim base's files
+				t.Fatal(err)
+			}
+			d := slimDisks{l}
+			run := func(args ...string) string {
+				err := l.Runner.Run(ctx, msg.M{}, l.limactl(ctx, args...))
+				var kept []string
+				for _, n := range []string{"named", "loose"} {
+					if fi, err := os.Stat(d.file(n)); err == nil {
+						kept = append(kept, n+" "+fi.Mode().Perm().String())
+					}
+				}
+				return fmt.Sprintf("%s: %v %q", strings.Join(args[:2], " "), err == nil, kept)
+			}
+			got[i] = []string{
+				run("disk", "import", "--tty=false", "named", src),
+				run("disk", "import", "--tty=false", "loose", src),
+				run("disk", "import", "--tty=false", "loose", src),
+				run("disk", "delete", "--tty=false", "named", "loose", "gone"),
+				run("disk", "delete", "--tty=false", "--force", "named"),
+			}
+		})
+	}
+	if !slices.Equal(got[0], got[1]) {
+		t.Errorf("Lima:\n%s\nthe stub:\n%s", strings.Join(got[0], "\n"), strings.Join(got[1], "\n"))
 	}
 }
 

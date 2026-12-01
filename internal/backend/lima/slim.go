@@ -17,9 +17,10 @@ import (
 // instance name. Its recipe's steps make a root in it, run base.sh and the
 // features in a chroot of that root, and leave its files in out/, which
 // devvm takes (backend.Slim); then the build VM goes, and the image's
-// instance is made again from those files: the template as its disk, the
-// kernel and initrd booted directly, with base's key on the kernel's
-// command line. It never starts. Slim layers and VMs aren't made yet.
+// instance is made again from those files, with slim.yaml: the template
+// as its disk, the kernel and initrd booted directly, with base's key on
+// the kernel's command line. It never starts, and its VMs are clones of
+// it (slimvm.go). Slim layers aren't made yet.
 
 // buildable refuses spec in a layout Lima doesn't build: a slim image but
 // a base from Ubuntu (image_layout_unbuilt), which only a test build asks
@@ -84,7 +85,7 @@ func slimSteps(spec backend.ImageSpec, host backend.HostProxy) int {
 
 // remakeSlim, for a slim base (spec's Slim), deletes the build VM inst,
 // stopped, and makes the image's instance under its name from files, with
-// yaml's settings and size, at the template's disk: created is false
+// yaml's settings (slim.yaml) and size, at the template's disk: created is false
 // meanwhile, so a failure's cleanup deletes what's left of it. Nothing
 // for any other image.
 func (l *images) remakeSlim(ctx context.Context, inst vmname.VM, spec backend.ImageSpec, yaml []byte, size backend.Size, files backend.SlimFiles, created *atomic.Bool) error {

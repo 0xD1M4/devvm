@@ -1,0 +1,101 @@
+# A test build's DEVVM_LAYOUT=slim makes a new VM on the slim base
+# (slim_archive's made-up archive): a clone of base's image with an ID and
+# a root and modules disk of its own, its disk grown from the template.
+# Each start makes both disks again from base's root and its kernel
+# bundle's modules, and a launch checks its project folder is mounted.
+# On macOS a VM whose disk has something in its first 1024 bytes doesn't
+# start without a terminal to ask in, naming it. devvm rm deletes its
+# disks with it, and gc --orphans those of a VM deleted outside devvm.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=slim
+mkdir $HOME/src/app
+cd $HOME/src/app
+
+exec devvm --network open
+stdout '^==> image_ready image=base$'
+! stderr 'refused|failed'
+vm_name APP app
+grep '"layout": "slim"' $APP_dir/vm.json
+stub_calls
+stdout '^limactl clone --tty=false devvm-img-[0-9a-f]{12} devvm-app-[0-9a-f]{14} .* --set \.param\.devvm_vm_id="[0-9a-f]{32}" --set \.additionalDisks = \[\{"name":"devvm-[0-9a-f]{14}-[0-9a-f]{8}-root","format":false,"mount":false\},\{"name":"devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods","format":false,"mount":false\}\]$'
+stdout '^limactl edit --tty=false devvm-app-[0-9a-f]{14} .*--disk 100'
+# On macOS each disk is imported from its file, and on Linux from a qcow2
+# overlay of it.
+[darwin] stdout '^limactl disk delete --tty=false --force devvm-[0-9a-f]{14}-([0-9a-f]{8})-root devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods\nlimactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-root \S+/images/[0-9a-f]{12}/root\.erofs\nlimactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods \S+/images/kernels/[0-9a-f]{12}/modules\.erofs\n'
+[linux] stdout '^limactl disk delete --tty=false --force devvm-[0-9a-f]{14}-([0-9a-f]{8})-root devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods\nqemu-img create -q -f qcow2 -b \S+/images/[0-9a-f]{12}/root\.erofs -F raw (\S+/disk\.qcow2)\nlimactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-root \S+/disk\.qcow2\nqemu-img create -q -f qcow2 -b \S+/images/kernels/[0-9a-f]{12}/modules\.erofs -F raw \S+\nlimactl disk import --tty=false devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods \S+/disk\.qcow2\n'
+stdout 'mountpoint -q'
+# Its copies are the user's alone.
+exec sh -c 'ls -ln "$DEVVM_LIMA_HOME"/_disks/*/datadisk'
+stdout -count=2 '^-rw-------[@.+]? '
+
+# Started again, both made again.
+exec devvm stop
+stub_reset
+exec devvm
+stub_calls
+[darwin] stdout '^limactl disk delete --tty=false --force .*\nlimactl disk import .*-root .*\nlimactl disk import .*-mods '
+[linux] stdout '^limactl disk delete --tty=false --force .*\nqemu-img create .*\nlimactl disk import .*-root .*\nqemu-img create .*\nlimactl disk import .*-mods '
+
+# Something in the first 1024 bytes of its disk: refused, naming it,
+# without a terminal to ask in, and nothing of Lima's runs.
+[darwin] exec devvm stop
+[darwin] exec sh -c 'printf "QFI\373" | dd of="$DEVVM_LIMA_HOME/$1/disk" conv=notrunc 2>/dev/null' sh $APP
+[darwin] stub_reset
+[darwin] ! exec devvm
+[darwin] stderr '^devvm: slim_disk_head_refused vm=devvm-app-[0-9a-f]{14}$'
+[darwin] stub_calls
+[darwin] ! stdout 'limactl (disk|start|edit)'
+[darwin] exec sh -c 'dd if=/dev/zero of="$DEVVM_LIMA_HOME/$1/disk" bs=1024 count=1 conv=notrunc 2>/dev/null' sh $APP
+
+# devvm rm deletes its disks after it.
+stub_reset
+exec devvm rm --force --no-export
+stub_calls
+stdout '^limactl delete -f devvm-app-[0-9a-f]{14}\nlimactl disk delete --tty=false --force devvm-[0-9a-f]{14}-[0-9a-f]{8}-root devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods$'
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks | wc -l'
+stdout '^ *0$'
+
+# A Lima delete that fails after deleting: devvm rm goes on, deleting the
+# VM's disks with what devvm kept.
+exec devvm --network open
+vm_name APP app
+exec touch $STUB_DIR/delete-fails
+stub_reset
+exec devvm rm --force --no-export
+rm $STUB_DIR/delete-fails
+stub_calls
+stdout '^limactl disk delete --tty=false --force devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods devvm-[0-9a-f]{14}-[0-9a-f]{8}-root$'
+! exists $APP_dir/vm.json
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks | wc -l'
+stdout '^ *0$'
+
+# A disk delete that fails after Lima's delete keeps the VM's state, so
+# gc --orphans deletes the disks with what devvm kept.
+exec devvm --network open
+vm_name APP app
+exec touch $STUB_DIR/disk-delete-fails
+! exec devvm rm --force --no-export
+stderr 'slim_disks_failed'
+exists $APP_dir/vm.json
+rm $STUB_DIR/disk-delete-fails
+exec touch -t 202001010000 $APP_dir/vm.json
+exec devvm gc --orphans --force
+! exists $APP_dir/vm.json
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks | wc -l'
+stdout '^ *0$'
+
+# A VM limactl deleted, its state an hour old: gc --orphans deletes its
+# disks with what devvm kept.
+exec devvm --network open
+vm_name APP app
+exec limactl delete -f $APP
+exec touch -t 202001010000 $APP_dir/vm.json
+stub_reset
+exec devvm gc --orphans --force
+stdout '^==> forgot_orphan vm=devvm-app-[0-9a-f]{14}$'
+stub_calls
+stdout '^limactl disk delete --tty=false --force devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods devvm-[0-9a-f]{14}-[0-9a-f]{8}-root$'
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks | wc -l'
+stdout '^ *0$'

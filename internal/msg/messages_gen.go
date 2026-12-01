@@ -4978,9 +4978,54 @@ func SizeStoredInvalid(key string, value string, vm vmname.VM) M {
 	return M{id: "size_stored_invalid", vals: []val{{"key", key}, {"value", value}, {"vm", string(vm)}}}
 }
 
+// SlimBootFailed is [slim_boot_failed]: "{{.vm}} didn't boot. Its console log, {{.console}}, says why."
+func SlimBootFailed(console string, vm vmname.VM) M {
+	return M{id: "slim_boot_failed", vals: []val{{"console", console}, {"vm", string(vm)}}}
+}
+
 // SlimBundleDiffers is [slim_bundle_differs]: "The kernel bundle kept in {{.dir}} isn't the one base's build made, as its {{.file}} differs or is missing. Delete that folder if no base you keep was built with it, or run devvm rebuild base once the hour has turned, which pins a newer snapshot."
 func SlimBundleDiffers(dir string, file string) M {
 	return M{id: "slim_bundle_differs", vals: []val{{"dir", dir}, {"file", file}}}
+}
+
+// SlimDiskHead is [slim_disk_head]: "Zero the first 1024 bytes of {{.vm}}'s disk and start it?"
+func SlimDiskHead(vm vmname.VM) M {
+	return M{id: "slim_disk_head", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimDiskHeadKept is [slim_disk_head_kept]: "{{.vm}} didn't start, because the first 1024 bytes of its disk aren't zero. Run devvm again in a terminal and answer yes to zero them."
+func SlimDiskHeadKept(vm vmname.VM) M {
+	return M{id: "slim_disk_head_kept", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimDiskHeadRefused is [slim_disk_head_refused]: "{{.vm}} doesn't start until devvm zeroes the first 1024 bytes of its disk, which it asks about only in a terminal. Run devvm in one."
+func SlimDiskHeadRefused(vm vmname.VM) M {
+	return M{id: "slim_disk_head_refused", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimDiskHeadWhy is [slim_disk_head_why]: "Something in {{.vm}} wrote to the first 1024 bytes of its disk, where Lima reads a disk image's header. Zeroing them leaves its file system as it is."
+func SlimDiskHeadWhy(vm vmname.VM) M {
+	return M{id: "slim_disk_head_why", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimDiskSourceRefused is [slim_disk_source_refused]: "{{.file}} can't be {{.vm}}'s disk: {{.why}}. Run devvm rebuild base, then devvm update in the VM's folder, which makes it again on the new base."
+func SlimDiskSourceRefused(file string, vm vmname.VM, why string) M {
+	return M{id: "slim_disk_source_refused", vals: []val{{"file", file}, {"vm", string(vm)}, {"why", why}}}
+}
+
+// SlimDisks is [slim_disks]: "making {{.vm}}'s root and modules disks again"
+func SlimDisks(vm vmname.VM) M {
+	return M{id: "slim_disks", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimDisksCopied is [slim_disks_copied]: "{{.vm}}'s root and modules disks are full copies at each start, because devvm's Lima home {{.home}} is on another volume than {{.images}}. Starts are faster with DEVVM_LIMA_HOME on the same volume."
+func SlimDisksCopied(home string, images string, vm vmname.VM) M {
+	return M{id: "slim_disks_copied", vals: []val{{"home", home}, {"images", images}, {"vm", string(vm)}}}
+}
+
+// SlimDisksFailed is [slim_disks_failed]: "Making {{.vm}}'s root and modules disks again failed."
+func SlimDisksFailed(vm vmname.VM) M {
+	return M{id: "slim_disks_failed", vals: []val{{"vm", string(vm)}}}
 }
 
 // SlimRefused is [slim_refused]: "devvm refused the files base's build gave back, so it keeps none of them: {{.why}}."
@@ -4991,6 +5036,16 @@ func SlimRefused(why string) M {
 // SlimTakeFailed is [slim_take_failed]: "Taking base's root, template and kernel out of {{.vm}} failed."
 func SlimTakeFailed(vm vmname.VM) M {
 	return M{id: "slim_take_failed", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimVMBusy is [slim_vm_busy]: "{{.vm}} isn't stopped, so devvm can't make its root and modules disks again before it starts. Run devvm stop, then run the command again."
+func SlimVMBusy(vm vmname.VM) M {
+	return M{id: "slim_vm_busy", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimVMConfigRefused is [slim_vm_config_refused]: "{{.vm}}'s Lima settings in {{.file}} aren't a slim VM's as devvm made them, so it doesn't start: {{.why}}. Run devvm update in its folder to make it again."
+func SlimVMConfigRefused(file string, vm vmname.VM, why string) M {
+	return M{id: "slim_vm_config_refused", vals: []val{{"file", file}, {"vm", string(vm)}, {"why", why}}}
 }
 
 // SnapshotPinWaiting is [snapshot_pin_waiting]: "waiting for another devvm to finish pinning Ubuntu's archive"
@@ -6879,9 +6934,20 @@ var specs = map[string]spec{
 	"size_pending_running":            {fields: []string{"size", "vm"}},
 	"size_question":                   {fields: []string{"have_cpus", "have_memory"}},
 	"size_stored_invalid":             {fields: []string{"key", "value", "vm"}},
+	"slim_boot_failed":                {fields: []string{"console", "vm"}},
 	"slim_bundle_differs":             {fields: []string{"dir", "file"}},
+	"slim_disk_head":                  {fields: []string{"vm"}},
+	"slim_disk_head_kept":             {fields: []string{"vm"}},
+	"slim_disk_head_refused":          {fields: []string{"vm"}},
+	"slim_disk_head_why":              {fields: []string{"vm"}},
+	"slim_disk_source_refused":        {fields: []string{"file", "vm", "why"}},
+	"slim_disks":                      {fields: []string{"vm"}},
+	"slim_disks_copied":               {fields: []string{"home", "images", "vm"}},
+	"slim_disks_failed":               {fields: []string{"vm"}},
 	"slim_refused":                    {fields: []string{"why"}},
 	"slim_take_failed":                {fields: []string{"vm"}},
+	"slim_vm_busy":                    {fields: []string{"vm"}},
+	"slim_vm_config_refused":          {fields: []string{"file", "vm", "why"}},
 	"snapshot_pin_waiting":            {},
 	"snapshot_pinned":                 {fields: []string{"time"}},
 	"snapshot_refused":                {fields: []string{"suite", "url", "why"}},

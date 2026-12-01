@@ -29,8 +29,10 @@ import (
 // environment into lima.yaml as an env: line of its own; create's
 // --cpus=N, --memory=GiB and --disk=GiB set its size (else 4 CPUs, 8 GiB
 // and 100 GiB), and edit's --cpus, --memory and --disk change it. create
-// and clone make the instance's folder, $LIMA_HOME/<name>, and create's
-// template on its input (-) goes to $STUB_DIR/create-template. create
+// and clone make the instance's folder, $LIMA_HOME/<name>, a slim base's
+// create its disk (slimDisk) and a clone a copy of its source's disk, and
+// create's template on its input (-) goes to $STUB_DIR/create-template;
+// disk keeps Lima's disks (disk). create
 // and clone refuse a new instance's name that Lima's grammar refuses
 // (limaName), separators in a row included. The
 // TestLimactlStubContract test in internal/backend/lima checks all this
@@ -58,6 +60,7 @@ import (
 //	                              and has its ha.pid, as Lima's waits for a VM's ssh
 //	clone-fails                   clone fails, leaving its instance (a partial clone)
 //	delete-fails                  delete fails, after deleting
+//	stop-fails                    stop without --force fails, changing nothing
 //	rename-fails                  rename fails, changing nothing
 //	interrupt-on                  a call whose arguments hold its text is Ctrl+C: it interrupts
 //	                              devvm, once
@@ -186,6 +189,8 @@ func (l *lima) command() (code int, done bool) {
 		return l.status(l.rename()), true
 	case "shell":
 		return l.shell(), true
+	case "disk":
+		return l.disk(), true
 	}
 	return 0, false
 }
@@ -331,7 +336,7 @@ func (l *lima) configJSON(name string, in *stubstate.Instance) string {
 			parts = append(parts, strconv.Quote(k)+":"+in.Config[k])
 		}
 	}
-	for _, p := range []string{"ssh", "hostResolver"} {
+	for _, p := range []string{"ssh", "hostResolver", "param"} {
 		var sub []string
 		for _, k := range keys {
 			if f, ok := strings.CutPrefix(k, p+"."); ok {
@@ -436,6 +441,9 @@ func (l *lima) create() error {
 			if err := mkdir(l.vmDir(n)); err != nil {
 				return err
 			}
+			if err := l.slimDisk(st, n); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -445,16 +453,128 @@ func (l *lima) create() error {
 	return l.copyIn("create-template")
 }
 
-// clone lists the clone as stopped, then fails with clone-fails.
+// clone lists the clone as stopped, with a copy of its source's disk
+// where it has one, then fails with clone-fails.
 func (l *lima) clone() error {
 	err := l.update(func(st *stubstate.State) error {
 		setStatus(st, l.name(1), "Stopped")
-		return mkdir(l.vmDir(l.name(1)))
+		if err := mkdir(l.vmDir(l.name(1))); err != nil {
+			return err
+		}
+		if disk, err := readFile(filepath.Join(l.vmDir(l.name(0)), "disk")); err == nil {
+			return writeFile(filepath.Join(l.vmDir(l.name(1)), "disk"), disk)
+		}
+		return nil
 	})
 	if err == nil && l.on("clone-fails") {
 		return errStatus(1)
 	}
 	return err
+}
+
+// slimDisk makes the disk of a slim base's instance, name, as Lima makes
+// it from its image: the first 64 KiB of the template its images name,
+// when its kernel's command line names devvm.base= (a slim base). No
+// other instance gets one.
+func (l *lima) slimDisk(st *stubstate.State, name string) error {
+	in := st.Instances[name]
+	if in == nil {
+		return nil
+	}
+	var imgs []struct {
+		Location string `json:"location"`
+		Kernel   *struct {
+			Cmdline string `json:"cmdline"`
+		} `json:"kernel"`
+	}
+	if err := json.Unmarshal([]byte(in.Config["images"]), &imgs); err != nil || len(imgs) != 1 ||
+		imgs[0].Kernel == nil || !strings.Contains(imgs[0].Kernel.Cmdline, "devvm.base=") {
+		return nil // not a slim base's: no disk
+	}
+	f, err := os.Open(imgs[0].Location)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	head := make([]byte, 64<<10)
+	n, _ := f.Read(head)
+	return writeFile(filepath.Join(l.vmDir(name), "disk"), head[:n])
+}
+
+// disk is limactl disk's import, delete, list --json and unlock, on the
+// disks in $LIMA_HOME/_disks/<name>/datadisk, as Lima keeps them. import
+// copies the file, keeping its mode on macOS as Lima's APFS clone does
+// (on Linux Lima's copy gets the umask's 0644), and fails
+// on a name that's there; delete deletes each disk, skipping one that
+// isn't there, and without --force one an instance's additionalDisks
+// name, exiting 0 as Lima does; list --json lists them; unlock does
+// nothing. Its switches: disk-import-fails, an import fails, copying
+// nothing; disk-delete-fails, a delete fails, deleting nothing.
+func (l *lima) disk() int {
+	dir := func(n string) string { return filepath.Join(l.getenv("LIMA_HOME"), "_disks", n) }
+	names := l.names[1:]
+	switch l.arg(1) {
+	case "import":
+		if l.on("disk-import-fails") || len(names) != 2 || exists(dir(names[0])) {
+			return 1
+		}
+		fi, err := os.Stat(names[1])
+		if err != nil {
+			return l.status(err)
+		}
+		data, err := readFile(names[1])
+		if err == nil {
+			err = writeFile(filepath.Join(dir(names[0]), "datadisk"), data)
+		}
+		// macOS's APFS clone keeps the file's mode; Linux's copy is a new
+		// file of the umask's.
+		if err == nil && runtime.GOOS == "darwin" {
+			err = os.Chmod(filepath.Join(dir(names[0]), "datadisk"), fi.Mode().Perm())
+		}
+		return l.status(err)
+	case "delete":
+		if l.on("disk-delete-fails") {
+			return 1
+		}
+		st, err := l.state()
+		if err != nil {
+			return l.status(err)
+		}
+		for _, n := range names {
+			if !l.has("--force") && namedDisk(st, n) {
+				continue
+			}
+			if err := os.RemoveAll(dir(n)); err != nil {
+				return l.status(err)
+			}
+		}
+	case "list":
+		entries, _ := os.ReadDir(filepath.Join(l.getenv("LIMA_HOME"), "_disks"))
+		for _, e := range entries {
+			fi, err := os.Stat(filepath.Join(dir(e.Name()), "datadisk"))
+			if err != nil {
+				continue
+			}
+			l.print(fmt.Sprintf(`{"name":%q,"size":%d,"format":"raw","dir":%q,"instance":""}`+"\n", e.Name(), fi.Size(), dir(e.Name())))
+		}
+	}
+	return 0
+}
+
+// diskRef is one of an instance's additionalDisks, by its name.
+type diskRef struct {
+	Name string `json:"name"`
+}
+
+// namedDisk reports whether any instance's additionalDisks name disk.
+func namedDisk(st *stubstate.State, disk string) bool {
+	for _, in := range st.Instances {
+		var ds []diskRef
+		if json.Unmarshal([]byte(in.Config["additionalDisks"]), &ds) == nil && slices.Contains(ds, diskRef{Name: disk}) {
+			return true
+		}
+	}
+	return false
 }
 
 // start runs the VM: running, its ha.pid and ssh config written.
@@ -523,6 +643,9 @@ func sshConfig(vm, home string) string {
 // stop stops the VM and removes its ha.pid.
 func (l *lima) stop() error {
 	vm := l.name(0)
+	if l.on("stop-fails") && !l.has("--force") {
+		return errStatus(1)
+	}
 	if err := l.update(func(st *stubstate.State) error { setStatus(st, vm, "Stopped"); return nil }); err != nil {
 		return err
 	}

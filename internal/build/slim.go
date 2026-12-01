@@ -33,7 +33,7 @@ const (
 	slimTemplateFile = "template.raw"
 	slimKernel       = "kernel"
 	slimInitrd       = "initrd"
-	slimModules      = "modules.erofs"
+	slimModules      = paths.KernelModulesFile
 	slimConfig       = "config"
 	slimModMap       = "modules.map"
 	slimBundle       = "bundle.txt"

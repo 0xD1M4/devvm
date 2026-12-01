@@ -5,10 +5,10 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"errors"
-	"io"
 	"os"
 	"strconv"
 
+	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/safefile"
 )
 
@@ -19,11 +19,6 @@ import (
 // (design.md's "The disks Lima attaches"). Each check opens the file by
 // devvm's own path, in a folder of its own, refusing anything but a
 // regular file.
-
-// headLen is how much of the start of a disk devvm hands Lima must be
-// zero: where every format Lima's qcow2 reader and QEMU probe for puts its
-// header. EROFS and ext4 on a whole disk leave it unused.
-const headLen = 1024
 
 // openRegular opens name, refusing anything but a regular file
 // (safefile.ErrNotRegular): a link isn't followed, and a FIFO doesn't
@@ -36,47 +31,20 @@ func openRegular(name string) (*os.File, os.FileInfo, error) {
 	return f.File, f.Info, nil
 }
 
-// readHead reads the first n bytes of name, a regular file, and its size;
-// fewer when it's shorter.
-func readHead(name string, n int) ([]byte, int64, error) {
-	f, fi, err := openRegular(name)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = f.Close() }()
-	b := make([]byte, n)
-	got, err := io.ReadFull(f, b)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return nil, 0, err
-	}
-	return b[:got], fi.Size(), nil
-}
-
-// zeroHead refuses a disk whose first headLen bytes aren't all zero.
-func zeroHead(head []byte) error {
-	if len(head) < headLen {
-		return errors.New("shorter than a disk's header")
-	}
-	if !bytes.Equal(head[:headLen], make([]byte, headLen)) {
-		return errors.New("its first " + strconv.Itoa(headLen) + " bytes aren't zero, where a disk image's header would be")
-	}
-	return nil
-}
-
 // checkErofs checks that name is a raw EROFS image labelled label, its
-// first headLen bytes zero and its block count within the file.
+// first backend.DiskHeadLen bytes zero and its block count within the file.
 func checkErofs(name, label string) error {
-	head, size, err := readHead(name, headLen+128)
+	head, size, err := backend.ReadHead(name, backend.DiskHeadLen+128)
 	if err != nil {
 		return err
 	}
-	if err := zeroHead(head); err != nil {
+	if err := backend.ZeroHead(head); err != nil {
 		return err
 	}
-	if len(head) < headLen+128 {
+	if len(head) < backend.DiskHeadLen+128 {
 		return errors.New("shorter than an EROFS superblock")
 	}
-	sb := head[headLen:]
+	sb := head[backend.DiskHeadLen:]
 	if binary.LittleEndian.Uint32(sb[0:4]) != 0xE0F5E1E2 {
 		return errors.New("not an EROFS image")
 	}
@@ -92,22 +60,22 @@ func checkErofs(name, label string) error {
 }
 
 // checkExt4 checks that name is a raw ext4 file system of exactly size
-// bytes, on the whole file, labelled label, its first headLen bytes zero.
+// bytes, on the whole file, labelled label, its first backend.DiskHeadLen bytes zero.
 func checkExt4(name, label string, size int64) error {
-	head, got, err := readHead(name, headLen+1024)
+	head, got, err := backend.ReadHead(name, backend.DiskHeadLen+1024)
 	if err != nil {
 		return err
 	}
-	if err := zeroHead(head); err != nil {
+	if err := backend.ZeroHead(head); err != nil {
 		return err
 	}
 	if got != size {
 		return errors.New("it's " + strconv.FormatInt(got, 10) + " bytes, not " + strconv.FormatInt(size, 10))
 	}
-	if len(head) < headLen+1024 {
+	if len(head) < backend.DiskHeadLen+1024 {
 		return errors.New("shorter than an ext4 superblock")
 	}
-	sb := head[headLen:]
+	sb := head[backend.DiskHeadLen:]
 	if binary.LittleEndian.Uint16(sb[0x38:0x3a]) != 0xEF53 {
 		return errors.New("not an ext4 file system")
 	}
@@ -144,7 +112,7 @@ func compressed() [][]byte {
 // arm64's uncompressed Image (MZ, and ARMd at 0x38) or amd64's bzImage
 // (MZ, 0x55AA at 0x1fe and HdrS at 0x202), and not compressed.
 func checkKernel(name, arch string) error {
-	head, _, err := readHead(name, 0x240)
+	head, _, err := backend.ReadHead(name, 0x240)
 	if err != nil {
 		return err
 	}

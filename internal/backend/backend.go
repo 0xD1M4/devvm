@@ -19,6 +19,7 @@ import (
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/redact"
+	"github.com/devvmhq/devvm/internal/safefile"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
@@ -97,13 +98,14 @@ type Images interface {
 	// whenever what it makes of them does.
 	ToolFormat() string
 	// Origin is the backend's own steps that base starts with, for base
-	// from f (nil for the backend's own Ubuntu): what it makes base's
-	// disk from, such as its settings, the image it starts from and a
-	// conversion. They go first in base's recipe (image.Recipe's
-	// Origin), so base's key hashes them, and BuildImage is given them
-	// back and runs those, not its own files. None for a backend that
-	// puts nothing of its own in.
-	Origin(f *From) ([]image.Step, error)
+	// from f (nil for the backend's own Ubuntu) in layout: what it makes
+	// base's disk from, such as its settings, the image it starts from
+	// and a conversion, and in the slim layout what its VMs are made
+	// with. They go first in base's recipe (image.Recipe's Origin), so
+	// base's key hashes them, and BuildImage is given them back and runs
+	// those, not its own files. None for a backend that puts nothing of
+	// its own in.
+	Origin(f *From, layout state.ImageLayout) ([]image.Step, error)
 	// PinOrigin pins what base from f (nil for the backend's own Ubuntu)
 	// starts from on this machine, as how asks, so Origin has it to put
 	// in base's recipe: callers pin before they key base for a build.
@@ -340,6 +342,44 @@ const SlimRoot = SlimDir + "/root"
 // disk as a new VM on base gets it, which the backend grows to the VM's
 // size: the smallest disk a slim VM has.
 const SlimTemplateGiB = 4
+
+// DiskHeadLen is how much of the start of a disk devvm hands a backend
+// must be zero (ZeroHead): where every format Lima's qcow2 reader and
+// QEMU probe for puts its header, which could name a file on this machine
+// for the backend to read into a VM. EROFS and ext4 on a whole disk leave
+// it unused.
+const DiskHeadLen = 1024
+
+// ReadHead reads the first n bytes of path, a regular file that isn't a
+// link (safefile: a FIFO doesn't block), and its size; fewer when it's
+// shorter.
+func ReadHead(path string, n int) ([]byte, int64, error) {
+	f, err := safefile.Open(path, safefile.Opts{})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = f.Close() }()
+	b := make([]byte, n)
+	got, err := io.ReadFull(f, b)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, 0, err
+	}
+	return b[:got], f.Info.Size(), nil
+}
+
+// ZeroHead refuses head, the start of a disk, unless its first
+// DiskHeadLen bytes are there and all zero.
+func ZeroHead(head []byte) error {
+	if len(head) < DiskHeadLen {
+		return errors.New("shorter than a disk's header")
+	}
+	for _, b := range head[:DiskHeadLen] {
+		if b != 0 {
+			return errors.New("its first " + strconv.Itoa(DiskHeadLen) + " bytes aren't zero, where a disk image's header would be")
+		}
+	}
+	return nil
+}
 
 // Slim is how a slim base's build gives back its files. Take reads a tar
 // stream of SlimDir/out, which the backend makes as root after the

@@ -268,7 +268,9 @@ The [slim base](design.md#the-slim-base) is built step by step, and only a [test
 DEVVM_LAYOUT=slim devvm build base
 ```
 
-devvm then asks the backend for new images, new VMs and remakes in the slim layout, which goes into each image's key, its record and each VM's `vm.json`, so slim images never take a legacy image's key. A `--from` base stays legacy. Lima builds a slim base, as [building the slim base](../internals/images.md#building-the-slim-base) describes, but no slim layer or VM yet, so it refuses such an image or VM before it makes anything of it (`image_layout_unbuilt`), and a remake then puts the old machine back. `DEVVM_LAYOUT` takes `slim` or `legacy`, and any other value stops a test build.
+devvm then asks the backend for new images, new VMs and remakes in the slim layout, which goes into each image's key, its record and each VM's `vm.json`, so slim images never take a legacy image's key. A `--from` base stays legacy. Lima builds a slim base, as [building the slim base](../internals/images.md#building-the-slim-base) describes, and makes slim VMs on it, whose disks each start makes again ([a slim VM's disks](../internals/lima.md#a-slim-vms-disks)), so a launch makes a new VM slim and a remake moves an existing VM, legacy or slim, to the slim base. It builds no slim layer yet, so it refuses one before it makes anything of it (`image_layout_unbuilt`), and a remake that needs one then puts the old machine back. `DEVVM_LAYOUT` takes `slim` or `legacy`, and any other value stops a test build.
+
+The `slim` section of the [end-to-end tests](tests.md#end-to-end-tests) makes slim VMs on real Lima with `DEVVM_LAYOUT=slim` and checks the guarantees of the slim base's [threat check](design.md#threat-check) that its VMs hold, as its list says.
 
 A slim base pins a snapshot of Ubuntu's archive at its first build, and three more variables of a test build stand in for Ubuntu's snapshot service and its key, so the CLI tests never reach the network:
 

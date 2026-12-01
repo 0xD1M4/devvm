@@ -170,6 +170,8 @@ stdout '^limactl start --tty=false devvm-app-[0-9a-f]{14}$'
 stdout '^limactl edit --tty=false devvm-app-[0-9a-f]{14} --set \.ssh\.localPort=[0-9]+$'
 ! stdout '(?s)limactl edit .*limactl edit'
 ! stdout 'limactl (create|clone|delete)'
+# A legacy VM has no disks of a slim VM's to make again.
+! stdout 'limactl disk'
 [darwin] stdout '^chflags -R -P uchg \S*/home/src/app/\.git/config$'
 stdout '^limactl shell --start=false --workdir \S*/home/src/app devvm-app-[0-9a-f]{14}$'
 
@@ -201,7 +203,7 @@ stderr '^devvm: vm_outdated changed=base$'
 stub_calls
 stdout '^limactl edit --tty=false devvm-scratch-[0-9a-f]{14} --set \.ssh\.localPort=[0-9]+$'
 ! stdout '(?s)limactl edit .*limactl edit'
-! stdout 'limactl (create|clone|delete)'
+! stdout 'limactl (create|clone|delete|disk)'
 # web is a --clone VM: it mounts no project folder to cache.
 cd $HOME/src/web
 stub_reset
@@ -214,7 +216,7 @@ stderr '^devvm: vm_outdated changed=base$'
 stub_calls
 stdout '^limactl edit --tty=false devvm-web-[0-9a-f]{14} --set \.ssh\.localPort=[0-9]+$'
 ! stdout '(?s)limactl edit .*limactl edit'
-! stdout 'limactl (create|clone|delete)'
+! stdout 'limactl (create|clone|delete|disk)'
 # Both stay legacy, their states naming no layout.
 ! grep '"layout"' $SCRATCH_dir/vm.json
 ! grep '"layout"' $WEB_dir/vm.json

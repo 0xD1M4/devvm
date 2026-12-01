@@ -815,6 +815,43 @@ other = "Taking the packages base downloaded out of {{.vm}} failed."
 [slim_take_failed]
 other = "Taking base's root, template and kernel out of {{.vm}} failed."
 
+[slim_disks]
+other = "making {{.vm}}'s root and modules disks again"
+
+[slim_disks_failed]
+other = "Making {{.vm}}'s root and modules disks again failed."
+
+[slim_disks_copied]
+description = "home is devvm's Lima home; images is devvm's images folder"
+other = "{{.vm}}'s root and modules disks are full copies at each start, because devvm's Lima home {{.home}} is on another volume than {{.images}}. Starts are faster with DEVVM_LIMA_HOME on the same volume."
+
+[slim_vm_busy]
+other = "{{.vm}} isn't stopped, so devvm can't make its root and modules disks again before it starts. Run devvm stop, then run the command again."
+
+[slim_vm_config_refused]
+description = "file is the VM's lima.yaml; why is what devvm found wrong with its disks or what it boots"
+other = "{{.vm}}'s Lima settings in {{.file}} aren't a slim VM's as devvm made them, so it doesn't start: {{.why}}. Run devvm update in its folder to make it again."
+
+[slim_disk_source_refused]
+description = "file is a slim base's root or modules image on this machine; why is what devvm found wrong with it"
+other = "{{.file}} can't be {{.vm}}'s disk: {{.why}}. Run devvm rebuild base, then devvm update in the VM's folder, which makes it again on the new base."
+
+[slim_disk_head_why]
+other = "Something in {{.vm}} wrote to the first 1024 bytes of its disk, where Lima reads a disk image's header. Zeroing them leaves its file system as it is."
+
+[slim_disk_head]
+other = "Zero the first 1024 bytes of {{.vm}}'s disk and start it?"
+
+[slim_disk_head_refused]
+other = "{{.vm}} doesn't start until devvm zeroes the first 1024 bytes of its disk, which it asks about only in a terminal. Run devvm in one."
+
+[slim_disk_head_kept]
+other = "{{.vm}} didn't start, because the first 1024 bytes of its disk aren't zero. Run devvm again in a terminal and answer yes to zero them."
+
+[slim_boot_failed]
+description = "console is the VM's console log, where its boot says why it stopped"
+other = "{{.vm}} didn't boot. Its console log, {{.console}}, says why."
+
 [interrupted_image]
 other = "interrupted: deleting the unfinished image {{.vm}}"
 

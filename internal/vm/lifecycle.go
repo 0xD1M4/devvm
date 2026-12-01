@@ -567,15 +567,19 @@ func (e creation) importOffered(ctx context.Context, t *target, file string) err
 // folder, its proxy and link session, .git's locks or the repo's remote
 // for its clone, other VMs' links to it, its host keys and its ssh config
 // entry. A delete that failed but left no VM (it was half gone already)
-// goes on like one that worked. It runs under a status line.
+// goes on like one that worked, with what its backend still keeps for
+// the VM (backend.Forgetter), such as a slim VM's disks, deleted too. It
+// runs under a status line.
 func (e Lifecycle) delete(ctx context.Context, t *target) error {
 	vm := t.f.Name
 	defer e.Status(msg.Deleting(vm.String()))()
+	leaves := false
 	if err := t.b.Delete(ctx, vm); err != nil {
 		if _, ierr := t.b.Inspect(ctx, vm); !errors.Is(ierr, backend.ErrNotFound) {
 			return err
 		}
+		leaves = true
 	}
 	e.Info(msg.Deleted(vm))
-	return e.vmFolders.teardown(ctx, t, false)
+	return e.vmFolders.teardown(ctx, t, leaves)
 }

@@ -85,15 +85,17 @@ func (e *Env) warnMountCache(st *state.VM, in backend.Instance) {
 
 // checkMounted refuses a launch into t's VM, running, whose project folder
 // isn't a mount point in the guest, where its mount has a cache mode (a
-// Linux host's 9p): one a remount or the guest left unmounted, where
-// what's written goes to the VM's own disk and vanishes once the folder
-// is mounted again. It costs one command over the VM's ssh, which answers
+// Linux host's 9p), or on any host for a slim VM, whose own init mounts
+// it and boots on without a mount that failed: one a remount or the guest
+// left unmounted, where what's written goes to the VM's own disk and
+// vanishes once the folder is mounted again. It costs one command over
+// the VM's ssh, which answers
 // in words rather than mountpoint's exit code (util-linux's 32, busybox's
 // 1): a check that fails to run, or gives no answer, refuses too, as
 // project_unchecked. Its connection carries agent, the agent the VM runs
 // with, as devvm's every connection to it does.
 func (s starter) checkMounted(ctx context.Context, t *target, agent string) error {
-	if isClone(t.st) || t.in.ProjectCache == "" || t.in.Project == "" {
+	if isClone(t.st) || t.in.ProjectCache == "" && t.st.Layout != state.SlimLayout || t.in.Project == "" {
 		return nil
 	}
 	out := &smallOutput{}

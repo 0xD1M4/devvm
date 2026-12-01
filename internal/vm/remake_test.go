@@ -370,6 +370,40 @@ func TestRemakeLayout(t *testing.T) {
 	}
 }
 
+// A remake's new machine has its layout in the state as soon as it's
+// made, so its first start makes it as its layout asks, and a remake
+// undone after that gives the old machine its own back.
+func TestRemakeLayoutUndone(t *testing.T) {
+	e, f, st, _ := remakeEnv(t)
+	vm := st.Name()
+	e.Layout = state.SlimLayout
+	slimArchive(t, e, f)
+	var cleanups []func(context.Context)
+	fake(e).OnCleanup = func(c func(context.Context)) func() {
+		i := len(cleanups)
+		cleanups = append(cleanups, c)
+		return func() { cleanups[i] = nil }
+	}
+	f.Errs = map[string]error{"Start": errors.New("no boot")}
+	err := (Lifecycle{e}).AddLayers(t.Context(), "devvm layer add docker", []string{"docker"}, RemakeOptions{Force: true})
+	if err == nil || err.Error() != "no boot" {
+		t.Fatalf("AddLayers: %v", err)
+	}
+	if got := readState(t, e.Dirs, vm).Layout; got != state.SlimLayout {
+		t.Errorf("its new machine, made: %q", got)
+	}
+	f.Errs = nil
+	for _, c := range slices.Backward(cleanups) {
+		if c != nil {
+			c(t.Context())
+		}
+	}
+	after := readState(t, e.Dirs, vm)
+	if after.Layout != state.LegacyLayout || remakePending(after) {
+		t.Errorf("put back: %q, pending %v", after.Layout, remakePending(after))
+	}
+}
+
 // Without a terminal devvm layer add refuses unless --force, and in one
 // it asks, [y/N], naming the image and whether home is kept; no keeps
 // the VM. Layers the VM has are said, and with all of them nothing runs.

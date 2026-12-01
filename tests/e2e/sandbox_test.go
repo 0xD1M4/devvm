@@ -451,6 +451,7 @@ func (sb *sandbox) cleanup(ctx context.Context, out *output) {
 		}
 		_ = os.RemoveAll(sb.paths().VMDir(n))
 	}
+	sb.dropDisks(ctx)
 	for _, f := range sb.made {
 		_ = os.RemoveAll(f)
 	}
@@ -462,6 +463,24 @@ func (sb *sandbox) cleanup(ctx context.Context, out *output) {
 	_ = sb.command(ctx, "pkill", "-f", "[_]ports -vm .* -lifeline "+sb.lima+"/").Run()
 	if len(sb.kept) > 0 {
 		out.line("e2e: kept for --reuse: %s", strings.Join(sb.kept, " "))
+	}
+}
+
+// dropDisks deletes the slim VMs' disks the run's deleted VMs left in the
+// sandbox's Lima home (limactl delete leaves them), each one's first 1024
+// bytes zeroed first, as devvm does, since a check plants a header there.
+func (sb *sandbox) dropDisks(ctx context.Context) {
+	left, _ := filepath.Glob(filepath.Join(sb.lima, "_disks", "devvm-*"))
+	var names []string
+	for _, d := range left {
+		if f, err := os.OpenFile(filepath.Join(d, "datadisk"), os.O_WRONLY, 0); err == nil {
+			_, _ = f.WriteAt(make([]byte, 1024), 0)
+			_ = f.Close()
+		}
+		names = append(names, filepath.Base(d))
+	}
+	if len(names) > 0 {
+		_ = sb.command(ctx, "limactl", append([]string{"disk", "delete", "--tty=false", "--force"}, names...)...).Run()
 	}
 }
 

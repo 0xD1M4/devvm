@@ -122,10 +122,11 @@ func (b *Env) basePlan(in inputs) (planned, error) {
 		p.From, p.FromDigest = in.from.Ref, in.from.Digest
 	}
 	var err error
-	if p.Recipe.Origin, err = b.Backend.Origin(in.from); err != nil {
+	layout := in.layout(b.Layout)
+	if p.Recipe.Origin, err = b.Backend.Origin(in.from, layout); err != nil {
 		return planned{}, err
 	}
-	if in.layout(b.Layout) == state.SlimLayout {
+	if layout == state.SlimLayout {
 		if p, err = (slimRecipe{b}).plan(p, in); err != nil {
 			return planned{}, err
 		}

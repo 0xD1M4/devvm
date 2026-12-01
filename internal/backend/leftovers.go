@@ -21,7 +21,7 @@ func LocationOf(h Host) (string, bool) {
 }
 
 // Forgetter is a backend that keeps files or resources of its own for a
-// VM besides the VM (an ssh key, say: Lima keeps none), which devvm gc
+// VM besides the VM (an ssh key, say, or Lima's disks of a slim VM), which devvm gc
 // --orphans deletes once the backend no longer has the VM, as Delete does
 // after deleting it. It's the one role a backend may leave out, found
 // with As.

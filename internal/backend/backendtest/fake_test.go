@@ -9,6 +9,7 @@ import (
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
@@ -122,7 +123,7 @@ func TestFakeRunningAndNone(t *testing.T) {
 	u, uerr := f.Usage(ctx)
 	ss, serr := f.Strays(ctx)
 	cs, cerr := f.DevvmCache(ctx)
-	os, oerr := f.Origin(nil)
+	os, oerr := f.Origin(nil, state.LegacyLayout)
 	if where != "" || !isDefault || f.DiskDirs() != nil || f.Floors() != (backend.Floors{}) || os != nil || oerr != nil ||
 		u.VMs != nil || uerr != nil || ss != nil || serr != nil || cs != nil || cerr != nil {
 		t.Error("the fake has something of a role it has none of")

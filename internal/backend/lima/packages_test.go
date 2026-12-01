@@ -11,7 +11,6 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
-	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
@@ -154,8 +153,7 @@ func TestBuildImageSourcesUnreachable(t *testing.T) {
 	// A slim base's own script that reached no snapshot (it exits 76)
 	// names Ubuntu's snapshot service.
 	l, f = buildLima(t, "darwin", "")
-	slim := baseSpec(t, l)
-	slim.Layout = state.SlimLayout
+	slim := slimSpec(t, l)
 	slim.Recipe.Steps = []image.Step{{Name: backend.SlimBuildScript, Data: []byte("build\n"), Args: []string{"sources", "https://s/x"}, Root: true}}
 	slim.Slim = &backend.Slim{Take: func(io.Reader) (backend.SlimFiles, error) { return backend.SlimFiles{}, nil }}
 	f.exit = map[string]int{"limactl shell --start=false --workdir / " + inst + " sudo bash -s -- sources": backend.ExitSnapshotUnreachable}

@@ -37,7 +37,10 @@ const (
 func buildLima(t *testing.T, os string, parentStatus string) (*Lima, *fakeRunner) {
 	t.Helper()
 	l, f, _ := testLima(t, os)
-	l.Assets = fstest.MapFS{"base.yaml": {Data: []byte("containerd:\n  user: false\n")}}
+	l.Assets = fstest.MapFS{
+		"base.yaml": {Data: []byte("containerd:\n  user: false\n")},
+		"slim.yaml": {Data: []byte("containerd:\n  system: false\n")},
+	}
 	l.Memory = func() (uint64, error) { return 16 * gib, nil }
 	l.CPUs = func() int { return 8 }
 	list := ""
@@ -65,7 +68,7 @@ func buildLima(t *testing.T, os string, parentStatus string) (*Lima, *fakeRunner
 // one step base.sh.
 func baseSpec(t *testing.T, l *Lima) backend.ImageSpec {
 	t.Helper()
-	origin, err := l.Origin(nil)
+	origin, err := l.Origin(nil, state.LegacyLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +76,19 @@ func baseSpec(t *testing.T, l *Lima) backend.ImageSpec {
 		Image: "base", Key: baseKey, Net: backend.NetInternet,
 		Recipe: image.Recipe{Origin: origin, Steps: []image.Step{{Name: "base.sh", Data: []byte("#!/bin/bash\n")}}},
 	}
+}
+
+// slimSpec is baseSpec for a slim base, its origin slim's (slim.yaml).
+func slimSpec(t *testing.T, l *Lima) backend.ImageSpec {
+	t.Helper()
+	spec := baseSpec(t, l)
+	spec.Layout = state.SlimLayout
+	origin, err := l.Origin(nil, state.SlimLayout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Recipe.Origin = origin
+	return spec
 }
 
 func writeTestFile(t *testing.T, path, data string) {
@@ -227,8 +243,7 @@ func TestBuildSlimBase(t *testing.T) {
 			}
 			console := strings.Fields(slimCmdline(l.OS, l.Arch, ""))[0] + " "
 			const inst = vmname.ImagePrefix + baseKey
-			spec := baseSpec(t, l)
-			spec.Layout = state.SlimLayout
+			spec := slimSpec(t, l)
 			spec.Recipe.Steps = []image.Step{
 				{Name: "slim/build.sh", Data: []byte("build\n"), Args: []string{"root", "20261128T000000Z"}, Root: true},
 				{Name: "base.sh", Data: []byte("base\n"), Chroot: backend.SlimRoot},
@@ -271,6 +286,16 @@ func TestBuildSlimBase(t *testing.T) {
 			if !strings.Contains(last, " devvm.base="+baseKey+"\"},\"initrd\":{\"location\":\""+files.Initrd+"\"}}]") || !strings.Contains(last, " --disk=4 ") {
 				t.Errorf("the image's instance: %s", last)
 			}
+			// The build VM gets base.yaml, and the image's instance slim.yaml.
+			var yamls []string
+			for _, c := range f.calls {
+				if strings.HasPrefix(c.line(), "limactl create") {
+					yamls = append(yamls, c.stdin)
+				}
+			}
+			if want := []string{"containerd:\n  user: false\n", "containerd:\n  system: false\n"}; !slices.Equal(yamls, want) {
+				t.Errorf("limactl create's inputs %q, want %q", yamls, want)
+			}
 			var inputs []string
 			for _, c := range f.calls {
 				if slices.Contains(c.argv, "-s") {
@@ -304,8 +329,7 @@ func TestSlimCmdline(t *testing.T) {
 func TestBuildSlimBaseRefused(t *testing.T) {
 	l, f := buildLima(t, "darwin", "")
 	const inst = vmname.ImagePrefix + baseKey
-	spec := baseSpec(t, l)
-	spec.Layout = state.SlimLayout
+	spec := slimSpec(t, l)
 	spec.Slim = &backend.Slim{Take: func(io.Reader) (backend.SlimFiles, error) { return backend.SlimFiles{}, msg.SlimRefused("no") }}
 	if _, err := l.BuildImage(t.Context(), spec); msg.IDOf(err) != "slim_refused" {
 		t.Fatalf("got %v", err)
@@ -517,8 +541,8 @@ func TestBuildImageHostProxyRefused(t *testing.T) {
 }
 
 // Lima builds the legacy layout and a slim base from Ubuntu: a slim
-// layer, a slim --from base or a VM of the slim layout is refused, naming
-// it, before anything runs.
+// layer or a slim --from base is refused, naming it, before anything
+// runs, and so is a VM of a layout Lima doesn't know.
 func TestLayoutRefused(t *testing.T) {
 	l, f := buildLima(t, "darwin", "")
 	layer := backend.ImageSpec{Image: "base+foo", Key: layerKey, Parent: baseKey, Layout: state.SlimLayout, Net: backend.NetInternet}
@@ -532,8 +556,8 @@ func TestLayoutRefused(t *testing.T) {
 	if got := msg.NamesOf(err); got != "image_layout_unbuilt backend=lima layout=slim what=base" {
 		t.Errorf("BuildImage --from = %s", got)
 	}
-	err = l.CreateVM(t.Context(), baseKey, backend.VMSpec{Name: "devvm-p-0123456789abcd", Layout: state.SlimLayout})
-	if got := msg.NamesOf(err); got != "image_layout_unbuilt backend=lima layout=slim what=devvm-p-0123456789abcd" {
+	err = l.CreateVM(t.Context(), baseKey, backend.VMSpec{Name: "devvm-p-0123456789abcd", Layout: "thin"})
+	if got := msg.NamesOf(err); got != "image_layout_unbuilt backend=lima layout=thin what=devvm-p-0123456789abcd" {
 		t.Errorf("CreateVM = %s", got)
 	}
 	if ran := f.lines(); len(ran) != 0 {
@@ -594,7 +618,7 @@ func TestBuildImageRefuses(t *testing.T) {
 				l.Assets = fstest.MapFS{}
 			}
 			spec := base
-			spec.Recipe.Origin, _ = l.Origin(nil) // none without base.yaml
+			spec.Recipe.Origin, _ = l.Origin(nil, state.LegacyLayout) // none without base.yaml
 			if name == "another Ubuntu" {
 				// Pinned again since the recipe was made.
 				pinUbuntu(t, l, testUbuntuURL, strings.Repeat("2", 64))

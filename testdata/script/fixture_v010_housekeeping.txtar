@@ -59,9 +59,11 @@ stdout '"what": "VMs",\n\s+"backend": "lima",\n\s+"count": 4,'
 exec devvm doctor
 ! stderr 'unreadable|corrupt|layout_|vm_state_broken'
 
-# Everything of every VM is still there.
+# Everything of every VM is still there, and gc --orphans found no disk
+# of a slim VM's to delete.
 stub_calls
 ! stdout 'limactl delete.* devvm-(app|db|web|scratch)-'
+! stdout 'limactl disk'
 [linux] ! stdout 'limactl delete.* devvm-img-'
 exec sh -c 'for h in $(basename "$APP_dir") $(basename "$DB_dir") $(basename "$WEB_dir") $(basename "$SCRATCH_dir"); do test -f "$VMS/$h/vm.json" && test -d "$VMS/$h/run" || exit 1; done'
 exec sh -c 'while read -r f; do test -f "$DATA/tools/$f" || { echo "gone: $f"; exit 1; }; done <"$WORK/named"'

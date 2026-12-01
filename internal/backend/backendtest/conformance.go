@@ -26,8 +26,9 @@ import (
 type Subject struct {
 	Backend backend.Backend
 	// Image is the key of an image the backend holds, which the checks
-	// make their VMs from.
-	Image string
+	// make their VMs from, in Layout, its layout.
+	Image  string
+	Layout state.ImageLayout
 	// Dir is a folder of the check's own on the host, for the folders its
 	// VMs mount.
 	Dir string
@@ -155,8 +156,9 @@ func housekeepingChecks() []check {
 	}
 }
 
-// spec is the VM the checks make, named name: the project folder, an
-// agent's folder and forwarding, and a size whose disk is the image's.
+// spec is the VM the checks make, named name, in the image's layout: the
+// project folder, an agent's folder and forwarding, and a size whose disk
+// is the image's.
 func spec(s Subject, name vmname.VM) (backend.VMSpec, error) {
 	project, agent := filepath.Join(s.Dir, "work", "project"), filepath.Join(s.Dir, ".claude")
 	for _, d := range []string{project, agent} {
@@ -164,7 +166,7 @@ func spec(s Subject, name vmname.VM) (backend.VMSpec, error) {
 			return backend.VMSpec{}, err
 		}
 	}
-	return backend.VMSpec{Name: name, Want: backend.Want{
+	return backend.VMSpec{Name: name, Layout: s.Layout, Want: backend.Want{
 		Size: backend.Size{CPUs: 3, MemoryGiB: 5}, Project: project, AgentDirs: []string{agent}, AgentForwarding: true,
 	}}, nil
 }
@@ -312,7 +314,7 @@ func checkDeleteToolsLeft(ctx context.Context, s Subject) error {
 // Base's origin steps, from Ubuntu or a container image, each have a name.
 func checkOrigin(_ context.Context, s Subject) error {
 	for _, f := range []*backend.From{nil, {Ref: "debian:12", Digest: "debian@sha256:" + strings.Repeat("a", 64)}} {
-		steps, err := s.Backend.Origin(f)
+		steps, err := s.Backend.Origin(f, state.LegacyLayout)
 		if err != nil {
 			return fmt.Errorf("Origin(%v): %w", f, err)
 		}

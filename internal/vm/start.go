@@ -767,6 +767,18 @@ func (s starter) startOnce(ctx context.Context, t *target, conf backend.Confinem
 		return conf, msg.ProjectFolderChangedStopped(st.Dir, vm)
 	}
 	t.started(want)
+	// A slim VM's own init mounts its project folder, and boots on
+	// without a mount that failed: checked as soon as it runs, and
+	// stopped again without it, as its self-check hasn't run.
+	if st.Layout == state.SlimLayout {
+		if err := s.checkMounted(ctx, t, conf.AgentSocket); err != nil {
+			if serr := b.Stop(ctx, vm); serr != nil {
+				s.Warn(msg.StopFailed(vm))
+			}
+			s.Proxy.Stop(vm)
+			return conf, err
+		}
+	}
 	// Its ports, once it runs: its state's, through devvm's forwarder.
 	s.forwards().Start(ctx, b, st)
 	// The agent it started with, until its next start: its ssh config

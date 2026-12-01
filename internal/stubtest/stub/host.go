@@ -171,23 +171,32 @@ func editor(c *call) int {
 }
 
 // qemuImg stands in for qemu-img. It logs every call to $STUB_LOG. info
-// says the disk is qcow2, as JSON, backed by the file named in
-// $STUB_DIR/backing-<instance> (the disk's folder's name), if any;
-// create makes the file.
+// says the disk's format, as JSON: raw for a file that's there without
+// qcow2's magic (a slim base's disk, which the limactl stub copies),
+// else qcow2, backed by the file named in $STUB_DIR/backing-<instance>
+// (the disk's folder's name), if any; create makes the file, qcow2's
+// magic alone.
 func qemuImg(c *call) int {
 	c.log()
 	switch c.arg(0) {
 	case "info":
-		info := `{"format":"qcow2"}`
+		format := "qcow2"
+		if b, err := readFile(c.last()); err == nil && !strings.HasPrefix(string(b), qcow2Magic) {
+			format = "raw"
+		}
+		info := `{"format":"` + format + `"}`
 		if b, ok := c.text("backing-" + filepath.Base(filepath.Dir(c.last()))); ok {
-			info = `{"format":"qcow2","backing-filename":"` + b + `"}`
+			info = `{"format":"` + format + `","backing-filename":"` + b + `"}`
 		}
 		c.print(info + "\n")
 	case "create":
-		return c.status(writeFile(c.last(), nil))
+		return c.status(writeFile(c.last(), []byte(qcow2Magic)))
 	}
 	return 0
 }
+
+// qcow2Magic starts a qcow2 file.
+const qcow2Magic = "QFI\xfb"
 
 // swVers stands in for macOS's sw_vers: -productVersion prints
 // $STUB_SW_VERS when that's set. Anything else runs the real sw_vers.

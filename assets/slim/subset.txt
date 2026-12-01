@@ -40,6 +40,10 @@ drivers/char/virtio_console.ko
 drivers/hid/hid-generic.ko
 drivers/usb/host/xhci-pci.ko
 drivers/usb/host/xhci-hcd.ko
+# QEMU's q35 machine on amd64: its ICH9 SATA controller and SMBus, which the slim e2e section's
+# device check found without a driver
+drivers/ata/ahci.ko
+drivers/i2c/busses/i2c-i801.ko
 # other hypervisors' vsock transports: VMware's carries the net-pf-40 alias, so the first AF_VSOCK
 # socket loaded it on vz, and it took the guest-to-host slot from virtio's, cutting Lima's guest agent
 # off

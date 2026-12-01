@@ -178,6 +178,16 @@ func internalDocLinks() map[string]string {
 		"slim_refused":               "for contributors",
 		"slim_bundle_differs":        "for contributors",
 		"build_snapshot_unreachable": "for contributors",
+		// And the slim VMs it makes.
+		"slim_disks_failed":        "for contributors",
+		"slim_disks_copied":        "for contributors",
+		"slim_vm_busy":             "for contributors",
+		"slim_vm_config_refused":   "for contributors",
+		"slim_disk_source_refused": "for contributors",
+		"slim_disk_head":           "for contributors",
+		"slim_disk_head_refused":   "for contributors",
+		"slim_disk_head_kept":      "for contributors",
+		"slim_boot_failed":         "for contributors",
 		// Lima's QEMU arguments changed shape: devvm's own failure, nothing the
 		// user can do but report it.
 		"qemu_refused": "internal failure",

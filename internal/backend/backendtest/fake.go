@@ -189,9 +189,9 @@ func (f *host) DiskDirs() []string { return nil }
 // Floors is none.
 func (f *host) Floors() backend.Floors { return backend.Floors{} }
 
-// Origin is OriginSteps, none unless a test sets them, or Errs' error for
-// it. It isn't recorded: every key asks it.
-func (f *images) Origin(*backend.From) ([]image.Step, error) {
+// Origin is OriginSteps, none unless a test sets them, whatever the
+// layout, or Errs' error for it. It isn't recorded: every key asks it.
+func (f *images) Origin(*backend.From, state.ImageLayout) ([]image.Step, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.Errs["Origin"]; err != nil {

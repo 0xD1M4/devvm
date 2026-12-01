@@ -151,6 +151,16 @@ func (d Dirs) Kernels() string { return filepath.Join(d.Images(), "kernels") }
 // Kernel is the kernel bundle with this key, in Kernels.
 func (d Dirs) Kernel(key string) string { return filepath.Join(d.Kernels(), key) }
 
+// KernelModulesFile is the name of a kernel bundle's modules image, in
+// its folder and in what its build gives back.
+const KernelModulesFile = "modules.erofs"
+
+// KernelModules is the kernel bundle's modules image, the subset of its
+// modules every slim VM on it mounts, in Kernel.
+func (d Dirs) KernelModules(key string) string {
+	return filepath.Join(d.Kernel(key), KernelModulesFile)
+}
+
 // SlimRoot is a slim base's root, an EROFS image every VM on it boots, in
 // its image's folder.
 func (d Dirs) SlimRoot(key string) string { return filepath.Join(d.Image(key), "root.erofs") }

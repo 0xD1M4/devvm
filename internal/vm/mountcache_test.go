@@ -485,26 +485,74 @@ func TestCheckStateCache(t *testing.T) {
 	}
 }
 
+// A launch that starts a slim VM checks its project folder is mounted
+// once it runs, as its own init boots on without a mount that failed; a
+// legacy VM's start leaves that to its backend's.
+func TestSlimStartChecksMount(t *testing.T) {
+	for _, slim := range []bool{true, false} {
+		e, f, _ := upEnv(t, allNative())
+		st := existingVM(t, e, Options{Network: "open"})
+		vm := st.Name()
+		if slim {
+			if err := st.Update(t.Context(), func(st *state.VM) error { st.Layout = state.SlimLayout; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.Stop(t.Context(), vm); err != nil {
+			t.Fatal(err)
+		}
+		checks := 0
+		f.ExecFunc = func(_ vmname.VM, argv []string, o backend.ExecOpts) error {
+			if len(argv) == 3 && strings.HasPrefix(argv[2], "if mountpoint -q "+shell.Quote(e.Dir)+";") {
+				checks++
+				_, _ = io.WriteString(o.Stdout, "devvm-not-mounted\n")
+			}
+			return nil
+		}
+		err := (Launch{e}).Up(t.Context(), Options{})
+		if got, want := msg.NamesOf(err), map[bool]string{true: "project_unmounted vm=" + vm.String(), false: ""}[slim]; got != want || (checks > 0) != slim {
+			t.Errorf("slim %v: %q, checked %d times", slim, got, checks)
+		}
+		// Refused, it's stopped again with its proxy, its self-check never
+		// run.
+		if in, _ := f.Inspect(t.Context(), vm); slim && in.Status != backend.StatusStopped {
+			t.Errorf("left %s", in.Status)
+		}
+		if _, runs := e.Proxy.PID(vm); slim && runs {
+			t.Error("its proxy still runs")
+		}
+	}
+}
+
 // A launch into a running VM whose project folder has a cache mode (a
-// Linux host's 9p) checks the folder is mounted, refusing one that isn't;
-// one without a mode, or a --clone VM, isn't checked.
+// Linux host's 9p), or into any slim VM, whose own init mounts it,
+// checks the folder is mounted, refusing one that isn't; a legacy VM
+// without a mode, or a --clone VM, isn't checked.
 func TestCheckMounted(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		cache   string // the instance's
+		slim    bool   // the VM's layout is slim
 		answer  string // what the guest says, or "" for a check that fails to run
 		want    string // the launch's refusal
 		checked bool
 	}{
-		{"mounted", backend.CacheNone, "devvm-mounted\n", "", true},
-		{"not mounted", backend.CacheNone, "devvm-not-mounted\n", "project_unmounted", true},
-		{"the check fails", backend.CacheNone, "", "project_unchecked", true},
-		{"no answer", backend.CacheNone, "\n", "project_unchecked", true},
-		{"no mode to report", "", "", "", false},
+		{"mounted", backend.CacheNone, false, "devvm-mounted\n", "", true},
+		{"not mounted", backend.CacheNone, false, "devvm-not-mounted\n", "project_unmounted", true},
+		{"the check fails", backend.CacheNone, false, "", "project_unchecked", true},
+		{"no answer", backend.CacheNone, false, "\n", "project_unchecked", true},
+		{"no mode to report", "", false, "", "", false},
+		{"slim and mounted", "", true, "devvm-mounted\n", "", true},
+		{"slim and not mounted", "", true, "devvm-not-mounted\n", "project_unmounted", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, f, _ := upEnv(t, allNative())
 			st := existingVM(t, e, Options{Network: "open"})
+			if tc.slim {
+				if err := st.Update(t.Context(), func(st *state.VM) error { st.Layout = state.SlimLayout; return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
 			vm := st.Name()
 			in := f.Instances[vm]
 			in.ProjectCache = tc.cache

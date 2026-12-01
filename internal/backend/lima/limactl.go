@@ -175,6 +175,11 @@ type config struct {
 		LocalPort    int   `json:"localPort"`
 		ForwardAgent *bool `json:"forwardAgent"`
 	} `json:"ssh"`
+	// Images is what it boots, as devvm made it: a slim VM's kernel and
+	// command line name its base and kernel bundle (slimDisks.of).
+	Images []limaImage `json:"images"`
+	// AdditionalDisks is a slim VM's root and modules disks (slimDisks.of).
+	AdditionalDisks []limaDisk `json:"additionalDisks"`
 }
 
 // mount is one of a VM's mounts, as Lima's config and --set have it: the

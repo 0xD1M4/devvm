@@ -1,0 +1,518 @@
+package lima
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/platform"
+	"github.com/devvmhq/devvm/internal/safefile"
+	"github.com/devvmhq/devvm/internal/state"
+	"github.com/devvmhq/devvm/internal/vmname"
+)
+
+// A slim VM (design.md's "The disks Lima attaches") is a clone of its
+// slim base's image instance, whose main disk, the VM's own, starts as
+// the base's template. Its root and its modules are Lima disks of its
+// own, devvm-<hash>-<random>-root and -mods (slimDisks.names), which its
+// config names (additionalDisks, neither formatted nor mounted by Lima)
+// and which devvm makes again before every start (slimDisks.remake): Lima
+// converts an additional disk in place at each start on vz, following a
+// backing file a header names, so no disk a VM wrote is one at its next
+// start. Each is copied from a file nothing writes once it's built, the
+// base's root and its kernel bundle's modules (slimDisks.of): with APFS's
+// clone on macOS, and on Linux as a qcow2 overlay of devvm's, whose
+// header devvm wrote. On macOS the main disk's first bytes are checked
+// before every start too (slimDisks.checkHead), as Lima parses it.
+
+// slimDisks is what Lima does with slim VMs' disks, on the Lima it's part
+// of: a type of its own, as each of Lima's roles has one.
+type slimDisks struct{ *Lima }
+
+// slimDiskRE is a slim VM's disk's name: devvm-, the 14 hex digits that
+// end the VM's name, 8 random hex digits and its role, root or mods.
+var slimDiskRE = regexp.MustCompile(`^` + regexp.QuoteMeta(vmname.Prefix) + `([0-9a-f]{` + fmt.Sprint(vmname.HashLen) + `})-[0-9a-f]{8}-(root|mods)$`)
+
+// The roles of a slim VM's disks, which end their names.
+const (
+	roleRoot = "root"
+	roleMods = "mods"
+)
+
+// limaDisk is one of a VM's additionalDisks as Lima's config and --set
+// have it: devvm's are neither formatted nor mounted by Lima's own boot
+// script, which devvm-init refuses otherwise.
+type limaDisk struct {
+	Name   string `json:"name"`
+	Format *bool  `json:"format,omitempty"`
+	Mount  *bool  `json:"mount,omitempty"`
+}
+
+// UnmarshalJSON reads a disk as an object or, as Lima's YAML allows, its
+// name alone.
+func (d *limaDisk) UnmarshalJSON(b []byte) error {
+	var name string
+	if err := json.Unmarshal(b, &name); err == nil {
+		*d = limaDisk{Name: name}
+		return nil
+	}
+	type plain limaDisk
+	return json.Unmarshal(b, (*plain)(d))
+}
+
+// names names a new slim VM's root and modules disks, in that order,
+// with a random part no disk in Lima's home has: no VM, nor a VM made
+// again while its old machine is aside, ever names another's.
+func (d slimDisks) names(vm vmname.VM) ([]string, error) {
+	h, ok := vm.Hash()
+	if !ok {
+		return nil, fmt.Errorf("lima: %s isn't a project VM's name", vm)
+	}
+	for range 8 {
+		var r [4]byte
+		if _, err := rand.Read(r[:]); err != nil {
+			return nil, err
+		}
+		names := []string{
+			vmname.Prefix + h + "-" + hex.EncodeToString(r[:]) + "-" + roleRoot,
+			vmname.Prefix + h + "-" + hex.EncodeToString(r[:]) + "-" + roleMods,
+		}
+		if !exists(d.dir(names[0])) && !exists(d.dir(names[1])) {
+			return names, nil
+		}
+	}
+	return nil, errors.New("lima: no free name for a VM's disks")
+}
+
+// exists reports whether path is there, a link included.
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// sets is clone's --set edits that make vm, a clone of img in layout, a
+// slim VM: its ID and its disks' names (slim.yaml's param and
+// additionalDisks). None for a legacy VM. An image of the other layout
+// than the VM's is refused: a slim VM from a legacy image would get disks
+// it doesn't boot, and a legacy VM from a slim image none of the disks it
+// needs.
+func (d slimDisks) sets(vm vmname.VM, img instance, layout state.ImageLayout) ([]string, error) {
+	_, slim := slimBaseOf(img)
+	if slim != (layout == state.SlimLayout) {
+		return nil, fmt.Errorf("lima: %s is an image of another layout than %s's, %s", img.Name, vm, layout)
+	}
+	if !slim {
+		return nil, nil
+	}
+	id, err := newVMID()
+	if err != nil {
+		return nil, err
+	}
+	names, err := d.names(vm)
+	if err != nil {
+		return nil, err
+	}
+	disks := make([]limaDisk, len(names))
+	for i, n := range names {
+		disks[i] = limaDisk{Name: n, Format: ptr(false), Mount: ptr(false)}
+	}
+	return []string{"--set", ".param.devvm_vm_id=" + yqJSON(id), "--set", ".additionalDisks = " + yqJSON(disks)}, nil
+}
+
+// newVMID is a slim VM's ID, which devvm-init tells its first boot by
+// (slim.yaml's param): 32 random hex digits.
+func newVMID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// slimBaseOf is the key of the slim base in boots, as its config has it
+// from its image (slimImages): the kernel's command line's devvm.base=,
+// and whether it boots one.
+func slimBaseOf(in instance) (string, bool) {
+	if in.Config == nil || len(in.Config.Images) != 1 || in.Config.Images[0].Kernel == nil {
+		return "", false
+	}
+	for _, f := range strings.Fields(in.Config.Images[0].Kernel.Cmdline) {
+		if k, ok := strings.CutPrefix(f, "devvm.base="); ok && image.IsKey(k) {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+// slimNamed is the names of the disks of devvm's slim VMs that in's
+// config names, in order.
+func slimNamed(in instance) []string {
+	var names []string
+	if in.Config == nil {
+		return nil
+	}
+	for _, d := range in.Config.AdditionalDisks {
+		if slimDiskRE.MatchString(d.Name) {
+			names = append(names, d.Name)
+		}
+	}
+	return names
+}
+
+// slimVM is a slim VM's disks as its start makes them: each Lima disk's
+// name and the file on this machine it's made from.
+type slimVM struct {
+	names, sources []string
+}
+
+// of reads a VM's disks from its config (in), and whether it's slim: it
+// names devvm's disks. A slim VM must name its own two disks and no
+// other, unformatted and unmounted, and boot a slim base whose files are
+// in devvm's images folder: the root of the base its command line names,
+// and the modules of the kernel bundle its kernel came from.
+func (d slimDisks) of(in instance) (slimVM, bool, error) {
+	if len(slimNamed(in)) == 0 {
+		return slimVM{}, false, nil
+	}
+	h, _ := in.Name.Hash()
+	bad := func(why string) (slimVM, bool, error) {
+		return slimVM{}, true, msg.SlimVMConfigRefused(filepath.Join(d.Dirs.LimaVM(in.Name), "lima.yaml"), in.Name, why)
+	}
+	disks := in.Config.AdditionalDisks
+	if len(disks) != 2 {
+		return bad("it names other disks than its root and modules")
+	}
+	s := slimVM{names: make([]string, 2), sources: make([]string, 2)}
+	for i, disk := range disks {
+		m := slimDiskRE.FindStringSubmatch(disk.Name)
+		role := []string{roleRoot, roleMods}[i]
+		switch {
+		case m == nil || m[1] != h || m[2] != role:
+			return bad("its disk " + disk.Name + " isn't its own " + role)
+		case disk.Format == nil || *disk.Format || disk.Mount == nil || *disk.Mount:
+			return bad("Lima would format or mount " + disk.Name)
+		}
+		s.names[i] = disk.Name
+	}
+	key, ok := slimBaseOf(in)
+	if !ok {
+		return bad("it boots no slim base")
+	}
+	kdir := filepath.Dir(in.Config.Images[0].Kernel.Location)
+	bundle := filepath.Base(kdir)
+	if !image.IsKey(bundle) || kdir != d.Dirs.Kernel(bundle) {
+		return bad("its kernel isn't a kernel bundle's in " + d.Dirs.Kernels())
+	}
+	s.sources[0], s.sources[1] = d.Dirs.SlimRoot(key), d.Dirs.KernelModules(bundle)
+	return s, true, nil
+}
+
+// disksDir is the folder of Lima's disks in its home, lima.
+func disksDir(lima string) string { return filepath.Join(lima, "_disks") }
+
+// dir is a Lima disk's folder, in Lima's home.
+func (d slimDisks) dir(name string) string { return filepath.Join(disksDir(d.Dirs.Lima), name) }
+
+// file is a Lima disk's file, which the VM writes.
+func (d slimDisks) file(name string) string { return filepath.Join(d.dir(name), "datadisk") }
+
+// remake makes a slim VM's root and modules disks again, as in, stopped,
+// has them: nothing for any other VM. Only once it's stopped, as Lima
+// has them in use otherwise. On macOS it checks the VM's main disk first
+// (checkHead) and zeroes the first bytes of the copies the VM wrote, so
+// Lima reads nothing the VM put there, then deletes both in one call and
+// imports each from its file, checked (checkSource). A start cut short
+// between the delete and the imports finds them gone, and the next start
+// makes them.
+func (d slimDisks) remake(ctx context.Context, in instance, stopped bool) error {
+	s, ok, err := d.of(in)
+	if err != nil || !ok {
+		return err
+	}
+	vm := in.Name
+	if !stopped {
+		return msg.SlimVMBusy(vm)
+	}
+	for i, src := range s.sources {
+		if err := checkSource(src, vm); err != nil {
+			return err
+		}
+		if d.OS == "darwin" && i == 0 && !sameVolume(src, d.Dirs.Lima) {
+			d.Warn(msg.SlimDisksCopied(d.Dirs.Lima, d.Dirs.Images(), vm))
+		}
+	}
+	if d.OS == "darwin" {
+		if err := d.checkHead(vm); err != nil {
+			return err
+		}
+	}
+	if err := d.drop(ctx, vm, s.names); err != nil {
+		return err
+	}
+	for i, name := range s.names {
+		if err := d.importDisk(ctx, vm, name, s.sources[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkSource refuses src, a file a slim VM's disk is made from, unless
+// it's a regular file, not a link, whose first bytes are zero
+// (backend.ZeroHead), as the build checked it: so a header Lima would
+// read never comes from it.
+func checkSource(src string, vm vmname.VM) error {
+	head, _, err := backend.ReadHead(src, backend.DiskHeadLen)
+	if err != nil {
+		return msg.SlimDiskSourceRefused(src, vm, err.Error()).Because(err)
+	}
+	if err := backend.ZeroHead(head); err != nil {
+		return msg.SlimDiskSourceRefused(src, vm, err.Error())
+	}
+	return nil
+}
+
+// sameVolume reports whether a and b are on one volume, as far as stat
+// tells: an import from another volume is a full copy.
+func sameVolume(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return true
+	}
+	fb, err := os.Stat(b)
+	if err != nil {
+		return true
+	}
+	return platform.SameDevice(fa, fb)
+}
+
+// checkHead checks the first bytes of vm's main disk, stopped, before
+// Lima parses it: when they aren't zero, which only something in the VM
+// writing past its file system does, devvm says why and asks to zero
+// them. Only a terminal answers (--force never does), and a VM whose
+// bytes stay doesn't start. A missing disk is Lima's to report.
+func (d slimDisks) checkHead(vm vmname.VM) error {
+	head, _, err := backend.ReadHead(d.disk(vm), backend.DiskHeadLen)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if backend.ZeroHead(head) == nil {
+		return nil
+	}
+	yes, err := d.Ask(msg.SlimDiskHead(vm).RefusedWith(msg.SlimDiskHeadRefused(vm)).About(msg.SlimDiskHeadWhy(vm)))
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return msg.SlimDiskHeadKept(vm)
+	}
+	return zeroHead(d.disk(vm))
+}
+
+// zeroHead writes zeros over the first bytes of path, a regular file
+// that isn't a link, which a VM wrote as its disk. A missing one is left
+// so.
+func zeroHead(path string) error {
+	f, err := openWritable(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err = f.WriteAt(make([]byte, min(int64(backend.DiskHeadLen), f.Info.Size())), 0)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// openWritable opens path, a regular file that isn't a link, for writing.
+// A copy still 0444, its import's chmod cut short, is made the user's
+// first: devvm's own file in its Lima home, which no VM writes.
+func openWritable(path string) (*safefile.File, error) {
+	f, err := safefile.Open(path, safefile.Opts{Write: true})
+	if !errors.Is(err, fs.ErrPermission) {
+		return f, err
+	}
+	fi, lerr := os.Lstat(path)
+	if lerr != nil || !fi.Mode().IsRegular() {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, err
+	}
+	return safefile.Open(path, safefile.Opts{Write: true})
+}
+
+// drop deletes a VM's slim disks, names, in one limactl disk delete,
+// which --force makes delete a disk a VM's config names or a stale lock
+// holds (a start that was killed), each one's first bytes zeroed first on
+// macOS, where Lima parses it as it deletes it: nothing for none. A
+// missing one is skipped.
+func (d slimDisks) drop(ctx context.Context, vm vmname.VM, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	if err := d.zeroHeads(names); err != nil {
+		return err
+	}
+	args := slices.Concat([]string{"disk", "delete", "--tty=false", "--force"}, names)
+	if err := d.Runner.Run(ctx, msg.SlimDisks(vm), d.limactl(ctx, args...)); err != nil {
+		return backend.Logged(msg.SlimDisksFailed(vm))
+	}
+	return nil
+}
+
+// zeroHeads writes zeros over the first bytes of each of the disks names,
+// which a stopped VM wrote, on macOS, where Lima parses a raw disk the VM
+// writes as it deletes it; on Linux each is devvm's overlay, its header
+// devvm's own.
+func (d slimDisks) zeroHeads(names []string) error {
+	if d.OS != "darwin" {
+		return nil
+	}
+	for _, n := range names {
+		if err := zeroHead(d.file(n)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stopVM stops in, a slim VM on macOS that isn't stopped: with --force
+// when force is set, as for a broken VM, else as Lima stops a VM and then
+// with --force when that fails, as stopped at all is what counts. Lima's
+// hostagent and limactl stop --force parse each of its disks as they stop
+// it, and a header the VM wrote there can fail that parse (a backing file
+// that names itself takes every descriptor) or hold it for good (one that
+// names a FIFO), so every stop after it would fail. So each forced stop
+// gets ForceWait, and when it fails leaving neither the hostagent nor the
+// driver, so nothing the VM runs can write its disks, devvm zeroes its
+// copies' first bytes and stops it with --force once more, which then
+// parses nothing the VM wrote.
+func (d slimDisks) stopVM(ctx context.Context, in instance, force bool) error {
+	vm := in.Name
+	if !force {
+		if err := d.stop(ctx, vm); err == nil {
+			return nil
+		}
+	}
+	err := d.forced(ctx, vm)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	now, ierr := d.inspect(ctx, vm)
+	if ierr != nil || now.HostAgentPID != 0 || now.DriverPID != 0 {
+		return err
+	}
+	if err := d.zeroHeads(slimNamed(in)); err != nil {
+		return err
+	}
+	return d.forced(ctx, vm)
+}
+
+// forced stops vm with --force, for ForceWait at most.
+func (d slimDisks) forced(ctx context.Context, vm vmname.VM) error {
+	fctx, cancel := context.WithTimeout(ctx, d.ForceWait)
+	defer cancel()
+	if err := d.stop(fctx, vm, "--force"); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	return nil
+}
+
+// importDisk makes vm's Lima disk name from src: on macOS the file
+// itself, which Lima clones on APFS, and on Linux a qcow2 overlay of it
+// that devvm writes, with its backing format named (raw), as a copy there
+// would be a full one. The copy is the user's alone (0600), as a clone
+// keeps its source's 0444, which vz can't open for writing.
+func (d slimDisks) importDisk(ctx context.Context, vm vmname.VM, name, src string) error {
+	file := src
+	if d.overlays() {
+		dir, err := os.MkdirTemp("", "devvm-disk.")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		file = filepath.Join(dir, "disk.qcow2")
+		if err := d.Runner.Run(ctx, msg.SlimDisks(vm), qemuImg(ctx, "create", "-q", "-f", "qcow2", "-b", src, "-F", "raw", file)); err != nil {
+			return backend.Logged(msg.SlimDisksFailed(vm))
+		}
+	}
+	if err := d.Runner.Run(ctx, msg.SlimDisks(vm), d.limactl(ctx, "disk", "import", "--tty=false", name, file)); err != nil {
+		return backend.Logged(msg.SlimDisksFailed(vm))
+	}
+	return os.Chmod(d.file(name), 0o600)
+}
+
+// console is the console log a slim VM's boot writes why it stopped to,
+// as Lima keeps it for in's driver: vz's virtio console, or QEMU's serial
+// port.
+func (d slimDisks) console(in instance) string {
+	name := serialLog
+	if in.VMType == "vz" || in.VMType == "" && d.OS == "darwin" {
+		name = serialvLog
+	}
+	return filepath.Join(d.Dirs.LimaVM(in.Name), name)
+}
+
+// Forget deletes the slim disks of vm, which Lima no longer has, that no
+// instance names: those a VM's start, killed, or a Lima delete outside
+// devvm left (devvm gc --orphans). It reads Lima's disks' folder, so a
+// VM with none runs no command. A VM Lima has is refused.
+func (l *housekeeping) Forget(ctx context.Context, vm vmname.VM) error {
+	h, ok := vm.Hash()
+	if !ok {
+		return nil
+	}
+	entries, err := os.ReadDir(disksDir(l.Dirs.Lima))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var mine []string
+	for _, e := range entries {
+		if m := slimDiskRE.FindStringSubmatch(e.Name()); m != nil && m[1] == h {
+			mine = append(mine, e.Name())
+		}
+	}
+	if len(mine) == 0 {
+		return nil
+	}
+	ins, err := l.list(ctx)
+	if err != nil {
+		return err
+	}
+	for _, in := range ins {
+		if in.Name == vm {
+			// Not a message, as Leftovers.Forget's "its backend has it"
+			// isn't: every caller has just deleted vm, or found Lima
+			// without it under the creation lock, so only a limactl
+			// that broke its word gets here.
+			return fmt.Errorf("lima: %s is still there", vm)
+		}
+		mine = slices.DeleteFunc(mine, func(n string) bool { return slices.Contains(slimNamed(in), n) })
+	}
+	return slimDisks{l.Lima}.drop(ctx, vm, mine)
+}

@@ -42,6 +42,9 @@ stdout '^limactl delete -f devvm-img-[0-9a-f]{12}$'
 stdout '^limactl create --tty=false --mount-none --name=devvm-img-[0-9a-f]{12} --set \.images = \[\{"location":"\S+/images/[0-9a-f]{12}/template\.raw","arch":"\w+","kernel":\{"location":"\S+/images/kernels/[0-9a-f]{12}/kernel","cmdline":"console=\w+ quiet .* devvm\.base=[0-9a-f]{12}"\},"initrd":\{"location":"\S+/images/kernels/[0-9a-f]{12}/initrd"\}\}\] --cpus=\d+ --memory=\d+ --disk=4 -$'
 # The image's instance never starts: its creation is the build's last call.
 stdout 'template\.raw.* --disk=4 -\n\z'
+# It gets slim.yaml, with the VM ID's param and its data file.
+grep '^  devvm_vm_id: ' $STUB_DIR/create-template
+grep '\{\{\.Param\.devvm_vm_id\}\}' $STUB_DIR/create-template
 
 # The record: the slim layout and the bundle's key; the root, the template
 # and the bundle kept read-only; the package set recorded.

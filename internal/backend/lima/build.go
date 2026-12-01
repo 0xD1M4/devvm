@@ -114,7 +114,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	o, size := origin{}, backend.Size{}
 	if spec.Parent == "" {
 		// What it's made from is its recipe's origin, as given.
-		if o, err = l.originOf(spec.Recipe.Origin, spec.From); err != nil {
+		if o, err = l.originOf(spec.Recipe.Origin, spec.From, spec.SlimBase()); err != nil {
 			return backend.Built{}, err
 		}
 		var want backend.Size
@@ -192,7 +192,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	if err := os.RemoveAll(l.Dirs.VM(inst).Dir); err != nil {
 		return backend.Built{}, err
 	}
-	if err := l.remakeSlim(ctx, inst, spec, o.yaml, size, files, &created); err != nil {
+	if err := l.remakeSlim(ctx, inst, spec, o.slimYAML, size, files, &created); err != nil {
 		return backend.Built{}, err
 	}
 	if l.overlays() {

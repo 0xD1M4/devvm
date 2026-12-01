@@ -99,6 +99,10 @@ type rereadInVM struct {
 	Tools        tools.InVM       `json:"tools"`
 	Forward      string           `json:"forward,omitempty"`
 	Devcontainer devcontainerInVM `json:"devcontainer"`
+	// Layout is, in Was alone, the VM's layout before its new machine was
+	// made, which madeWith gives the new one's and putBack gives back: a
+	// start reads it (a slim VM's project mount is checked).
+	Layout state.ImageLayout `json:"layout,omitempty"`
 }
 
 // fromOf is the from p makes t's VM again from: Reread's, else the VM's.
@@ -674,7 +678,7 @@ func (e remaking) finish(ctx context.Context, t *target, p remakeInVM, c chainOf
 		git, cache = e.Protector(t.f.Dir).NewSection(false), e.switchCache(t)
 	}
 	err = st.Update(ctx, func(st *state.VM) error {
-		if err := madeWith(st, p); err != nil {
+		if err := madeWith(st, p, c.layout); err != nil {
 			return err
 		}
 		return switchedTo(st, p.Clone, p.CloneTo, git, cache)
@@ -712,10 +716,11 @@ func (e remaking) finish(ctx context.Context, t *target, p remakeInVM, c chainOf
 }
 
 // madeWith records in st, inside st.Update, that its remake p made its
-// new machine (Made): what the VM had of what p may read again
-// (rereadOf) kept in Was the first time, for putBack, then p's reread
-// devcontainer.json in its place (setReread), and its commands run again.
-func madeWith(st *state.VM, p remakeInVM) error {
+// new machine (Made) in layout: what the VM had of what p may read again
+// (rereadOf) and its layout kept in Was the first time, for putBack, then
+// the new machine's layout, and p's reread devcontainer.json in its place
+// (setReread), and its commands run again.
+func madeWith(st *state.VM, p remakeInVM, layout state.ImageLayout) error {
 	r, err := state.Section[remakeInVM](st, remakeSection)
 	if err != nil {
 		return err
@@ -725,11 +730,13 @@ func madeWith(st *state.VM, p remakeInVM) error {
 		if err != nil {
 			return err
 		}
+		was.Layout = st.Layout
 		r.Made, r.Was = true, &was
 		if err := state.SetSection(st, remakeSection, r); err != nil {
 			return err
 		}
 	}
+	st.Layout = layout
 	if p.Reread != nil {
 		return setReread(st, *p.Reread)
 	}
@@ -844,6 +851,7 @@ func (e remaking) putBack(ctx context.Context, t *target) error {
 			if err := setReread(st, *r.Was); err != nil {
 				return err
 			}
+			st.Layout = r.Was.Layout
 		}
 		return edit(st, remakeSection, func(r *remakeInVM) error { r.Made, r.Was = false, nil; return nil })
 	})

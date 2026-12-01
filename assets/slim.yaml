@@ -1,0 +1,20 @@
+# Lima template for a slim base's image instance and every VM made from it (design.md's "The slim
+# base"), which base's key hashes. No images here: devvm sets the template disk, the kernel, the
+# initrd and the command line when it makes the image's instance, and each VM's own root and
+# modules disks (additionalDisks, format: false, mount: false) when it clones it.
+# The VM's ID, which devvm sets on each VM it clones: devvm-init gives a VM whose disk holds another
+# ID new ssh host keys and a new ext4 UUID. Lima refuses a param nothing uses, so the one data file
+# below holds it, which devvm-init checks against param.env.
+param:
+  devvm_vm_id: "00000000000000000000000000000000"
+provision:
+  - mode: data
+    path: /run/devvm/vm-id
+    owner: "root:root"
+    permissions: "644"
+    overwrite: true
+    content: |
+      {{.Param.devvm_vm_id}}
+containerd:
+  system: false
+  user: false
