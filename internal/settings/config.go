@@ -50,6 +50,9 @@ type configFile struct {
 	// UbuntuMirror is base's first mirror (UbuntuMirror), which no command
 	// saves.
 	UbuntuMirror opt[ubuntuMirrorKind] `toml:"ubuntu-mirror"`
+	// KernelModules is the set of kernel modules slim VMs get
+	// (KernelModules), which no command saves.
+	KernelModules opt[kernelModulesKind] `toml:"kernel-modules"`
 	// ReleaseCheck is the daily check for a newer release (ReleaseCheck),
 	// which no command saves.
 	ReleaseCheck opt[switchKind] `toml:"release-check"`
@@ -148,7 +151,7 @@ func (c *configFile) refused() (msg.M, bool) {
 	for _, v := range []refuser{
 		&c.Network, &c.Ports, &c.Features, &c.Agents, &c.Layers, &c.Size.CPUs, &c.Size.Memory, &c.Size.Disk,
 		&r.Logs.Runs, &r.History.Age, &r.History.Count, &r.Tools.UnusedAge, &r.Orphans.Age, &r.NixCache.Size,
-		&c.Proxy.HTTPS, &c.Proxy.HTTP, &c.Proxy.NoProxy, &c.UbuntuMirror, &c.PasteDir, &c.FollowLinks, c.PassKeys,
+		&c.Proxy.HTTPS, &c.Proxy.HTTP, &c.Proxy.NoProxy, &c.UbuntuMirror, &c.KernelModules, &c.PasteDir, &c.FollowLinks, c.PassKeys,
 	} {
 		if m, ok := v.refusal(); ok {
 			return m, true

@@ -81,6 +81,7 @@ func slimSection(s *S) {
 	sv.allocated(vm, 100)
 	big := sv.second()
 	sv.allocated(big, 200)
+	kernelRun{sv}.kernelUpdates(dir, vm, sv.bigDir, big)
 	sv.damagedDisk(dir, vm)
 	for _, d := range []string{dir, sv.bigDir} {
 		if d != "" {

@@ -190,6 +190,7 @@ func TestSlimPlanMissingFile(t *testing.T) {
 		{ubuntu.ArchiveKeyring, image.Base},
 		{backend.SlimBuildScript, image.Base},
 		{"layers/base.sh", image.Base},
+		{backend.SlimLayerCheck, "wg"},
 	} {
 		t.Run(c.file, func(t *testing.T) {
 			st := newSlimTest(t)

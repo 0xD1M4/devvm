@@ -183,5 +183,21 @@ func TestBuildImageSourcesUnreachable(t *testing.T) {
 		if _, err := l.BuildImage(t.Context(), c.spec(l)); msg.IDOf(err) != "script_failed" {
 			t.Errorf("%s's exit 76: %v", name, err)
 		}
+		// Nor is its 77 the layer check's.
+		l, f = buildLima(t, "darwin", c.parent)
+		f.exit = map[string]int{c.line: backend.ExitKernelOutput}
+		if _, err := l.BuildImage(t.Context(), c.spec(l)); msg.IDOf(err) != "script_failed" {
+			t.Errorf("%s's exit 77: %v", name, err)
+		}
+	}
+	// The slim layer check's 77 says the layer left something of the
+	// kernel's in the image.
+	l, f = buildLima(t, "darwin", "")
+	check := slimSpec(t, l)
+	check.Recipe.Steps = []image.Step{{Name: backend.SlimLayerCheck, Data: []byte("exit 77\n"), Root: true}}
+	check.Slim = &backend.Slim{Take: func(io.Reader) (backend.SlimFiles, error) { return backend.SlimFiles{}, nil }}
+	f.exit = map[string]int{"limactl shell --start=false --workdir / " + inst + " sudo bash -s": backend.ExitKernelOutput}
+	if _, err := l.BuildImage(t.Context(), check); msg.NamesOf(err) != "layer_kernel_output vm="+inst {
+		t.Errorf("the layer check's exit 77: %v", err)
 	}
 }

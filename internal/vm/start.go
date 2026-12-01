@@ -67,7 +67,7 @@ func (s starter) bringUp(ctx context.Context, t *target, o upOpts) (backend.Conf
 	}
 	// The kernel a stopped slim VM boots, which may ask: never under a
 	// status line.
-	if err := kernels(s).move(t); err != nil {
+	if err := kernels(s).move(ctx, t); err != nil {
 		return backend.Confinement{}, err
 	}
 	running := t.in.Status == backend.StatusRunning

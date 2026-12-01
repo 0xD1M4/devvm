@@ -762,6 +762,17 @@ other = "{{.script}} in {{.vm}} reached no package source, neither the mirror yo
 [build_snapshot_unreachable]
 other = "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, which base's packages come from. The service may be down, so run the command again later."
 
+[layer_kernel_output]
+other = "The layer's build in {{.vm}} left kernel modules or a kernel package in the image, which a slim VM's own kernel can't use: its build log names each. Install DKMS modules and kernel packages in the project's VM instead."
+
+[layer_kernel_declaration_bad]
+description = "line is the line's number in the layer's script; text is the line"
+other = "Line {{.line}} of the layer {{.layer}}, {{.text}}, isn't a devvm-kernel line devvm reads. Write # devvm-kernel: then the kernel options the layer needs, such as CONFIG_WIREGUARD, at most 64."
+
+[layer_kernel_feature_missing]
+description = "option is a kernel config option, such as CONFIG_WIREGUARD; version is the kernel's package version"
+other = "The layer {{.layer}} needs {{.option}}, which kernel {{.version}} doesn't build, as a module or built in. Take it off the layer's devvm-kernel line."
+
 [packages_missing]
 description = "name and version are a package base's key recorded, which devvm's package cache lacks or has changed"
 other = "devvm's package cache doesn't have {{.name}} {{.version}}, which this base recorded, so devvm can't build it again. Run devvm rebuild base to record base's packages again."
@@ -893,7 +904,7 @@ description = "modules are the DKMS modules that weren't built, by name and vers
 other = "{{.vm}}'s DKMS modules {{.modules}} aren't built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
 
 [checking_kernel]
-description = "a status step: devvm update checks the kernel slim VMs move to, and builds it when it's newer or damaged; time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
+description = "a status step: devvm update checks the kernel slim VMs move to, and builds it when it's newer or damaged, and a slim VM's launch or a slim layer's build builds a kernel's full set of modules; time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
 other = "checking the kernel of Ubuntu's archive at {{.time}}"
 
 [kernel_building]

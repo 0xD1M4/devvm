@@ -2,6 +2,7 @@ package vm
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -75,6 +76,85 @@ func TestKernelUpdatePlan(t *testing.T) {
 	}
 	if got, err := u.plan(changed); err != nil || got != at {
 		t.Errorf("damaged: %q, %v; want %q", got, err, at)
+	}
+}
+
+// config.toml's kernel-modules = "full" moves a stopped slim VM to its
+// kernel's full set of modules at its next launch, saying so, which a
+// launch builds first when the bundle lacks it; back to the subset is a
+// move too. A layer of the VM's image that declares an option only the
+// full set builds asks for it the same way.
+func TestKernelFullSet(t *testing.T) {
+	e, f, _ := upEnv(t, allNative())
+	e.Layout = state.SlimLayout
+	s := slimArchive(t, e, f)
+	said := &msg.Recorder{}
+	fake(e).OnAny = said.Add
+	if err := (Launch{e}).Up(t.Context(), slimOpts()); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	vm := vmName(t, e)
+	pin, err := state.ReadKernelPin(e.Dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := s.Bundle(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SlimOut = buildtest.BundleOut(full)
+	if err := os.MkdirAll(e.Dirs.Config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.Dirs.ConfigFile(), []byte("kernel-modules = \"full\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stopVM(t, f, stateOf(t, e, vm))
+	said.Reset()
+	if err := (Launch{e}).Up(t.Context(), slimOpts()); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if k := lastKernel(f); k.Bundle != pin.Current || !k.Full {
+		t.Errorf("the full set's start: %+v", k)
+	}
+	if !slices.Contains(said.Names(), "kernel_modules_moving version="+buildtest.PackageVersion+" vm="+vm.String()) {
+		t.Errorf("said %q", said.Names())
+	}
+	if _, err := os.Stat(e.Dirs.KernelFile(pin.Current, paths.KernelFullFile)); err != nil {
+		t.Errorf("the full set wasn't built: %v", err)
+	}
+	if k := kernelOf(t, e, vm); !k.Boot.Full || k.Previous != (kernel.Boot{Bundle: pin.Current}) {
+		t.Errorf("its state: %+v", k)
+	}
+	// Back to the subset.
+	if err := os.WriteFile(e.Dirs.ConfigFile(), []byte("kernel-modules = \"subset\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stopVM(t, f, stateOf(t, e, vm))
+	if err := (Launch{e}).Up(t.Context(), slimOpts()); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if k := lastKernel(f); k.Full {
+		t.Errorf("the subset's start: %+v", k)
+	}
+	// A layer of its image that declares an option only the full set
+	// builds: its state's image, as a VM on that layer has it.
+	if err := os.MkdirAll(e.Dirs.Layers(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.Dirs.Layers(), "sound.sh"), []byte("#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := stateOf(t, e, vm)
+	if err := st.Update(t.Context(), func(st *state.VM) error { st.Image = "sound"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	stopVM(t, f, st)
+	if err := (Launch{e}).Up(t.Context(), slimOpts()); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if k := lastKernel(f); !k.Full {
+		t.Errorf("a layer's option: %+v", k)
 	}
 }
 

@@ -1,0 +1,354 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// The slim section's checks of design.md's "Kernel updates" and "The
+// kernel's modules", on real Lima and Ubuntu's real archive: a layer's
+// devvm-kernel lines checked before it builds, the full set built for one
+// that needs it; a VM with a DKMS module moved to the kernel of an older
+// snapshot (oldSnapshot) and back, refused without a terminal, its module
+// built again from the old kernel's snapshot as it boots, and a module
+// that fails to build named; a VM without DKMS moved with no network; one
+// whose new kernel doesn't boot started on the one it had, and asked at
+// its next start; a switch to the full set of modules and back.
+
+// oldSnapshot is a snapshot of Ubuntu's archive a month or so before the
+// run's own, whose kernel is older than the live archive's.
+const oldSnapshot = "20261101T000000Z"
+
+// kernelRun is the slim section's kernel checks, on its state.
+type kernelRun struct{ *slimVMs }
+
+// kernelUpdates runs the section's kernel checks on its two VMs: vm in
+// dir, which gets DKMS modules, and big in bigDir, which has none. Each
+// VM ends on the base's own bundle, which is current again.
+func (sv kernelRun) kernelUpdates(dir, vm, bigDir, big string) {
+	sv.layerKernel()
+	sv.dkmsMove(dir, vm, bigDir, big)
+	sv.fallBack(bigDir, big)
+	sv.fullSet(bigDir, big)
+}
+
+// kernelPin is images/kernel.json, the current bundle.
+type kernelPin struct {
+	Current  string `json:"current"`
+	Snapshot string `json:"snapshot"`
+}
+
+// pin reads the current bundle.
+func (sv kernelRun) pin() kernelPin {
+	var p kernelPin
+	_ = json.Unmarshal([]byte(readText(filepath.Join(sv.s.Paths.Images, "kernel.json"))), &p)
+	return p
+}
+
+// bundleRelease is the kernel release the bundle with key boots.
+func (sv kernelRun) bundleRelease(key string) string {
+	return CaptureLine(readText(filepath.Join(sv.s.Paths.Images, "kernels", key, "bundle.txt")), `^release (\S+)$`)
+}
+
+// update runs devvm update in dir, building the kernel of the snapshot at.
+func (sv kernelRun) update(dir, at string) (Res, error) {
+	return sv.s.Run(Cmd{Args: []string{sv.s.sb.devvm, "update", "--force"}, Dir: dir, Env: append(sv.env, "DEVVM_SNAPSHOT="+at)})
+}
+
+// relaunchStopped stops dir's VM and launches it again, without a
+// terminal.
+func (sv kernelRun) relaunchStopped(dir string) (Res, error) {
+	if _, err := sv.s.Devvm(dir, "stop"); err != nil {
+		return Res{}, err
+	}
+	return sv.relaunch(dir)
+}
+
+// yes stops dir's VM and launches it again in a terminal, answering yes.
+func (sv kernelRun) yes(dir string) (Res, error) {
+	if _, err := sv.s.Devvm(dir, "stop"); err != nil {
+		return Res{}, err
+	}
+	return TTYRun(sv.s, dir, "y\nexit", append([]string{"env"}, append(sv.env, sv.s.sb.devvm)...)...)
+}
+
+// uname is the kernel release vm runs.
+func (sv kernelRun) uname(vm string) string {
+	r, _ := sv.s.InVM(vm, "uname -r")
+	return strings.TrimSpace(r.Stdout)
+}
+
+// layerKernel: a layer's devvm-kernel lines are checked against the
+// current kernel before anything of it builds, on this machine: WireGuard,
+// which the subset has, passes; an option only the full set builds has the
+// full set built first; one the kernel doesn't build is refused, naming
+// it. Lima builds no slim layer yet, so each that passes is then refused.
+func (sv kernelRun) layerKernel() {
+	s := sv.s
+	s.Check("slim: a layer's devvm-kernel lines, checked before it builds", func() error {
+		if sv.bundle == "" {
+			return errNo
+		}
+		if err := os.MkdirAll(s.Paths.Layers, 0o700); err != nil {
+			return err
+		}
+		layers := map[string]string{
+			"e2ewg":    "CONFIG_WIREGUARD CONFIG_TUN",
+			"e2esound": "CONFIG_SND_DUMMY",
+			"e2ekasan": "CONFIG_KASAN",
+		}
+		for name, opts := range layers {
+			if err := os.WriteFile(filepath.Join(s.Paths.Layers, name+".sh"), []byte("#!/bin/bash\n# devvm-kernel: "+opts+"\necho "+name+"\n"), 0o600); err != nil {
+				return err
+			}
+		}
+		defer func() {
+			for name := range layers {
+				_ = os.Remove(filepath.Join(s.Paths.Layers, name+".sh"))
+			}
+		}()
+		full := filepath.Join(s.Paths.Images, "kernels", sv.pin().Current, "modules-full.erofs")
+		res, err := sv.devvm(s.sb.work, "build", "e2ewg")
+		if err == nil || strings.Contains(res.Out, "layer_kernel") || !strings.Contains(res.Out, "image_layout_unbuilt") || Exists(full) {
+			return fmt.Errorf("WireGuard: %w\n%s", err, lastLines(res.Out, 10))
+		}
+		t := time.Now()
+		res, err = sv.devvm(s.sb.work, "build", "e2esound")
+		if err == nil || strings.Contains(res.Out, "layer_kernel") || !Exists(full) {
+			return fmt.Errorf("the full set: %w\n%s", err, lastLines(res.Out, 10))
+		}
+		s.Note(fmt.Sprintf("slim: the full set of modules built in %s, %d MB", time.Since(t).Round(time.Second), fileSize(full)>>20))
+		res, err = sv.devvm(s.sb.work, "build", "e2ekasan")
+		if err == nil || !res.Has("devvm: layer_kernel_feature_missing layer=e2ekasan option=CONFIG_KASAN version="+CaptureLine(readText(filepath.Join(s.Paths.Images, "kernels", sv.pin().Current, "bundle.txt")), `^package-version (\S+)$`)) {
+			return fmt.Errorf("KASAN: %w\n%s", err, lastLines(res.Out, 10))
+		}
+		return nil
+	}, Builds())
+}
+
+// fileSize is path's size, 0 when it isn't there.
+func fileSize(path string) int64 {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// dkmsMove: vm gets a DKMS module, and one that builds only for its
+// kernel; devvm update builds the kernel of an older snapshot and makes
+// it current. Without a terminal vm's move is refused and it boots the
+// kernel it had; in one, yes moves it, devvm-kmod builds its module for
+// the old kernel from that kernel's snapshot as it boots, and the other's
+// failure is named. big, with no DKMS module, moves to it with no
+// network. devvm update back to the run's own snapshot builds the base's
+// bundle again, the same bytes, and vm moves back, its module still there.
+func (sv kernelRun) dkmsMove(dir, vm, bigDir, big string) {
+	s := sv.s
+	var own, newRel, oldRel string
+	s.Check("slim: a VM with a DKMS module", func() error {
+		if vm == "" || sv.bundle == "" {
+			return errNo
+		}
+		own, newRel = sv.pin().Snapshot, sv.uname(vm)
+		script := `set -e
+sudo apt-get update -q >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends dkms "linux-headers-$(uname -r)" >/dev/null
+mod() { # NAME MAKE: a module, its dkms.conf's MAKE
+  sudo mkdir -p "/usr/src/$1-1.0"
+  printf '#include <linux/module.h>\nMODULE_LICENSE("GPL");\nstatic int __init m_init(void) { return 0; }\nstatic void __exit m_exit(void) {}\nmodule_init(m_init);\nmodule_exit(m_exit);\n' | sudo tee "/usr/src/$1-1.0/$1.c" >/dev/null
+  printf 'obj-m := %s.o\n' "$1" | sudo tee "/usr/src/$1-1.0/Makefile" >/dev/null
+  printf 'PACKAGE_NAME="%s"\nPACKAGE_VERSION="1.0"\nBUILT_MODULE_NAME[0]="%s"\nDEST_MODULE_LOCATION[0]="/updates/dkms"\nAUTOINSTALL="yes"\n%s\n' "$1" "$1" "$2" | sudo tee "/usr/src/$1-1.0/dkms.conf" >/dev/null
+  sudo dkms install "$1/1.0" >/dev/null
+}
+mod e2ehello ''
+# dkms sources dkms.conf for the kernel it builds for: this one builds for this kernel alone.
+mod e2eonce 'MAKE[0]="test ${kernelver} = '"$(uname -r)"' && make -C ${kernel_source_dir} M=${dkms_tree}/e2eonce/1.0/build"'
+sudo modprobe e2ehello && sudo modprobe e2eonce`
+		if r, err := s.InVM(vm, script); err != nil {
+			return fmt.Errorf("%w: %s", err, lastLines(r.Out, 20))
+		}
+		if _, err := sv.relaunch(dir); err != nil {
+			return err
+		}
+		if !strings.Contains(readText(filepath.Join(s.Paths.VMDir(vm), "vm.json")), `"dkms": true`) {
+			return errors.New("its DKMS modules weren't recorded")
+		}
+		return nil
+	})
+	s.Check("slim: devvm update builds an older snapshot's kernel and makes it current", func() error {
+		if own == "" {
+			return errNo
+		}
+		t := time.Now()
+		res, err := sv.update(dir, oldSnapshot)
+		if err != nil || !res.Has("==> kernel_building time="+oldSnapshot) || !Matches(res.Out, `^==> kernel_current version=\S+$`) {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		oldRel = sv.bundleRelease(sv.pin().Current)
+		s.Note(fmt.Sprintf("slim: the kernel of %s, %s, built in %s (the run's own: %s)", oldSnapshot, oldRel, time.Since(t).Round(time.Second), newRel))
+		return nil
+	}, Builds())
+	s.Check("slim: without a terminal, a VM with DKMS modules keeps its kernel", func() error {
+		if oldRel == "" {
+			return errNo
+		}
+		res, err := sv.relaunchStopped(dir)
+		if err != nil || !Matches(res.Out, `^devvm: kernel_move_refused version=\S+ vm=`+regexp.QuoteMeta(vm)+`$`) {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 10))
+		}
+		if got := sv.uname(vm); got != newRel {
+			return fmt.Errorf("it runs %s", got)
+		}
+		return nil
+	})
+	s.Check("slim: yes moves it, its DKMS module built again for the old kernel as it boots, the failing one named", func() error {
+		if oldRel == "" {
+			return errNo
+		}
+		t := time.Now()
+		res, err := sv.yes(dir)
+		took := time.Since(t)
+		if err != nil || !strings.Contains(res.Out, "kernel_move ") {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		if got := sv.uname(vm); got != oldRel {
+			return fmt.Errorf("it runs %s, not %s", got, oldRel)
+		}
+		if r, err := s.InVM(vm, "sudo modprobe e2ehello && lsmod | grep -q '^e2ehello '"); err != nil {
+			return fmt.Errorf("its module doesn't load: %w: %s", err, r.Out)
+		}
+		if oldRel != newRel && !strings.Contains(res.Out, "kernel_dkms_failed modules=e2eonce/1.0") {
+			return fmt.Errorf("the module that doesn't build wasn't named\n%s", lastLines(res.Out, 20))
+		}
+		s.Note(fmt.Sprintf("slim: a move with a DKMS module, its rebuild included, in %s", took.Round(time.Second)))
+		return nil
+	}, Builds())
+	s.Check("slim: a VM without DKMS modules moves with no network", func() error {
+		if oldRel == "" || big == "" {
+			return errNo
+		}
+		if _, err := s.Devvm(bigDir, "network", "none"); err != nil {
+			return err
+		}
+		defer func() { _, _ = s.Devvm(bigDir, "network", "open") }()
+		res, err := sv.relaunchStopped(bigDir)
+		if err != nil || !Matches(res.Out, `^==> kernel_moving version=\S+ vm=`+regexp.QuoteMeta(big)+`$`) {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 10))
+		}
+		if got := sv.uname(big); got != oldRel {
+			return fmt.Errorf("it runs %s, not %s", got, oldRel)
+		}
+		return nil
+	})
+	s.Check("slim: devvm update back to the run's own snapshot builds the base's bundle again, and the VM moves back", func() error {
+		if oldRel == "" {
+			return errNo
+		}
+		res, err := sv.update(dir, own)
+		if err != nil || sv.pin().Current != sv.bundle {
+			return fmt.Errorf("current %s, not %s: %w\n%s", sv.pin().Current, sv.bundle, err, lastLines(res.Out, 20))
+		}
+		if res, err = sv.yes(dir); err != nil {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		if got := sv.uname(vm); got != newRel {
+			return fmt.Errorf("it runs %s, not %s", got, newRel)
+		}
+		if r, err := s.InVM(vm, "sudo modprobe e2ehello && sudo modprobe e2eonce"); err != nil {
+			return fmt.Errorf("its modules don't load: %w: %s", err, r.Out)
+		}
+		_, err = sv.relaunchStopped(bigDir)
+		return err
+	}, Builds())
+}
+
+// fallBack: a current bundle whose modules image is no EROFS image makes
+// the shim power the VM off at once: the start says why, starts the VM on
+// the bundle it had, and records the failure, so the next start asks
+// first, and is refused without a terminal.
+func (sv kernelRun) fallBack(bigDir, big string) {
+	s := sv.s
+	s.Check("slim: a VM whose new kernel doesn't boot starts on the one it had, and its next start asks", func() error {
+		if big == "" || sv.bundle == "" {
+			return errNo
+		}
+		const broken = "e2e0fa11ed00"
+		own := sv.pin()
+		kernels := filepath.Join(s.Paths.Images, "kernels")
+		src, dst := filepath.Join(kernels, sv.bundle), filepath.Join(kernels, broken)
+		if r, err := s.Run(Cmd{Args: []string{"sh", "-c", `cp -R "$1" "$2" && chmod -R u+w "$2" && sed -i.x "s/^key .*/key $3/" "$2/bundle.txt" && rm "$2/bundle.txt.x" && rm "$2/modules.erofs" && truncate -s 64M "$2/modules.erofs"`, "sh", src, dst, broken}}); err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		pinFile := filepath.Join(s.Paths.Images, "kernel.json")
+		saved, err := os.ReadFile(pinFile)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			_ = os.WriteFile(pinFile, saved, 0o600)
+			_, _ = s.Run(Cmd{Args: []string{"sh", "-c", `chmod -R u+w "$1"; rm -rf "$1"`, "sh", dst}})
+		}()
+		if err := os.WriteFile(pinFile, []byte(`{"current": "`+broken+`", "snapshot": "`+own.Snapshot+`"}`), 0o600); err != nil {
+			return err
+		}
+		t := time.Now()
+		res, err := sv.relaunchStopped(bigDir)
+		if err != nil || !strings.Contains(res.Out, "kernel_fell_back ") || !strings.Contains(res.Out, "slim_boot_failed ") {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		s.Note(fmt.Sprintf("slim: a start that fell back, in %s", time.Since(t).Round(time.Second)))
+		if s.Status(big) != "Running" || !strings.Contains(readText(filepath.Join(s.Paths.VMDir(big), "vm.json")), `"failed": {`) {
+			return errors.New("it didn't start on the kernel it had, or its failure wasn't recorded")
+		}
+		res, err = sv.relaunchStopped(bigDir)
+		if err != nil || !Matches(res.Out, `^devvm: kernel_move_refused version=`+broken+` vm=`) {
+			return fmt.Errorf("its next start: %w\n%s", err, lastLines(res.Out, 10))
+		}
+		return nil
+	})
+}
+
+// fullSet: kernel-modules = "full" in config.toml moves big to its
+// kernel's full set at its next start, where a module outside the subset
+// loads; "subset" moves it back.
+func (sv kernelRun) fullSet(bigDir, big string) {
+	s := sv.s
+	s.Check("slim: kernel-modules = \"full\" moves a VM to the full set, and back", func() error {
+		if big == "" || sv.bundle == "" {
+			return errNo
+		}
+		config := filepath.Join(filepath.Dir(s.Paths.Layers), "config.toml")
+		saved, _ := os.ReadFile(config)
+		defer func() { _ = os.WriteFile(config, saved, 0o600) }()
+		if err := os.WriteFile(config, append(append([]byte{}, saved...), []byte("\nkernel-modules = \"full\"\n")...), 0o600); err != nil {
+			return err
+		}
+		res, err := sv.relaunchStopped(bigDir)
+		if err != nil || !Matches(res.Out, `^==> kernel_modules_moving `) {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		if r, err := s.InVM(big, `grep -q -- '-full$' "/usr/lib/modules/$(uname -r)/devvm/key" && sudo modprobe snd-dummy && lsmod | grep -q '^snd_dummy '`); err != nil {
+			return fmt.Errorf("the full set's module: %w: %s", err, r.Out)
+		}
+		if err := os.WriteFile(config, saved, 0o600); err != nil {
+			return err
+		}
+		res, err = sv.relaunchStopped(bigDir)
+		if err != nil || !Matches(res.Out, `^==> kernel_modules_moving `) {
+			return fmt.Errorf("back: %w\n%s", err, lastLines(res.Out, 20))
+		}
+		if r, _ := s.InVM(big, `cat "/usr/lib/modules/$(uname -r)/devvm/key"`); !strings.HasSuffix(strings.TrimSpace(r.Stdout), "-subset") {
+			return fmt.Errorf("back on %q", r.Stdout)
+		}
+		return nil
+	})
+}

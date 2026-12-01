@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/from"
@@ -96,6 +97,16 @@ func (b *Env) plan(in inputs, name image.Name) ([]planned, error) {
 	// Each layer's script runs with package lists, which base keeps none
 	// of (packages.go).
 	lists := image.Step{Name: "apt.sh", Data: apt, Args: []string{"lists"}, Root: true}
+	// A slim layer's ends with the check that it left nothing of the
+	// kernel's in the image (assets/slim/layer-check.sh).
+	var check []image.Step
+	if in.layout(b.Layout) == state.SlimLayout && len(layers) > 0 {
+		data, err := image.OwnScript(b.Assets, backend.SlimLayerCheck)
+		if err != nil {
+			return nil, err
+		}
+		check = []image.Step{{Name: backend.SlimLayerCheck, Data: data, Root: true}}
+	}
 	for i, img := range name.Under() {
 		layer := layers[i]
 		p := planned{Input: image.Input{Image: img, Parent: plans[i].Key()}}
@@ -106,7 +117,7 @@ func (b *Env) plan(in inputs, name image.Name) ([]planned, error) {
 		case err != nil:
 			return nil, fmt.Errorf("reading the %s layer's script: %w", layer, err)
 		default:
-			p.Recipe.Steps = []image.Step{lists, {Name: layer + ".sh", Data: data}}
+			p.Recipe.Steps = slices.Concat([]image.Step{lists, {Name: layer + ".sh", Data: data}}, check)
 		}
 		plans = append(plans, b.keyed(in, p))
 	}

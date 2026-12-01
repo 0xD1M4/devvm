@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/settings"
 	"github.com/devvmhq/devvm/internal/state"
 )
 
@@ -34,38 +36,99 @@ const dkmsWait = 10 * time.Second
 // the DKMS modules it didn't build, which it caps at as much.
 const failuresMax = 16 << 10
 
-// want is the kernel st's slim VM should boot: the current bundle,
-// or, before any is current, the one its image was built with. Zero when
-// neither is known, so it keeps the one it has.
-func (s kernels) want(st *state.VM) (kernel.Boot, error) {
+// want is the kernel t's slim VM should boot: the current bundle, or,
+// before any is current, the one its image was built with, with the full
+// set of its modules when config.toml's kernel-modules asks for it or a
+// layer of its image declares an option that only the full set builds
+// (fullFor). Zero when neither bundle is known, so it keeps the one it
+// has.
+func (s kernels) want(t *target) (kernel.Boot, error) {
+	var b kernel.Boot
 	pin, err := state.ReadKernelPin(s.Dirs)
-	if err == nil {
-		return kernel.Boot{Bundle: pin.Current}, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case err == nil:
+		b.Bundle = pin.Current
+	case !errors.Is(err, fs.ErrNotExist):
+		return kernel.Boot{}, err
+	default:
+		rec, err := state.ReadImage(s.Dirs, image.ParseChain(t.st.Chain).Key())
+		if err != nil {
+			return kernel.Boot{}, nil //nolint:nilerr // an image without a record names no kernel: it keeps its own
+		}
+		b.Bundle = rec.Kernel
+	}
+	if b.IsZero() {
+		return b, nil
+	}
+	set, err := settings.KernelModules(s.Dirs)
+	if err != nil {
 		return kernel.Boot{}, err
 	}
-	rec, err := state.ReadImage(s.Dirs, image.ParseChain(st.Chain).Key())
-	if err != nil {
-		return kernel.Boot{}, nil //nolint:nilerr // an image without a record names no kernel: it keeps its own
+	if b.Full = set == settings.ModulesFull; !b.Full {
+		b.Full = s.fullFor(t, b.Bundle)
 	}
-	return kernel.Boot{Bundle: rec.Kernel}, nil
+	return b, nil
+}
+
+// fullFor reports whether a layer of t's VM's image declares a kernel
+// option that only the full set of bundle's modules builds. A layer that
+// isn't there, or whose lines or the bundle's features can't be read,
+// asks nothing: its build checked them against the bundle it was built
+// with.
+func (s kernels) fullFor(t *target, bundle string) bool {
+	layers := image.Name(t.st.Image).Layers()
+	if len(layers) == 0 {
+		return false
+	}
+	f, err := kernel.ReadFeatures(s.Dirs, bundle)
+	if err != nil {
+		return false
+	}
+	b := s.Builder(t.b, t.st.From)
+	for _, layer := range layers {
+		data, err := b.LayerData(layer)
+		if err != nil {
+			continue
+		}
+		opts, err := kernel.Declarations(data)
+		if err != nil {
+			continue
+		}
+		if _, full := f.Need(opts); full {
+			return true
+		}
+	}
+	return false
 }
 
 // move decides the kernel t's slim VM, stopped, boots at this start
 // (t.kernel), before any status line, as it may ask: a move that
 // kernel.Decide asks about is asked in a terminal, and refused without
 // one, a no or a refusal keeping the kernel the VM has with a warning
-// that says so. Nothing for a running VM or one of another layout.
-func (s kernels) move(t *target) error {
+// that says so. A kernel with the full set of modules has it built first
+// when its bundle lacks it (build.Builds.FullSet). Nothing for a running
+// VM or one of another layout.
+func (s kernels) move(ctx context.Context, t *target) error {
 	t.kernel = kernel.Move{}
 	if t.st.Layout != state.SlimLayout || t.in.Status == backend.StatusRunning {
 		return nil
 	}
+	if err := s.choose(t); err != nil {
+		return err
+	}
+	if !t.kernel.Boot.Full {
+		return nil
+	}
+	return (build.Builds{Env: s.Builder(t.b, "")}).FullSet(ctx, t.kernel.Boot.Bundle)
+}
+
+// choose is move's decision, its question included.
+func (s kernels) choose(t *target) error {
 	k, err := kernel.Of(t.st)
 	if err != nil {
 		return err
 	}
-	want, err := s.want(t.st)
+	want, err := s.want(t)
 	if err != nil {
 		return err
 	}

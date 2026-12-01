@@ -419,6 +419,8 @@ func (l *images) runStep(ctx context.Context, vm vmname.VM, s image.Step, env []
 				// Only slim/build.sh's own exit says so: a layer's or a
 				// feature's 76 is any tool's (EX_PROTOCOL).
 				return backend.Logged(msg.BuildSnapshotUnreachable(s.Name, vm))
+			case e.ExitCode() == backend.ExitKernelOutput && s.Name == backend.SlimLayerCheck && !inRoot(s):
+				return backend.Logged(msg.LayerKernelOutput(vm))
 			}
 		}
 		return backend.Logged(msg.ScriptFailed(s.Name, vm))

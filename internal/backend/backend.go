@@ -435,6 +435,17 @@ const ExitSnapshotUnreachable = 76
 // names have no slash.
 const SlimBuildScript = "slim/build.sh"
 
+// SlimLayerCheck is the name of the step that ends a slim layer's recipe
+// (assets/slim/layer-check.sh), which no layer's or feature's can be.
+// It exits with ExitKernelOutput when the layer left something of the
+// kernel's in the image, which the backend reports as
+// layer_kernel_output; any other step's 77 has failed as a script fails.
+const SlimLayerCheck = "slim/layer-check.sh"
+
+// ExitKernelOutput is SlimLayerCheck's exit code for a layer that left
+// kernel modules or kernel packages in the image.
+const ExitKernelOutput = 77
+
 // PackagesDir is the folder in a build VM that Packages fills and empties:
 // assets/layers/apt.sh reads in/ and writes out/.
 const PackagesDir = "/var/cache/devvm/packages"

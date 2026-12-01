@@ -4,12 +4,17 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"runtime"
 	"slices"
+	"strconv"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/trust"
 	"github.com/devvmhq/devvm/internal/ubuntu"
@@ -95,6 +100,69 @@ func (b Builds) Kernel(ctx context.Context, at string, full bool) (string, error
 	b.Info(msg.KernelBuilding(at))
 	b.LogNote()
 	return b.buildBundle(ctx, spec, &pin, full)
+}
+
+// FullSet makes sure the kernel bundle with key, kept on this machine,
+// has its full set of modules: built from the bundle's own snapshot when
+// it lacks one, which gives the same bundle, as its key holds everything
+// that made it.
+func (b Builds) FullSet(ctx context.Context, key string) error {
+	head, _, err := backend.ReadHead(b.Dirs.KernelFile(key, paths.KernelFullFile), backend.DiskHeadLen)
+	if err == nil {
+		return backend.ZeroHead(head)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	rec, err := kernel.ReadRecord(b.Dirs, key)
+	if err != nil {
+		return err
+	}
+	defer b.Status(msg.CheckingKernel(rec.Snapshot))()
+	got, err := b.Kernel(ctx, rec.Snapshot, true)
+	if err != nil {
+		return err
+	}
+	if got != key {
+		return fmt.Errorf("the full set of kernel bundle %s built bundle %s", key, got)
+	}
+	return nil
+}
+
+// layerKernel checks what the slim layer of name, its top image, declares
+// of the kernel (kernel.Declarations) against the current bundle, before
+// it's built: a line that isn't a declaration is refused
+// (layer_kernel_declaration_bad), and so is an option the kernel doesn't
+// build (layer_kernel_feature_missing); one that only the full set of
+// modules has gets the full set built (FullSet).
+func (b Builds) layerKernel(ctx context.Context, name image.Name) error {
+	layers := name.Layers()
+	layer := layers[len(layers)-1]
+	data, err := b.LayerData(layer)
+	if err != nil {
+		return err
+	}
+	opts, err := kernel.Declarations(data)
+	if d, ok := errors.AsType[*kernel.DeclarationError](err); ok {
+		return msg.LayerKernelDeclarationBad(layer, strconv.Itoa(d.Line), strconv.Quote(d.Text))
+	} else if err != nil || len(opts) == 0 {
+		return err
+	}
+	rec, ok := kernel.Current(b.Dirs)
+	if !ok {
+		return errors.New("no current kernel bundle to check the layer " + layer + "'s against")
+	}
+	f, err := kernel.ReadFeatures(b.Dirs, rec.Key)
+	if err != nil {
+		return err
+	}
+	missing, full := f.Need(opts)
+	if missing != "" {
+		return msg.LayerKernelFeatureMissing(layer, missing, rec.PackageVersion)
+	}
+	if full {
+		return b.FullSet(ctx, rec.Key)
+	}
+	return nil
 }
 
 // buildBundle has the backend build spec, a kernel bundle's build alone

@@ -144,8 +144,10 @@ func (s Slim) Packages() []byte {
 }
 
 // Files are the files of build.sh out, but the template (Out): an EROFS
-// root and modules image, a kernel for Arch, a gzip initrd, the config,
-// the module map and the bundle's record with its key.
+// root and modules image, a kernel for Arch, a gzip initrd, the config
+// (TUN built in, WIREGUARD and SND_DUMMY modules, BTRFS_FS not set), the
+// module map (WIREGUARD's in the subset, SND_DUMMY's only in the full set)
+// and the bundle's record with its key.
 func (s Slim) Files() (map[string][]byte, error) {
 	b, err := image.NewBundle(s.Assets, PackageVersion, s.Arch, s.At, Busybox)
 	if err != nil {
@@ -166,8 +168,9 @@ func (s Slim) Files() (map[string][]byte, error) {
 	}
 	return map[string][]byte{
 		"root.erofs": Erofs("devvm-root", 4), "modules.erofs": Erofs("devvm-mods", 2), "kernel": Kernel(s.Arch),
-		"initrd": initrd.Bytes(), "config": []byte("CONFIG_WIREGUARD=m\n"), "modules.map": []byte("CONFIG_WIREGUARD wireguard\n"),
-		"bundle.txt": []byte(rec),
+		"initrd": initrd.Bytes(), "config": []byte("CONFIG_TUN=y\nCONFIG_WIREGUARD=m\nCONFIG_SND_DUMMY=m\n# CONFIG_BTRFS_FS is not set\n"),
+		"modules.map": []byte("CONFIG_SND_DUMMY snd-dummy full\nCONFIG_WIREGUARD wireguard subset\n"),
+		"bundle.txt":  []byte(rec),
 	}, nil
 }
 

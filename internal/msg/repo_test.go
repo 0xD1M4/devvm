@@ -205,6 +205,10 @@ func internalDocLinks() map[string]string {
 		"kernel_current":             "for contributors",
 		"kernel_newer":               "for contributors",
 		"slim_bundle_damaged":        "for contributors",
+		// And the slim layers it builds.
+		"layer_kernel_output":          "for contributors",
+		"layer_kernel_declaration_bad": "for contributors",
+		"layer_kernel_feature_missing": "for contributors",
 		// Lima's QEMU arguments changed shape: devvm's own failure, nothing the
 		// user can do but report it.
 		"qemu_refused": "internal failure",

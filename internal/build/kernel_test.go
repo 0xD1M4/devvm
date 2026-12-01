@@ -16,6 +16,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend/backendtest"
 	"github.com/devvmhq/devvm/internal/build/buildtest"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/state"
@@ -153,7 +154,8 @@ func TestKernelBuildFails(t *testing.T) {
 
 // A bundle's build alone stops before its build VM starts when your CA
 // folder is refused, and when the build VM a build that didn't finish
-// left can't be deleted.
+// left can't be deleted. The full set's build that fails keeps no full
+// set.
 func TestKernelBuildStops(t *testing.T) {
 	st := newSlimTest(t)
 	files, err := st.s.Bundle(false)
@@ -174,7 +176,8 @@ func TestKernelBuildStops(t *testing.T) {
 	if err := os.Remove(st.b.Dirs.TrustedCAs()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Builds{st.b}).Kernel(t.Context(), st.s.At, false); err != nil {
+	key, err := Builds{st.b}.Kernel(t.Context(), st.s.At, false)
+	if err != nil {
 		t.Fatal(msg.NamesOf(err))
 	}
 	spec := bundleSpecs(st.f)[0]
@@ -182,6 +185,13 @@ func TestKernelBuildStops(t *testing.T) {
 	st.f.Errs = map[string]error{"DeleteImage": errors.New("in use")}
 	if _, err := (Builds{st.b}).Kernel(t.Context(), st.s.At, false); err == nil || built() != 1 {
 		t.Errorf("a leftover that can't be deleted: %v, %d builds", err, built())
+	}
+	st.f.ImageKeys, st.f.Errs = nil, map[string]error{"BuildImage": errors.New("the build failed")}
+	if err := (Builds{st.b}).FullSet(t.Context(), key); err == nil {
+		t.Error("a full set whose build failed")
+	}
+	if _, err := os.Stat(st.b.Dirs.KernelFile(key, paths.KernelFullFile)); err == nil {
+		t.Error("kept the full set of a build that failed")
 	}
 }
 
@@ -236,6 +246,86 @@ func TestArchiveTrustsYourCAs(t *testing.T) {
 	}
 	if _, err := (Archive{b}).KernelChecker(); msg.IDOf(err) != "ca_folder_link" {
 		t.Errorf("a CA folder that's a link: %v", msg.NamesOf(err))
+	}
+}
+
+// A slim layer's devvm-kernel lines are checked against the current
+// bundle before it builds: an option the subset has, or that's built in,
+// needs nothing more; one only the full set has gets the full set built
+// first, from the bundle's own snapshot; one the kernel doesn't build,
+// and a line that isn't a declaration, are refused before anything of the
+// layer's is built. Its recipe ends with the check that it left nothing
+// of the kernel's in the image, which a legacy layer's doesn't.
+func TestBuildSlimLayerKernel(t *testing.T) {
+	st := newSlimTest(t)
+	if err := st.build(t); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := kernel.Current(st.b.Dirs)
+	if !ok {
+		t.Fatal("no current bundle")
+	}
+	full, err := st.s.Bundle(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.f.SlimOut = buildtest.BundleOut(full)
+	layers := st.b.Dirs.Layers()
+	// In order: the second layer that needs the full set finds it built.
+	for _, c := range []struct {
+		name, script string
+		id           string // the refusal's, or "" for none
+		fullSet      bool
+	}{
+		{"wg", "#!/bin/bash\n# devvm-kernel: CONFIG_WIREGUARD CONFIG_TUN\necho wg\n", "", false},
+		{"plain", "#!/bin/bash\necho plain\n", "", false},
+		{"bad", "#!/bin/bash\n# devvm-kernel: wireguard\n", "layer_kernel_declaration_bad", false},
+		{"btrfs", "#!/bin/bash\n# devvm-kernel: CONFIG_BTRFS_FS\n", "layer_kernel_feature_missing", false},
+		{"sound", "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\n", "", true},
+		{"sound2", "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\necho again\n", "", false},
+	} {
+		name := c.name
+		write(t, filepath.Join(layers, name+".sh"), c.script)
+		n := len(st.f.Calls())
+		err := (Builds{st.b}).Build(t.Context(), image.Name(name))
+		if msg.IDOf(err) != c.id || c.id == "" && err != nil {
+			t.Errorf("%s: %v, want %q", name, msg.NamesOf(err), c.id)
+		}
+		var built []backend.ImageSpec
+		for _, call := range st.f.Calls()[n:] {
+			if call.Method != "BuildImage" || len(call.Args) == 0 {
+				continue
+			}
+			if s, ok := call.Args[0].(backend.ImageSpec); ok {
+				built = append(built, s)
+			}
+		}
+		if c.id != "" {
+			if len(built) != 0 {
+				t.Errorf("%s: built %d images", name, len(built))
+			}
+			continue
+		}
+		if got := len(built) == 2 && built[0].Bundle; got != c.fullSet {
+			t.Errorf("%s: built the full set %v, want %v (%d images)", name, got, c.fullSet, len(built))
+		}
+		layer := built[len(built)-1]
+		if last := layer.Recipe.Steps[len(layer.Recipe.Steps)-1]; last.Name != backend.SlimLayerCheck || !last.Root {
+			t.Errorf("%s: its last step %s", name, last.Name)
+		}
+	}
+	if _, err := os.Stat(st.b.Dirs.KernelFile(rec.Key, paths.KernelFullFile)); err != nil {
+		t.Errorf("the full set: %v", err)
+	}
+	// A legacy layer: no check of its own.
+	b, _ := testEnv(t)
+	write(t, filepath.Join(b.Dirs.Layers(), "wg.sh"), "#!/bin/bash\n# devvm-kernel: CONFIG_WIREGUARD\n")
+	plans, err := b.plan(inputs{}, "wg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steps := plans[1].Recipe.Steps; steps[len(steps)-1].Name == backend.SlimLayerCheck {
+		t.Error("a legacy layer's recipe has the slim check")
 	}
 }
 

@@ -9,7 +9,8 @@
 #                  and devvm/snapshot
 #   modules-full.erofs  with full only: every module, as the subset's image is made
 #   config         the kernel's config
-#   modules.map    "CONFIG_X module" for each option the headers' Kbuild files build a module of
+#   modules.map    "CONFIG_X module SET" for each option the headers' Kbuild files build a module of,
+#                  SET subset when the subset has the module, else full
 #   bundle.txt     its key, the kernel's package version and release, the architecture, the snapshot,
 #                  busybox-static's version and each .deb's package, version and SHA-256
 # Every time in them is the time of the kernel's own file in its package, so the same packages and
@@ -177,10 +178,12 @@ bash "$here/mkinitrd.sh" "$here/initrd-init" "$bb" "$full" "$out/initrd"
 hdr=$w/x/usr/src/linux-headers-$abi
 [[ -d $hdr ]] || die "linux-headers-$abi has no /usr/src/linux-headers-$abi"
 find "$full" -name '*.ko' | sed 's|.*/||; s|\.ko$||' | sort -u > "$w/names"
+sed 's|.*/||; s|\.ko$||' "$w/sel" | sort -u > "$w/subnames"
 find "$hdr" \( -name Makefile -o -name Kbuild \) -print0 | sort -z | xargs -0 -r cat |
   sed -n 's/^obj-\$(\(CONFIG_[A-Za-z0-9_]*\))[[:space:]]*[:+]\{0,1\}=[[:space:]]*\(.*\)$/\1 \2/p' |
-  awk 'NR == FNR { have[$0] = 1; next } { for (i = 2; i <= NF; i++) { m = $i; if (m !~ /\.o$/) continue; sub(/\.o$/, "", m); if (m in have) print $1, m } }' \
-    "$w/names" - | sort -u > "$out/modules.map"
+  awk 'FILENAME == ARGV[1] { have[$0] = 1; next } FILENAME == ARGV[2] { sub_[$0] = 1; next }
+    { for (i = 2; i <= NF; i++) { m = $i; if (m !~ /\.o$/) continue; sub(/\.o$/, "", m); if (m in have) print $1, m, ((m in sub_) ? "subset" : "full") } }' \
+    "$w/names" "$w/subnames" - | sort -u > "$out/modules.map"
 
 # --- the full set, only when asked for: every module, as the subset's image is made ---
 if [[ $set == full ]]; then

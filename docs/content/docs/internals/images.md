@@ -216,6 +216,22 @@ Every launch of a slim VM, started or running, reads whether it has DKMS modules
 
 A remake makes a new machine with no `kernel` section, as its disk has no DKMS modules, so it boots the current bundle at its first start, and a remake undone gives the old machine its own back.
 
+### The kernel's modules
+
+A slim VM boots one of two sets of its kernel's modules: the subset, which every bundle has, or Ubuntu's full set, `modules-full.erofs` in the bundle's folder, which devvm builds only when something asks for it. `bundle.sh … full` makes it as it makes the subset's image, from every module, with `devvm/key` the bundle's key and `-full`, so each set has its own upper folder in the VM. The full set's build is a [bundle's build alone](#kernel-updates) from the bundle's own snapshot, with `full` after `build.sh bundle`. It's keyed without `full`, so a bundle that a build alone made replays its packages with no network for them, and it gives back the same bundle, whose files must match the kept ones, as the key holds everything that made them, with the full set's image, which joins them.
+
+Two things ask for the full set. `kernel-modules = "full"` in `config.toml`, which devvm reads strictly, takes `subset` or `full` and is `subset` when it's not set, moves every slim VM to its kernel's full set at its next start, and `"subset"` moves it back. A layer asks for it when it declares a kernel option that only the full set builds. A layer declares the options it needs on lines of its script of their own, `# devvm-kernel: CONFIG_WIREGUARD CONFIG_IP_VS`, each `CONFIG_` and capitals, digits and `_`, at most 64 of them. The script is in the layer's key, so the key hashes them, and the kernel's version stays out of it.
+
+Before devvm builds a slim layer, once its parent is built, it checks those lines against the current bundle:
+
+- A line that starts with `# devvm-kernel:` and names no option, or anything but options, is refused with its number (`layer_kernel_declaration_bad`).
+- An option that the bundle's `config` doesn't set to `y` or `m` is refused, naming the layer, the option and the kernel (`layer_kernel_feature_missing`): no set of modules can give it.
+- An option set to `m` whose modules `modules.map` lists outside the subset, or that the map doesn't name, has the full set built first. `bundle.sh` writes the map's third column, `subset` or `full`, for each module, from the subset's list.
+
+devvm reads the config and the map through a check that refuses a link or anything but a regular file, at most 4 MiB of each. A launch of a slim VM on a layer reads its image's layers' lines against the current bundle the same way, and gets the full set when one of them asks for it, so a VM on the layer boots the modules its build checked for. The start that moves a VM to the full set builds it first, under `checking_kernel`, when the bundle lacks it, and a move between the sets is asked about first for a VM with DKMS modules, as any move is.
+
+A slim layer's recipe ends with `layer-check.sh`, as root in its build VM, which refuses what the layer left of the kernel's in the image, as it would be the build VM's kernel's: a file under `/usr/lib/modules/<release>` newer than the modules image's own files, which `depmod`, DKMS and a headers package's `build` link make, another kernel's modules folder, a module registered with DKMS in `/var/lib/dkms`, and an installed `linux-image-*`, `linux-modules-*` or `linux-headers-*` package. It names each and exits 77, which Lima reports as `layer_kernel_output`, and only for that step: any other step's 77 has failed as a script fails. DKMS belongs in the project's VM, whose kernel builds it.
+
 ## Base's size
 
 devvm fits base's CPUs and memory to the host with one rule that every backend uses. Base gets its 4 CPUs, or the host's count when the host has fewer, because a Lima `vz` VM given more CPUs than the Mac has can start so slowly that its ssh never comes up, as [Lima's issue](https://github.com/lima-vm/lima/issues/1621) reports. Base gets its 8 GiB of memory, or half the host's whole GiB when 8 GiB would leave the host less than 2 GiB, because a VM asking for all of the host's memory doesn't start.

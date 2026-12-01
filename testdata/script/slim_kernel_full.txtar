@@ -1,0 +1,73 @@
+# A slim VM's kernel modules: kernel-modules = "full" in config.toml moves
+# a stopped slim VM to its kernel's full set at its next launch, which the
+# launch builds first, as the bundle had none; "subset" moves it back. A
+# slim layer's devvm-kernel lines are checked against the current kernel
+# before anything of it builds: a line that isn't one and an option the
+# kernel doesn't build are refused, and one it builds passes the check (Lima
+# builds no slim layer yet, so its build is refused after).
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+slim_archive $WORK/archive 20261128T000000Z
+env DEVVM_LAYOUT=slim
+mkdir $HOME/src/app
+cd $HOME/src/app
+exec devvm --network open
+vm_name APP app
+! exec sh -c 'ls "$IMAGES"/kernels/*/modules-full.erofs'
+
+# The full set: built, then booted.
+cp $STUB_DIR/packages-20261128T000000Z.tar $STUB_DIR/packages-out.tar
+cp $STUB_DIR/bundle-20261128T000000Z-full.tar $STUB_DIR/slim-out.tar
+exec sh -c 'mkdir -p "$XDG_CONFIG_HOME/devvm" && printf "kernel-modules = \"full\"\n" >> "$XDG_CONFIG_HOME/devvm/config.toml"'
+exec devvm stop
+stub_reset
+exec devvm
+stdout '^==> kernel_building time=20261128T000000Z$'
+stdout '^==> kernel_modules_moving version=7\.0\.0-44\.44 vm=devvm-app-[0-9a-f]{14}$'
+exec sh -c 'ls "$IMAGES"/kernels/*/modules-full.erofs'
+stdout 'modules-full\.erofs'
+stub_calls
+stdout 'limactl disk import --tty=false \S+-mods \S+/images/kernels/[0-9a-f]{12}/modules-full\.erofs|qemu-img create -q -f qcow2 -b \S+/images/kernels/[0-9a-f]{12}/modules-full\.erofs '
+grep '"full": true' $APP_dir/vm.json
+
+# Launched again: built already, nothing moves.
+exec devvm stop
+exec devvm
+! stdout 'kernel_building|kernel_modules_moving'
+
+# Back to the subset.
+exec sh -c 'printf "kernel-modules = \"subset\"\n" > "$XDG_CONFIG_HOME/devvm/config.toml"'
+exec devvm stop
+exec devvm
+stdout '^==> kernel_modules_moving '
+! grep '"boot": \{\n\s+"bundle": "[0-9a-f]{12}",\n\s+"full": true' $APP_dir/vm.json
+
+# A setting it doesn't know.
+exec sh -c 'printf "kernel-modules = \"all\"\n" > "$XDG_CONFIG_HOME/devvm/config.toml"'
+! exec devvm
+stderr 'config\.toml:1'
+exec sh -c 'printf "" > "$XDG_CONFIG_HOME/devvm/config.toml"'
+
+# Layers' devvm-kernel lines, checked before anything of them builds.
+mkdir $XDG_CONFIG_HOME/devvm/layers
+cp $WORK/bad.sh $XDG_CONFIG_HOME/devvm/layers/bad.sh
+cp $WORK/btrfs.sh $XDG_CONFIG_HOME/devvm/layers/btrfs.sh
+cp $WORK/wg.sh $XDG_CONFIG_HOME/devvm/layers/wg.sh
+! exec devvm build bad
+stderr '^devvm: layer_kernel_declaration_bad layer=bad line=2 text="# devvm-kernel: wireguard"$'
+! exec devvm build btrfs
+stderr '^devvm: layer_kernel_feature_missing layer=btrfs option=CONFIG_BTRFS_FS version=7\.0\.0-44\.44$'
+! exec devvm build wg
+! stderr 'layer_kernel'
+stderr 'image_layout_unbuilt'
+
+-- bad.sh --
+#!/bin/bash
+# devvm-kernel: wireguard
+-- btrfs.sh --
+#!/bin/bash
+# devvm-kernel: CONFIG_BTRFS_FS
+-- wg.sh --
+#!/bin/bash
+# devvm-kernel: CONFIG_WIREGUARD CONFIG_TUN
+echo wireguard

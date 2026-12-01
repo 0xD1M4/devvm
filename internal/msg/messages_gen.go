@@ -2808,6 +2808,21 @@ func LayerExists(file string) M {
 	return M{id: "layer_exists", vals: []val{{"file", file}}}
 }
 
+// LayerKernelDeclarationBad is [layer_kernel_declaration_bad]: "Line {{.line}} of the layer {{.layer}}, {{.text}}, isn't a devvm-kernel line devvm reads. Write # devvm-kernel: then the kernel options the layer needs, such as CONFIG_WIREGUARD, at most 64."
+func LayerKernelDeclarationBad(layer string, line string, text string) M {
+	return M{id: "layer_kernel_declaration_bad", vals: []val{{"layer", layer}, {"line", line}, {"text", text}}}
+}
+
+// LayerKernelFeatureMissing is [layer_kernel_feature_missing]: "The layer {{.layer}} needs {{.option}}, which kernel {{.version}} doesn't build, as a module or built in. Take it off the layer's devvm-kernel line."
+func LayerKernelFeatureMissing(layer string, option string, version string) M {
+	return M{id: "layer_kernel_feature_missing", vals: []val{{"layer", layer}, {"option", option}, {"version", version}}}
+}
+
+// LayerKernelOutput is [layer_kernel_output]: "The layer's build in {{.vm}} left kernel modules or a kernel package in the image, which a slim VM's own kernel can't use: its build log names each. Install DKMS modules and kernel packages in the project's VM instead."
+func LayerKernelOutput(vm vmname.VM) M {
+	return M{id: "layer_kernel_output", vals: []val{{"vm", string(vm)}}}
+}
+
 // LayerNameInvalid is [layer_name_invalid]: "{{.layer}} can't be a layer's name. Use lowercase letters, digits and dashes, starting with a letter or a digit."
 func LayerNameInvalid(layer string) M {
 	return M{id: "layer_name_invalid", vals: []val{{"layer", layer}}}
@@ -6580,6 +6595,9 @@ var specs = map[string]spec{
 	"lacks_layers":                    {fields: []string{"layers", "vm"}},
 	"layer_created":                   {fields: []string{"layer", "policy", "script"}},
 	"layer_exists":                    {fields: []string{"file"}},
+	"layer_kernel_declaration_bad":    {fields: []string{"layer", "line", "text"}},
+	"layer_kernel_feature_missing":    {fields: []string{"layer", "option", "version"}},
+	"layer_kernel_output":             {fields: []string{"vm"}},
 	"layer_name_invalid":              {fields: []string{"layer"}},
 	"layer_name_reserved":             {fields: []string{"layer"}},
 	"layer_new_failed":                {fields: []string{"reason"}},

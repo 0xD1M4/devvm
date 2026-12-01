@@ -535,6 +535,13 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 		}
 		libc, glibc = rec.Libc, rec.Glibc
 	}
+	// What a slim layer declares of the kernel, checked against the
+	// current bundle, which its parent's build made current.
+	if spec.Layout == state.SlimLayout && spec.Parent != "" {
+		if err := b.layerKernel(ctx, name); err != nil {
+			return err
+		}
+	}
 	// The user's CAs, trusted while it builds: the image keeps none of
 	// them, so its key holds none.
 	cas, err := trust.Read(b.Dirs.TrustedCAs())
