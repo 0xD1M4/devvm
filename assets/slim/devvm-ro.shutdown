@@ -1,0 +1,40 @@
+#!/bin/sh
+# devvm-ro.shutdown, a systemd-shutdown hook of the slim base's, in /usr/lib/systemd/system-shutdown/.
+# The VM's disk is mounted below the root overlay, where systemd-shutdown can't unmount it, so
+# without this every boot replayed its ext4 journal. After systemd-shutdown's own unmounts, it
+# syncs and has sysrq remount every file system read-only, the hidden one included, then waits,
+# for up to 5 s, until each ext4 file system's own options in /proc/fs/ext4/<device>/options say
+# ro, which holds whether or not the disk still shows in /proc/mounts. A wait that times out lets
+# the stop go on, and the next boot's e2fsck -p replays the journal.
+#
+# DEVVM_SLIM_TEST is the tests' harness: its root/ stands for / and its bin/ is the whole PATH.
+if [ -n "${DEVVM_SLIM_TEST-}" ]; then
+  R=$DEVVM_SLIM_TEST/root PATH=$DEVVM_SLIM_TEST/bin
+else
+  R='' PATH=/usr/sbin:/usr/bin
+fi
+export PATH
+
+# all_ro: whether every ext4 file system says ro.
+all_ro() {
+  for f in "$R"/proc/fs/ext4/*/options; do
+    [ -e "$f" ] || continue
+    first=
+    IFS= read -r first < "$f"
+    [ "$first" = ro ] || return 1
+  done
+  return 0
+}
+
+sync
+echo u > "$R/proc/sysrq-trigger"
+i=0
+while ! all_ro; do
+  if [ "$i" -ge 50 ]; then
+    echo "devvm: the VM's disk wasn't read-only after 5 s; its next boot replays its journal" >&2
+    break
+  fi
+  sleep 0.1
+  i=$((i + 1))
+done
+exit 0

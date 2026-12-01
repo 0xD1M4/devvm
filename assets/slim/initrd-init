@@ -1,0 +1,89 @@
+#!/bin/sh
+# The slim base's initrd init, /init in the initrd that mkinitrd.sh builds, run by busybox's ash as
+# PID 1, so it's POSIX sh and uses only the applets mkinitrd.sh links. It loads the kernel modules
+# the initrd holds, in the order its /modules list gives (EROFS and overlayfs, which Ubuntu's kernel
+# builds as modules, after what they need), finds the disk whose EROFS superblock is labelled
+# devvm-root and whose devvm/base-key file holds the command line's devvm.base= key, mounts it
+# read-only and hands over to the overlay shim on it, /usr/lib/devvm/overlay-init, with switch_root.
+#
+# Any failure writes its reason to the console, which Lima keeps in the VM's serial log, and powers
+# the VM off: exiting as PID 1 would panic the kernel and leave the VM hung until Lima's start
+# timeout.
+#
+# DEVVM_SLIM_TEST is the tests' harness, honoured only when this isn't PID 1: its root/ stands for /
+# and its bin/ is the whole PATH.
+set -u
+if [ "$$" != 1 ] && [ -n "${DEVVM_SLIM_TEST-}" ]; then
+  R=$DEVVM_SLIM_TEST/root PATH=$DEVVM_SLIM_TEST/bin
+else
+  R='' PATH=/bin
+fi
+export PATH
+
+log() { echo "devvm-initrd: $*" >&2; }
+die() {
+  log "$*"
+  log "powering the VM off"
+  poweroff -f
+  # poweroff -f returns only when it failed, and PID 1 must never exit.
+  while :; do sleep 60; done
+}
+
+mount -t devtmpfs devtmpfs "$R/dev" || die "can't mount /dev"
+mount -t proc proc "$R/proc" || die "can't mount /proc"
+mount -t sysfs sysfs "$R/sys" || die "can't mount /sys"
+
+# The base's key, which picks this base's root from any other devvm-root disk.
+key='' cmdline=''
+IFS= read -r cmdline < "$R/proc/cmdline" || [ -n "$cmdline" ] || die "can't read the kernel command line"
+set -f
+for w in $cmdline; do
+  case $w in devvm.base=*) key=${w#devvm.base=} ;; esac
+done
+set +f
+case $key in
+'' | *[!A-Za-z0-9._-]* | .*) die "the kernel command line has no devvm.base= key it can use" ;;
+esac
+
+[ -r "$R/modules" ] || die "the initrd has no modules list"
+while IFS= read -r m; do
+  case $m in '' | */* | .*) die "a module the initrd can't load: $m" ;; esac
+  insmod "$R/lib/modules/$m" || die "can't load $m"
+done < "$R/modules"
+
+# magic DISK, label DISK: the EROFS superblock's magic, at 1024, and its volume label, at 1088.
+magic() { dd if="$1" bs=1 skip=1024 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
+label() { dd if="$1" bs=1 skip=1088 count=16 2>/dev/null | tr -d '\000'; }
+
+# Virtio's disks may show up after the initrd starts, so it looks for up to 5 s, trying each disk
+# once, and waiting 10 ms at first, then twice as long each time, up to 640 ms.
+root='' tried=' ' waited=0 step=10
+while [ -z "$root" ]; do
+  for d in "$R"/dev/vd[a-z]; do
+    [ -e "$d" ] || continue
+    case $tried in *" $d "*) continue ;; esac
+    tried="$tried$d "
+    [ "$(magic "$d")" = e2e1f5e0 ] && [ "$(label "$d")" = devvm-root ] || continue
+    mount -t erofs -o ro "$d" "$R/root" || die "can't mount $d"
+    if [ "$(cat "$R/root/devvm/base-key" 2>/dev/null)" = "$key" ]; then
+      root=$d
+      break
+    fi
+    log "$d is another base's root"
+    umount "$R/root" || die "can't unmount $d"
+  done
+  [ -n "$root" ] && break
+  [ "$waited" -lt 5000 ] || die "no devvm-root disk for base $key"
+  sleep "$((step / 1000)).$(printf '%03d' $((step % 1000)))"
+  waited=$((waited + step))
+  [ "$step" -ge 640 ] || step=$((step * 2))
+done
+
+# switch_root empties the initrd before it runs the shim, so a shim it can't run would end PID 1.
+[ -x "$R/root/usr/lib/devvm/overlay-init" ] || die "base $key's root has no shim to run"
+for f in dev proc sys; do
+  mount --move "$R/$f" "$R/root/$f" || die "can't move /$f to the root"
+done
+# A shell exits when exec can't find its command, which would end PID 1.
+command -v switch_root >/dev/null || die "no switch_root"
+exec switch_root "$R/root" /usr/lib/devvm/overlay-init

@@ -1,0 +1,123 @@
+package assets
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// kmodHarness is devvm-kmod's machine at a boot on a modules image whose
+// folder the shim made new: DKMS with the hello module registered,
+// headers not yet installed (their build link dangles), the proxy's
+// settings in cidata, and fakes for apt, dpkg and DKMS. dkms.status is
+// what dkms status prints, and dkms.rc what dkms autoinstall exits with.
+func kmodHarness(t *testing.T) *slimHarness {
+	t.Helper()
+	h := newSlimHarness(t)
+	h.lend(t, "rm", "mv", "mkdir", "mktemp")
+	rel := modsRelease
+	h.fake(t, "uname", "echo "+rel)
+	h.fake(t, "dkms", `case $1 in
+status) [ ! -f "$T/dkms.status.rc" ] || { echo "dkms: broken" >&2; exit 1; }; [ ! -f "$T/dkms.status" ] || /bin/cat "$T/dkms.status" ;;
+autoinstall) [ ! -f "$T/dkms.rc" ] || exit "$(/bin/cat "$T/dkms.rc")" ;;
+esac`)
+	h.fake(t, "apt-get", `echo "http_proxy=$http_proxy" > "$T/apt.env"
+for a; do case $a in Dir::Etc::SourceList=*) /bin/cp "${a#*=}" "$T/sources" ;; esac; done
+[ ! -f "$T/apt.rc" ] || exit "$(/bin/cat "$T/apt.rc")"
+case " $* " in *" install "*) /bin/mkdir -p "$R/usr/src/linux-headers-`+rel+`" && : > "$R/usr/src/linux-headers-`+rel+`/Makefile" ;; esac`)
+	h.fake(t, "dpkg-query", `[ -f "$T/headers.installed" ] && echo "install ok installed"`)
+	h.fake(t, "dpkg", "echo arm64")
+	h.fake(t, "timeout", `shift; exec "$@"`)
+	h.fake(t, "ip", `echo "default via 192.168.5.2 dev eth0 proto dhcp metric 200"`)
+	h.fake(t, "sleep", "")
+	mods := "usr/lib/modules/" + rel
+	h.put(t, mods+"/.devvm-kmod-new", "")
+	h.put(t, mods+"/devvm/snapshot", "20261128T000000Z\n")
+	must(t, os.Symlink(filepath.Join(h.root, "usr/src/linux-headers-"+rel), filepath.Join(h.root, mods, "build")))
+	h.put(t, "etc/os-release", "NAME=\"Ubuntu\"\nVERSION_CODENAME=resolute\nID=ubuntu\n")
+	h.put(t, "mnt/lima-cidata/etc_environment", "#LIMA-START\nhttp_proxy=http://devvm:pw@192.168.5.2:3128\nEVIL=1\n#LIMA-END\n")
+	must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status"), []byte("hello/1.0, "+rel+", aarch64: installed\n"), 0o600))
+	return h
+}
+
+// devvm-kmod installs the kernel's headers from the snapshot of the
+// bundle's time, through a source of its own and the proxy in cidata,
+// reinstalls them when dpkg has them but their build link is hidden,
+// skips them when the link is there, and builds the VM's DKMS modules,
+// then clears the new folder's mark; with no mark, or no DKMS modules,
+// it does nothing more.
+func TestDevvmKmod(t *testing.T) {
+	sources := "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute main\n" +
+		"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute-updates main\n" +
+		"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute-security main\n"
+	mods := "usr/lib/modules/" + modsRelease
+	for name, tc := range map[string]struct {
+		change  func(h *slimHarness)
+		install string // the apt-get install's flags, or "" for none
+		builds  bool
+	}{
+		"headers to install":    {func(*slimHarness) {}, "install -y --no-install-recommends linux-headers-" + modsRelease, true},
+		"headers hidden":        {func(h *slimHarness) { h.put(t, "../headers.installed", "") }, "install -y --no-install-recommends --reinstall linux-headers-" + modsRelease, true},
+		"headers there":         {func(h *slimHarness) { h.put(t, "usr/src/linux-headers-"+modsRelease+"/Makefile", "") }, "", true},
+		"no DKMS modules":       {func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.dir, "dkms.status"))) }, "", false},
+		"no new modules folder": {func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.root, mods, ".devvm-kmod-new"))) }, "", false},
+	} {
+		h := kmodHarness(t)
+		tc.change(h)
+		out, ok := h.run(t, slimBash(t), "devvm-kmod")
+		calls := strings.Join(h.calls(t), "\n")
+		installed := strings.Contains(calls, " install ")
+		if !ok || installed != (tc.install != "") || (tc.install != "" && !strings.Contains(calls, tc.install)) ||
+			strings.Contains(calls, "dkms autoinstall -k "+modsRelease) != tc.builds {
+			t.Errorf("%s: ok %v, want install %q and builds %v:\n%s\n%s", name, ok, tc.install, tc.builds, calls, out)
+		}
+		if tc.install != "" {
+			b, _ := os.ReadFile(filepath.Join(h.dir, "sources"))
+			env, _ := os.ReadFile(filepath.Join(h.dir, "apt.env"))
+			if string(b) != sources || string(env) != "http_proxy=http://devvm:pw@192.168.5.2:3128\n" { //nolint:gosec // G101: a stand-in password
+				t.Errorf("%s: apt's sources:\n%s\nits proxy: %s", name, b, env)
+			}
+		}
+		if h.read(t, mods+"/.devvm-kmod-new") != "" || fileExists(filepath.Join(h.root, mods, ".devvm-kmod-new")) || h.read(t, "var/lib/devvm/kmod-failed") != "" {
+			t.Errorf("%s: the mark stayed, or a failure was recorded:\n%s", name, out)
+		}
+	}
+}
+
+// A build that fails, or headers that can't be installed (as on a tier
+// without the archive), leave the boot going on, with the modules that
+// aren't installed for this kernel and the reason in kmod-failed, for
+// devvm to name.
+func TestDevvmKmodFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(h *slimHarness)
+		says   []string
+	}{
+		"a build that fails": {func(h *slimHarness) {
+			h.put(t, "../dkms.rc", "1")
+			must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status"), []byte("hello/1.0, "+modsRelease+", aarch64: installed\nzfs/2.3, "+modsRelease+", aarch64: built\nzfs/2.3, 6.0.0-1-generic, aarch64: installed\n"), 0o600))
+		}, []string{"zfs/2.3, " + modsRelease + ", aarch64: built", "dkms autoinstall failed"}},
+		"no archive":          {func(h *slimHarness) { h.put(t, "../apt.rc", "100") }, []string{"can't install linux-headers-" + modsRelease}},
+		"DKMS's list failing": {func(h *slimHarness) { h.put(t, "../dkms.status.rc", "1") }, []string{"dkms status failed: dkms: broken"}},
+	} {
+		h := kmodHarness(t)
+		tc.change(h)
+		out, ok := h.run(t, slimBash(t), "devvm-kmod")
+		failed := h.read(t, "var/lib/devvm/kmod-failed")
+		for _, s := range tc.says {
+			if !ok || !strings.Contains(failed, s) || strings.Contains(failed, "6.0.0-1") || strings.Contains(failed, "hello") {
+				t.Errorf("%s: ok %v, kmod-failed lacks %q:\n%s\n%s", name, ok, s, failed, out)
+			}
+		}
+		if fileExists(filepath.Join(h.root, "usr/lib/modules", modsRelease, ".devvm-kmod-new")) {
+			t.Errorf("%s: the mark stayed, so every boot would try again", name)
+		}
+	}
+}
+
+// fileExists reports whether path names anything, a dangling link included.
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}

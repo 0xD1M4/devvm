@@ -1,0 +1,24 @@
+# The slim base's setup from Lima's cidata, in place of cloud-init (/usr/lib/devvm/devvm-init). It
+# runs before sysinit.target, ssh, networkd and resolved, and a failure powers the VM off, with
+# devvm-init's reason on the console, which Lima keeps in the VM's serial log.
+[Unit]
+Description=devvm's setup of this VM from Lima's cidata
+DefaultDependencies=no
+# Wants, not Requires: a cidata disk that never shows up then fails devvm-init's own mount, so the
+# unit fails and powers the VM off, where a failed dependency would leave it waiting for Lima's
+# timeout. After local-fs.target, so no local mount races or hides Lima's shares.
+Wants=dev-disk-by\x2dlabel-cidata.device
+After=dev-disk-by\x2dlabel-cidata.device systemd-remount-fs.service systemd-sysusers.service local-fs.target
+Before=sysinit.target ssh.socket ssh.service systemd-networkd.service systemd-resolved.service systemd-user-sessions.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/devvm/devvm-init
+StandardOutput=journal+console
+StandardError=journal+console
+FailureAction=poweroff
+
+[Install]
+WantedBy=sysinit.target

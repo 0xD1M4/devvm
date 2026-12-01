@@ -1,0 +1,12 @@
+name=n1
+hostname=lima-n1
+vm_id=fedcba9876543210fedcba9876543210
+user=devvm
+uid=501
+gecos=
+home=/home/devvm.linux
+shell=/bin/bash
+sudo=ALL=(ALL) NOPASSWD:ALL
+timezone=Etc/UTC
+key=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILq3Knxjal/oJbKUvPdJqYEsx0ByvAQBsdCslAohFF2c lima
+dns=192.168.5.2

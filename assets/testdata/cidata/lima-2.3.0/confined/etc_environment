@@ -1,0 +1,6 @@
+#LIMA-START
+HTTP_PROXY=http://devvm:secret@192.168.5.2:3128
+NO_PROXY=localhost,127.0.0.1
+http_proxy=http://devvm:secret@192.168.5.2:3128
+no_proxy=localhost,127.0.0.1
+#LIMA-END

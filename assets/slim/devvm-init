@@ -1,0 +1,624 @@
+#!/bin/bash
+# devvm-init, the slim base's cloud-init, at /usr/lib/devvm/devvm-init: devvm-init.service runs it
+# as root before sysinit.target, ssh, networkd and resolved. It mounts Lima's cidata, which Lima
+# attaches read-only, and reads lima.env and param.env line by line as NAME=value, each name from a
+# fixed list or pattern and never through export or source, meta-data for the hostname,
+# network-config for the network, and user-data with a strict parser of the part of cloud-init's
+# format that Lima 2.3 writes. A line it doesn't expect, or values that don't agree, fail the boot
+# with the file and line on the console, so a Lima release that changes cidata's shape shows up at
+# once. Then, at every boot:
+#
+# - the VM's identity: when param.env's devvm_vm_id isn't /var/lib/devvm/vm-id on the VM's disk, as
+#   at the first boot of a disk copied from the template or a layer, new ssh host keys and a new
+#   ext4 UUID, and then the ID (systemd makes the machine ID, from the root's empty file);
+# - the hostname and time zone;
+# - Lima's user with useradd -m, which copies /etc/skel, when there's none yet, and its sudo;
+# - its ssh keys in /etc/ssh/devvm/authorized_keys/<user>, root's, which sshd reads beside the
+#   user's own, so nothing is written into the user's home;
+# - the name servers, for resolved;
+# - Lima's trusted CAs, when it has any;
+# - Lima's mounts, in fstab between devvm-init's own markers and mounted, each tried for up to 2 s,
+#   with a mount that fails written to /run/devvm/mounts-failed for devvm's launch to find.
+#
+# Lima's own boot.sh then runs from devvm-lima-boot.service. growpart, bootcmd (Lima's NIC rename
+# for cloud-init) and write_files' two files (the launcher of boot.sh, and a cloud-init setting)
+# are known and not acted on.
+#
+#   devvm-init            the boot
+#   devvm-init parse DIR  parse the cidata in DIR and print what the boot would apply
+#
+# DEVVM_SLIM_TEST is the tests' harness: its root/ stands for / and its bin/ is the whole PATH.
+set -euo pipefail
+if [[ -n ${DEVVM_SLIM_TEST-} ]]; then
+  R=$DEVVM_SLIM_TEST/root PATH=$DEVVM_SLIM_TEST/bin
+else
+  R='' PATH=/usr/sbin:/usr/bin
+fi
+export PATH
+
+re_num='^[0-9]+$'
+re_user='^[a-z_][a-z0-9_-]{0,31}$'
+re_host='^[A-Za-z0-9-]+$'
+re_tz='^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$'
+re_id='^[0-9a-f]{32}$'
+re_iid='^iid-[0-9]+$'
+re_param='^PARAM_[A-Za-z_][A-Za-z0-9_]*$'
+re_mounts='^LIMA_CIDATA_MOUNTS_([0-9]+)_MOUNTPOINT$'
+re_disk='^LIMA_CIDATA_DISK_[0-9]+_(NAME|DEVICE|FORMAT|FSTYPE|FSARGS|MOUNT|MOUNTPOINT)$'
+re_data='^LIMA_CIDATA_DATAFILE_([0-9]+)_(OVERWRITE|OWNER|PATH|PERMISSIONS)$'
+re_ip='^[0-9A-Fa-f:.]+$'
+re_mac="^'[0-9a-f]{2}(:[0-9a-f]{2}){5}'$"
+re_mount='^- \[([^,]+), (.+), ([a-z0-9]+), "([^"]*)", "0", "0"\]$'
+re_tag='^[A-Za-z0-9_.-]+$'
+re_opts='^[A-Za-z0-9=,._-]+$'
+re_pem='^[A-Za-z0-9+/= -]+$'
+re_vd='^/dev/vd[a-z]+$'
+re_perm="^'0[0-7]{3}'$"
+
+log() { echo "devvm-init: $*" >&2; }
+fail() {
+  log "$*"
+  exit 1
+}
+# at FILE LINE TEXT: where the parser is, for bad.
+at() { at_file=$1 at_n=$2 at_line=$3; }
+# bad [WHY]: fail naming the parser's file and line.
+bad() { fail "$at_file:$at_n: ${1:-unexpected}: ${at_line:0:200}"; }
+
+# unq VAR STRING: VAR set to STRING without Go's %q quoting, which Lima's user-data uses, for the
+# two escapes its values can hold, \" and \\; any other fails.
+unq() {
+  local s=$2 out='' c
+  [[ ${#s} -ge 2 && $s == \"*\" ]] || return 1
+  s=${s:1:${#s}-2}
+  if [[ $s != *\\* ]]; then
+    [[ $s != *\"* ]] || return 1
+    printf -v "$1" '%s' "$s"
+    return 0
+  fi
+  while [[ -n $s ]]; do
+    c=${s:0:1} s=${s:1}
+    if [[ $c == \\ ]]; then
+      c=${s:0:1} s=${s:1}
+      [[ $c == \" || $c == \\ ]] || return 1
+    elif [[ $c == \" ]]; then
+      return 1
+    fi
+    out+=$c
+  done
+  printf -v "$1" '%s' "$out"
+}
+
+# plain STRING: whether STRING has no control characters.
+plain() { [[ $1 != *[[:cntrl:]]* ]]; }
+# path STRING: whether STRING is an absolute path fit for passwd.
+path() { [[ $1 == /* && $1 != *:* ]] && plain "$1"; }
+# mount_point STRING: whether STRING is an absolute path fstab can hold, with its octal escapes.
+mount_point() { [[ $1 == /* ]] && plain "${1//$'\t'/}"; }
+
+env_name='' env_user='' env_uid='' env_comment='' env_home='' env_shell='' env_mounts='' env_mounttype=''
+env_nopasswd='' datafiles=' '
+env_mp=()
+# parse_env FILE: lima.env.
+parse_env() {
+  local n=0 line k v seen=' '
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    at lima.env "$n" "$line"
+    [[ $line == *=* ]] || bad
+    k=${line%%=*} v=${line#*=}
+    case $seen in *" $k "*) bad "a second time" ;; esac
+    seen="$seen$k "
+    case $k in
+    LIMA_CIDATA_NAME) env_name=$v ;;
+    LIMA_CIDATA_USER) [[ $v =~ $re_user ]] || bad "a user name devvm-init won't use"; env_user=$v ;;
+    LIMA_CIDATA_UID) [[ $v =~ $re_num ]] || bad; env_uid=$v ;;
+    LIMA_CIDATA_COMMENT) [[ $v != *:* && $v != *[[:cntrl:]]* ]] || bad "a comment passwd can't hold"; env_comment=$v ;;
+    LIMA_CIDATA_HOME) path "$v" || bad; env_home=$v ;;
+    LIMA_CIDATA_SHELL) path "$v" || bad; env_shell=$v ;;
+    LIMA_CIDATA_MOUNTS) [[ $v =~ $re_num ]] || bad; env_mounts=$v ;;
+    LIMA_CIDATA_MOUNTTYPE) [[ $v == virtiofs || $v == 9p ]] || bad; env_mounttype=$v ;;
+    LIMA_CIDATA_DISKS) [[ $v =~ $re_num ]] || bad ;;
+    LIMA_CIDATA_PASSWORDLESS_SUDO) [[ $v == 1 || -z $v ]] || bad; env_nopasswd=$v ;;
+    LIMA_CIDATA_DEBUG | LIMA_CIDATA_IID | LIMA_CIDATA_HOSTHOME_MOUNTPOINT | LIMA_CIDATA_GUEST_INSTALL_PREFIX | \
+      LIMA_CIDATA_UPGRADE_PACKAGES | LIMA_CIDATA_CONTAINERD_USER | LIMA_CIDATA_CONTAINERD_SYSTEM | \
+      LIMA_CIDATA_CONTAINERD_ARCHIVE | LIMA_CIDATA_SLIRP_DNS | LIMA_CIDATA_SLIRP_GATEWAY | LIMA_CIDATA_SLIRP_IP_ADDRESS | \
+      LIMA_CIDATA_UDP_DNS_LOCAL_PORT | LIMA_CIDATA_TCP_DNS_LOCAL_PORT | LIMA_CIDATA_ROSETTA_ENABLED | \
+      LIMA_CIDATA_ROSETTA_BINFMT | LIMA_CIDATA_SKIP_DEFAULT_DEPENDENCY_RESOLUTION | LIMA_CIDATA_VMTYPE | \
+      LIMA_CIDATA_VSOCK_PORT | LIMA_CIDATA_VIRTIO_PORT | LIMA_CIDATA_GUEST_OS_VERSION | \
+      LIMA_CIDATA_GUEST_OS_BUILD_VERSION | LIMA_CIDATA_PLAIN | LIMA_CIDATA_NO_CLOUD_INIT) ;;
+    *)
+      if [[ $k =~ $re_param ]]; then
+        :
+      elif [[ $k =~ $re_mounts ]]; then
+        mount_point "$v" || bad
+        env_mp[10#${BASH_REMATCH[1]}]=$v
+      elif [[ $k =~ $re_disk ]]; then
+        # Lima's disk script formats a blank disk and mounts it unless told not to: devvm's never.
+        case ${BASH_REMATCH[1]} in FORMAT | MOUNT) [[ $v == false ]] || bad "a disk Lima would format or mount" ;; esac
+      elif [[ $k =~ $re_data ]]; then
+        # The slim template's one data file, which holds the VM's ID so Lima takes the param.
+        case ${BASH_REMATCH[2]} in
+        PATH) [[ $v == /run/devvm/vm-id ]] ;;
+        OWNER) [[ $v == root:root ]] ;;
+        PERMISSIONS) [[ $v == 644 ]] ;;
+        OVERWRITE) [[ $v == true ]] ;;
+        esac || bad "a data file that isn't the VM's ID"
+        case $datafiles in
+        *" ${BASH_REMATCH[1]} "*) ;;
+        ' ') datafiles=" ${BASH_REMATCH[1]} " ;;
+        *) bad "a second data file" ;;
+        esac
+      else
+        bad
+      fi
+      ;;
+    esac
+  done < "$1"
+  at lima.env "$n" ""
+  [[ -n $env_user && -n $env_uid && -n $env_home && -n $env_shell && -n $env_mounts ]] ||
+    fail "lima.env lacks the user or the mounts"
+  [[ ${#env_mp[@]} == "$env_mounts" ]] ||
+    fail "lima.env says $env_mounts mounts, and names ${#env_mp[@]}"
+}
+
+vm_id=
+# parse_param FILE: param.env.
+parse_param() {
+  local n=0 line k v seen=' '
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    at param.env "$n" "$line"
+    k=${line%%=*} v=${line#*=}
+    [[ $line == *=* && $k =~ $re_param ]] || bad
+    case $seen in *" $k "*) bad "a second time" ;; esac
+    seen="$seen$k "
+    if [[ $k == PARAM_devvm_vm_id ]]; then
+      [[ $v =~ $re_id ]] || bad "a VM ID that isn't one"
+      vm_id=$v
+    fi
+  done < "$1"
+  [[ -n $vm_id ]] || fail "param.env has no PARAM_devvm_vm_id"
+}
+
+# parse_data DIR: provision.data, whose one file holds the VM's ID.
+parse_data() {
+  local f n
+  for f in "$1"/provision.data/*; do
+    [[ -e $f ]] || continue
+    n=${f##*/}
+    case $datafiles in *" $n "*) ;; *) fail "provision.data/$n isn't in lima.env" ;; esac
+    [[ $(< "$f") == "$vm_id" ]] || fail "provision.data/$n isn't this VM's ID"
+  done
+}
+
+hostname=
+# parse_meta FILE: meta-data.
+parse_meta() {
+  local n=0 line
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    at meta-data "$n" "$line"
+    case $n:$line in
+    1:'instance-id: '*) [[ ${line#instance-id: } =~ $re_iid ]] || bad ;;
+    2:'local-hostname: '*) hostname=${line#local-hostname: } && [[ $hostname =~ $re_host ]] || bad "a hostname devvm-init won't set" ;;
+    *) bad ;;
+    esac
+  done < "$1"
+  [[ -n $hostname ]] || fail "meta-data has no hostname"
+  # The kernel takes 64 characters, and Lima's hostname is lima- and the VM's name.
+  hostname=${hostname:0:64}
+  while [[ $hostname == *- ]]; do hostname=${hostname%-}; done
+}
+
+net_dns=()
+# parse_net FILE: network-config, which must be what the root's own networkd file for eth0 sets.
+parse_net() {
+  local n=0 line st=0
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    at network-config "$n" "$line"
+    case $st:$line in
+    0:'version: 2') st=1 ;;
+    1:'ethernets:') st=2 ;;
+    2:'  eth0:') st=3 ;;
+    3:'    match:') st=4 ;;
+    4:'      macaddress: '*) [[ ${line#      macaddress: } =~ $re_mac ]] || bad; st=5 ;;
+    5:'    dhcp4: true') st=6 ;;
+    6:'    set-name: eth0') st=7 ;;
+    7:'    optional: true') st=8 ;;
+    [78]:'    dhcp4-overrides:') st=9 ;;
+    9:'      route-metric: 200') st=10 ;;
+    10:'    dhcp-identifier: mac') st=11 ;;
+    11:'    nameservers:') st=12 ;;
+    12:'      addresses:') st=13 ;;
+    1[34]:'      - '*) [[ ${line#      - } =~ $re_ip ]] || bad; net_dns+=("${line#      - }") st=14 ;;
+    *) bad ;;
+    esac
+  done < "$1"
+  at network-config "$n" ""
+  [[ $st == 11 || $st == 14 ]] || bad "the file ends early"
+}
+
+tz='' user='' uid='' gecos='' home='' shell='' sudo='' ca_n=0
+keys=() rc_dns=() m_tag=() m_mp=() m_type=() m_opts=() ca_pem=()
+# parse_user FILE: user-data.
+parse_user() {
+  local n=0 line st=top seen=' ' useen=' ' k v wf_entries=0 wf_paths=0 boot=0
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    at user-data "$n" "$line"
+    if ((n == 1)); then
+      [[ $line == '#cloud-config' ]] || bad
+      continue
+    fi
+    # A block's content ends at the first line indented less.
+    case $st:$line in
+    wfc:'      '* | bootc:'  '* | cac:'    '*)
+      [[ $st != cac ]] || { [[ ${line#    } =~ $re_pem ]] || bad; ca_pem[ca_n]+=${line#    }$'\n'; }
+      continue
+      ;;
+    wfc:* | bootc:* | cac:*) st=${st%c} ;;
+    esac
+    case $line in
+    '' | '#'*)
+      st=top
+      continue
+      ;;
+    [a-z]*)
+      k=${line%%:*}
+      case $seen in *" $k "*) bad "a second time" ;; esac
+      seen="$seen$k "
+      st=top
+      case $line in
+      'growpart:') st=growpart ;;
+      'mounts:') st=mounts ;;
+      'timezone: '*) tz=${line#timezone: } && [[ $tz =~ $re_tz ]] || bad ;;
+      'users:') st=users ;;
+      'write_files:') st=wf ;;
+      'manage_resolv_conf: true') ;;
+      'resolv_conf:') st=resolv ;;
+      'ca_certs:') st=ca ;;
+      'bootcmd:') st=boot ;;
+      *) bad ;;
+      esac
+      continue
+      ;;
+    esac
+    case $st in
+    growpart)
+      [[ $line == '  mode: auto' || $line == "  devices: ['/']" ]] || bad
+      ;;
+    mounts)
+      [[ $line =~ $re_mount ]] || bad
+      # Each =~ sets BASH_REMATCH again, so the fields are kept first.
+      local i=${#m_tag[@]} tag=${BASH_REMATCH[1]} mp=${BASH_REMATCH[2]} type=${BASH_REMATCH[3]} opts=${BASH_REMATCH[4]}
+      [[ $tag =~ $re_tag && $opts =~ $re_opts ]] || bad
+      [[ $type == "$env_mounttype" ]] || bad "a mount type lima.env doesn't name"
+      [[ $i -lt $env_mounts && $mp == "${env_mp[i]-}" ]] || bad "a mount point lima.env doesn't name"
+      m_tag+=("$tag") m_mp+=("$mp") m_type+=("$type") m_opts+=("$opts")
+      ;;
+    users)
+      k=${line%%:*}
+      case $useen in *" $k "*) bad "a second time" ;; esac
+      useen="$useen$k "
+      case $line in
+      '  - name: '*) [[ $useen == ' '"$k"' ' ]] && unq user "${line#*: }" && [[ $user == "$env_user" ]] || bad "a user lima.env doesn't name" ;;
+      '    uid: '*) [[ $useen == *' - name '* && ${line#*: } == "\"$env_uid\"" ]] || bad ;;
+      '    gecos: '*) unq gecos "${line#*: }" && [[ $gecos == "$env_comment" ]] || bad ;;
+      '    homedir: '*) unq home "${line#*: }" && [[ $home == "$env_home" ]] || bad ;;
+      '    shell: '*) shell=${line#*: } && [[ $shell == "$env_shell" ]] || bad ;;
+      '    sudo: '*)
+        sudo=${line#*: }
+        [[ "$sudo:$env_nopasswd" == 'ALL=(ALL) NOPASSWD:ALL:1' || "$sudo:$env_nopasswd" == 'ALL=(ALL) ALL:' ]] ||
+          bad "sudo that lima.env doesn't say"
+        ;;
+      '    lock_passwd: '*) [[ "${line#*: }:$env_nopasswd" == true:1 || "${line#*: }:$env_nopasswd" == false: ]] || bad ;;
+      '    ssh-authorized-keys:') st=keys ;;
+      *) bad ;;
+      esac
+      ;;
+    keys)
+      if ! { [[ $line == '      - '* ]] && unq v "${line#      - }" && [[ -n $v ]] && plain "$v"; }; then
+        bad
+      fi
+      keys+=("$v")
+      ;;
+    wf)
+      case $line in
+      ' - content: |') ((wf_entries++ == wf_paths)) || bad "a file without its path"; st=wfc ;;
+      '  #'*) ;;
+      '   owner: root:root') ;;
+      '   path: /var/lib/cloud/scripts/per-boot/00-lima.boot.sh' | '   path: /etc/cloud/cloud.cfg.d/99_lima_ssh_keep_host_keys.cfg')
+        wf_paths=$((wf_paths + 1))
+        ;;
+      '   permissions: '*) [[ ${line#*: } =~ $re_perm ]] || bad ;;
+      *) bad "a file devvm-init doesn't know" ;;
+      esac
+      ;;
+    resolv)
+      case $line in
+      '  nameservers:') ;;
+      '  - '*) [[ ${line#  - } =~ $re_ip ]] || bad; rc_dns+=("${line#  - }") ;;
+      *) bad ;;
+      esac
+      ;;
+    ca)
+      case $line in
+      '  remove_defaults: false' | '  trusted:') ;;
+      '  - |') ca_n=$((ca_n + 1)) && ca_pem[ca_n]= && st=cac ;;
+      *) bad "CAs devvm-init doesn't install" ;;
+      esac
+      ;;
+    boot)
+      if [[ $line != '- |' ]] || ((boot++ > 0)); then
+        bad "a boot command devvm-init doesn't know"
+      fi
+      st=bootfirst
+      ;;
+    bootfirst)
+      # Lima's NIC rename, for cloud-init's first boot on Ubuntu 26.04: eth0 is matched by name here.
+      [[ $line == '  # Work around the NIC rename race on Ubuntu 26.04 first boot (LP: #2136392):' ]] ||
+        bad "a boot command devvm-init doesn't know"
+      st=bootc
+      ;;
+    *) bad ;;
+    esac
+  done < "$1"
+  at user-data "$n" ""
+  [[ $wf_entries == "$wf_paths" ]] || bad "a file without its path"
+  [[ -n $user && -n $home && -n $shell && -n $sudo && $useen == *' uid '* && $useen == *' lock_passwd '* && ${#keys[@]} -gt 0 ]] ||
+    fail "user-data lacks part of Lima's user"
+  [[ -z $env_comment || $useen == *' gecos '* ]] || fail "user-data lacks the user's comment"
+  [[ ${#m_tag[@]} == "$env_mounts" ]] || fail "user-data has ${#m_tag[@]} mounts, and lima.env says $env_mounts mounts"
+}
+
+dns=()
+# parse DIR: the cidata in DIR.
+parse() {
+  local f
+  for f in lima.env param.env meta-data user-data network-config; do
+    [[ -f $1/$f ]] || fail "cidata has no $f"
+  done
+  parse_env "$1/lima.env"
+  parse_param "$1/param.env"
+  parse_data "$1"
+  parse_meta "$1/meta-data"
+  parse_net "$1/network-config"
+  parse_user "$1/user-data"
+  uid=$env_uid
+  if ((${#rc_dns[@]})); then
+    [[ "${rc_dns[*]}" == "${net_dns[*]-}" ]] ||
+      fail "the name servers in user-data (${rc_dns[*]}) and network-config (${net_dns[*]-}) differ"
+  fi
+  if ((${#net_dns[@]})); then dns=("${net_dns[@]}"); fi
+}
+
+# show: what parse read, as the boot applies it.
+show() {
+  local i l
+  printf '%s=%s\n' name "$env_name" hostname "$hostname" vm_id "$vm_id" user "$user" uid "$uid" \
+    gecos "$gecos" home "$home" shell "$shell" sudo "$sudo"
+  [[ -z $tz ]] || printf 'timezone=%s\n' "$tz"
+  for i in "${keys[@]}"; do printf 'key=%s\n' "$i"; done
+  for ((i = 0; i < ${#m_tag[@]}; i++)); do
+    printf 'mount=%s\nmount.path=%s\nmount.type=%s\nmount.options=%s\n' "${m_tag[i]}" "${m_mp[i]}" "${m_type[i]}" "${m_opts[i]}"
+  done
+  for i in ${dns[@]+"${dns[@]}"}; do printf 'dns=%s\n' "$i"; done
+  for ((i = 1; i <= ca_n; i++)); do
+    l=ca=
+    while IFS= read -r line; do
+      printf '%s%s\n' "$l" "$line"
+      l=ca+
+    done <<< "${ca_pem[i]%$'\n'}"
+  done
+}
+
+# write_file PATH MODE CONTENT: CONTENT at PATH, root's, written whole and renamed into place, so a
+# link at PATH is replaced, never followed.
+write_file() {
+  local tmp
+  mkdir -p "${1%/*}"
+  tmp=$(mktemp "${1%/*}/.devvm-init.XXXXXX")
+  printf '%s' "$3" > "$tmp"
+  chmod "$2" "$tmp"
+  mv -f "$tmp" "$1"
+}
+
+# disk_device: the VM's disk, the ext4 device the shim binds at /home.
+disk_device() {
+  local mp rest post fstype src
+  while read -r _ _ _ _ mp rest; do
+    [[ $mp == /home ]] || continue
+    post=${rest#* - }
+    fstype=${post%% *} post=${post#* }
+    src=${post%% *}
+    if [[ $fstype == ext4 && $src =~ $re_vd ]]; then
+      printf '%s' "$src"
+      return 0
+    fi
+  done < "$R/proc/self/mountinfo"
+  fail "no ext4 disk at /home, where the shim binds the VM's disk"
+}
+
+# identity: the VM's own host keys and file system UUID at the first boot of a disk that holds
+# another VM's ID or none, then its ID.
+identity() {
+  local f=$R/var/lib/devvm/vm-id old='' dev
+  # An ID without its newline still reads, and any other content is a new VM's disk.
+  [[ ! -f $f ]] || IFS= read -r old < "$f" || true
+  if [[ $old != "$vm_id" ]]; then
+    dev=$(disk_device)
+    log "a new VM on this disk: new ssh host keys and file system UUID"
+    rm -f "$R"/etc/ssh/ssh_host_*_key "$R"/etc/ssh/ssh_host_*_key.pub
+    ssh-keygen -A -f "${R:-/}" >/dev/null || fail "can't make ssh host keys"
+    tune2fs -U random "$dev" >/dev/null || fail "can't give $dev a new UUID"
+    write_file "$f" 0644 "$vm_id"$'\n'
+  else
+    ssh-keygen -A -f "${R:-/}" >/dev/null || fail "can't make ssh host keys"
+  fi
+}
+
+set_hostname() {
+  write_file "$R/etc/hostname" 0644 "$hostname"$'\n'
+  printf '%s' "$hostname" > "$R/proc/sys/kernel/hostname"
+}
+
+set_timezone() {
+  [[ -n $tz ]] || return 0
+  if [[ ! -f $R/usr/share/zoneinfo/$tz ]]; then
+    log "no time zone $tz here: the VM keeps its own"
+    return 0
+  fi
+  ln -sfn "/usr/share/zoneinfo/$tz" "$R/etc/localtime"
+  write_file "$R/etc/timezone" 0644 "$tz"$'\n'
+}
+
+# make_user: Lima's user, when it isn't there, and its sudo. An account of that name that isn't
+# Lima's, such as a system user's, is refused, never given the keys or sudo.
+make_user() {
+  local line='' found='' f args
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == "$user:"* ]]; then
+      found=$line
+      break
+    fi
+  done < "$R/etc/passwd"
+  if [[ -z $found ]]; then
+    args=(-m -U -u "$uid" -d "$home" -s "$shell")
+    [[ -z $gecos ]] || args+=(-c "$gecos")
+    useradd "${args[@]}" "$user" || fail "can't make the user $user"
+  else
+    IFS=: read -r -a f <<< "$found"
+    [[ ${f[2]-} == "$uid" && ${f[5]-} == "$home" ]] ||
+      fail "the user $user is here with uid ${f[2]-} and home ${f[5]-}, so it isn't Lima's"
+  fi
+  write_file "$R/etc/sudoers.d/90-devvm-users" 0440 "$user $sudo"$'\n'
+}
+
+# write_keys: Lima's keys in root's file for the user, and no other user's.
+write_keys() {
+  local d=$R/etc/ssh/devvm/authorized_keys f
+  mkdir -p "$d"
+  chmod 755 "$R/etc/ssh/devvm" "$d"
+  for f in "$d"/*; do
+    [[ ! -e $f && ! -L $f || $f == "$d/$user" ]] || rm -f "$f"
+  done
+  write_file "$d/$user" 0644 "$(printf '%s\n' "${keys[@]}")"$'\n'
+}
+
+write_dns() {
+  local f=$R/run/systemd/resolved.conf.d/devvm-dns.conf
+  if ((${#dns[@]})); then
+    write_file "$f" 0644 "[Resolve]"$'\n'"DNS=${dns[*]}"$'\n'
+  else
+    rm -f "$f"
+  fi
+}
+
+# write_cas: Lima's trusted CAs, as devvm-lima-<n>.crt, and update-ca-certificates when they changed.
+write_cas() {
+  local d=$R/usr/local/share/ca-certificates f i changed=
+  for ((i = 1; i <= ca_n; i++)); do
+    f=$d/devvm-lima-$i.crt
+    [[ -f $f && $(< "$f")$'\n' == "${ca_pem[i]}" ]] || changed=1
+  done
+  for f in "$d"/devvm-lima-*.crt; do
+    [[ -e $f ]] || continue
+    i=${f##*-} i=${i%.crt}
+    if ! [[ $i =~ $re_num ]] || ((10#$i < 1 || 10#$i > ca_n)); then
+      rm -f "$f"
+      changed=1
+    fi
+  done
+  [[ -n $changed ]] || return 0
+  for ((i = 1; i <= ca_n; i++)); do
+    write_file "$d/devvm-lima-$i.crt" 0644 "${ca_pem[i]}"
+  done
+  update-ca-certificates >/dev/null || fail "update-ca-certificates failed"
+}
+
+# fstab_escape VAR PATH: VAR set to PATH as fstab writes it, with \, space, tab and newline octal.
+fstab_escape() {
+  local s=$2
+  s=${s//\\/\\134}
+  s=${s// /\\040}
+  s=${s//$'\t'/\\011}
+  s=${s//$'\n'/\\012}
+  printf -v "$1" '%s' "$s"
+}
+
+# write_mounts: Lima's mounts between devvm-init's markers in fstab, the rest of fstab kept, and
+# each mounted. A mount that fails doesn't stop the boot: devvm's launch checks the project's.
+write_mounts() {
+  local f=$R/etc/fstab out='' in='' line i t mp esc ok
+  if [[ -f $f ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      case $line in
+      '# devvm-init begin') in=1 && continue ;;
+      '# devvm-init end') in= && continue ;;
+      esac
+      [[ -n $in ]] || out+=$line$'\n'
+    done < "$f"
+  fi
+  out+='# devvm-init begin'$'\n'
+  for ((i = 0; i < ${#m_tag[@]}; i++)); do
+    fstab_escape esc "${m_mp[i]}"
+    out+="${m_tag[i]} $esc ${m_type[i]} ${m_opts[i]} 0 0"$'\n'
+  done
+  out+='# devvm-init end'$'\n'
+  [[ -f $f && $(< "$f")$'\n' == "$out" ]] || write_file "$f" 0644 "$out"
+
+  ((${#m_tag[@]})) || return 0
+  # A share's virtio device binds after its module loads, so each mount is tried for up to 2 s.
+  for t in 9pnet_virtio virtiofs; do
+    modprobe -q "$t" || log "can't load $t"
+  done
+  for ((i = 0; i < ${#m_tag[@]}; i++)); do
+    mp=$R${m_mp[i]} ok=
+    if mkdir -p "$mp"; then
+      for ((t = 0; t < 100; t++)); do
+        if mountpoint -q "$mp" || mount -t "${m_type[i]}" -o "${m_opts[i]}" "${m_tag[i]}" "$mp" 2>/dev/null; then
+          ok=1
+          break
+        fi
+        sleep 0.02
+      done
+    fi
+    if [[ -z $ok ]]; then
+      log "can't mount ${m_mp[i]}"
+      printf '%s\n' "${m_mp[i]}" >> "$R/run/devvm/mounts-failed"
+    fi
+  done
+}
+
+boot() {
+  local c=$R/mnt/lima-cidata
+  if ! mountpoint -q "$c"; then
+    mkdir -p "$c"
+    chmod 700 "$c"
+    mount -o ro,mode=0700,dmode=0700,overriderockperm,exec,uid=0 /dev/disk/by-label/cidata "$c" ||
+      fail "can't mount cidata"
+  fi
+  parse "$c"
+  mkdir -p "$R/run/devvm"
+  rm -f "$R/run/devvm/mounts-failed"
+  identity
+  set_hostname
+  set_timezone
+  make_user
+  write_keys
+  write_dns
+  write_cas
+  write_mounts
+}
+
+case ${1-} in
+parse)
+  [[ $# == 2 ]] || fail "usage: devvm-init parse DIR"
+  parse "$2"
+  show
+  ;;
+'') boot ;;
+*) fail "usage: devvm-init [parse DIR]" ;;
+esac

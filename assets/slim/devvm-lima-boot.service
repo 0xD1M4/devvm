@@ -1,0 +1,17 @@
+# Lima's own boot.sh from cidata, which cloud-init's per-boot stage ran on a legacy VM: it writes
+# /etc/environment, installs Lima's guest agent and writes the files Lima's readiness waits for.
+# It starts logind, so it runs after basic.target, and after devvm-kmod, so a VM whose DKMS modules
+# are rebuilding isn't ready until they're built.
+[Unit]
+Description=Lima's boot scripts from cidata
+Requires=devvm-init.service
+After=devvm-init.service devvm-kmod.service basic.target network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=LIMA_CIDATA_MNT=/mnt/lima-cidata
+ExecStart=/mnt/lima-cidata/boot.sh
+
+[Install]
+WantedBy=multi-user.target

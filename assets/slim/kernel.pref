@@ -1,0 +1,5 @@
+# Lima boots the slim base's kernel from outside the VM, so a kernel package in it would change
+# nothing that boots: apt never installs one.
+Package: linux-image-* linux-generic* linux-virtual* linux-signed-*
+Pin: release *
+Pin-Priority: -1

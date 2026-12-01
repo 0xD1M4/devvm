@@ -1,0 +1,20 @@
+name=q1
+hostname=lima-q1
+vm_id=0123456789abcdef0123456789abcdef
+user=devvm
+uid=501
+gecos=devvm's user
+home=/home/devvm.linux
+shell=/bin/bash
+sudo=ALL=(ALL) NOPASSWD:ALL
+timezone=Europe/Dublin
+key=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILq3Knxjal/oJbKUvPdJqYEsx0ByvAQBsdCslAohFF2c lima
+mount=lima-9cf5fa26c68f7d7c
+mount.path=/tmp/slimcid/proj/my project
+mount.type=9p
+mount.options=rw,trans=virtio,version=9p2000.L,msize=131072,cache=mmap,nofail
+mount=lima-e3d0d7eefcc3d15d
+mount.path=/opt/devvm/tools
+mount.type=9p
+mount.options=ro,trans=virtio,version=9p2000.L,msize=131072,cache=fscache,nofail
+dns=192.168.5.3

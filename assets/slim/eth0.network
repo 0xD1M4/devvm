@@ -1,0 +1,14 @@
+# The slim base's one network: DHCP on Lima's eth0, matched by name, as a MAC address changes with
+# every copy of a disk. It's what Lima's network-config asks of netplan, which devvm-init checks.
+[Match]
+Name=eth0
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=ipv4
+
+[DHCPv4]
+RouteMetric=200
+ClientIdentifier=mac

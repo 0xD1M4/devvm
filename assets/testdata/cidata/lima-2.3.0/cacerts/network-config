@@ -1,0 +1,14 @@
+version: 2
+ethernets:
+  eth0:
+    match:
+      macaddress: '52:55:55:a2:35:7b'
+    dhcp4: true
+    set-name: eth0
+    optional: true
+    dhcp4-overrides:
+      route-metric: 200
+    dhcp-identifier: mac
+    nameservers:
+      addresses:
+      - 192.168.5.2

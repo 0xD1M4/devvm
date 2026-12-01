@@ -1,0 +1,89 @@
+#cloud-config
+# vim:syntax=yaml
+
+growpart:
+  mode: auto
+  devices: ['/']
+mounts:
+- [lima-9cf5fa26c68f7d7c, /tmp/slimcid/proj/my project, virtiofs, "rw,nofail", "0", "0"]
+- [lima-e3d0d7eefcc3d15d, /opt/devvm/tools, virtiofs, "ro,nofail", "0", "0"]
+timezone: America/New_York
+
+users:
+  - name: "devvm"
+    uid: "501"
+    gecos: "devvm's user"
+    homedir: "/home/devvm.linux"
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    ssh-authorized-keys:
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILq3Knxjal/oJbKUvPdJqYEsx0ByvAQBsdCslAohFF2c lima"
+write_files:
+ - content: |
+      #!/bin/sh
+      set -eux
+      LIMA_CIDATA_MNT="/mnt/lima-cidata"
+      UNAME="$(uname -s)"
+      if [ "${UNAME}" = "Darwin" ]; then
+        LIMA_CIDATA_MNT="/Volumes/cidata"
+        # Should have been mounted automatically
+      elif [ "${UNAME}" = "FreeBSD" ]; then
+        LIMA_CIDATA_DEV="/dev/iso9660/cidata"
+        if [ ! -e "${LIMA_CIDATA_DEV}" ]; then
+          # When the iso is created with `hdiutil` on macOS,
+          # apparently the volume name becomes "CIDATA" not "cidata"
+          LIMA_CIDATA_DEV="/dev/iso9660/CIDATA"
+        fi
+        mkdir -p -m 700 "${LIMA_CIDATA_MNT}"
+        mount_cd9660 -G wheel -U root -m 0700 -o ro,exec "${LIMA_CIDATA_DEV}" "${LIMA_CIDATA_MNT}"
+      elif [ "${UNAME}" = "Linux" ]; then
+        LIMA_CIDATA_DEV="/dev/disk/by-label/cidata"
+        mkdir -p -m 700 "${LIMA_CIDATA_MNT}"
+        mount -o ro,mode=0700,dmode=0700,overriderockperm,exec,uid=0 "${LIMA_CIDATA_DEV}" "${LIMA_CIDATA_MNT}"
+      else
+        echo "Unsupported OS: ${UNAME}" >&2
+        exit 1
+      fi
+      export LIMA_CIDATA_MNT
+      exec "${LIMA_CIDATA_MNT}"/boot.sh
+   owner: root:root
+   path: /var/lib/cloud/scripts/per-boot/00-lima.boot.sh
+   permissions: '0755'
+  # The host pins the SSH host key that the guest presents on the first boot.
+  # Lima changes the instance-id on every boot, and cloud-init regenerates the host keys for a new instance-id by default.
+  # This is written as a file rather than set in this user-data, so that the first boot still regenerates the keys
+  # (in case the image contains ones), and so that the keys are kept even when an older version of Lima starts the instance.
+ - content: |
+      ssh_deletekeys: false
+   owner: root:root
+   path: /etc/cloud/cloud.cfg.d/99_lima_ssh_keep_host_keys.cfg
+   permissions: '0644'
+# This has no effect on systems using systemd-resolved, but is used
+# on e.g. Alpine to set up /etc/resolv.conf on first boot.
+
+manage_resolv_conf: true
+
+resolv_conf:
+  nameservers:
+  - 127.0.0.1
+bootcmd:
+- |
+  # Work around the NIC rename race on Ubuntu 26.04 first boot (LP: #2136392):
+  # cloud-init cannot rename an already-up NIC, leaving it unconfigured.
+  # Re-attempt the rename (requires link down), then wait for the slirp NIC
+  # to be configured. No-op when interfaces already have their expected names.
+  for pair in 52:55:55:87:90:8a=eth0; do
+    mac="${pair%=*}"; want="${pair#*=}"
+    [ -e "/sys/class/net/$want" ] && continue
+    cur=$(grep -lix "$mac" /sys/class/net/*/address 2>/dev/null | awk -F/ 'NR==1{print $(NF-1)}')
+    [ -n "$cur" ] || continue
+    for i in 1 2 3; do
+      ip link set "$cur" down && ip link set "$cur" name "$want" && ip link set "$want" up && break
+      sleep 1
+    done
+  done
+  i=0
+  until ip -4 addr show dev eth0 2>/dev/null | grep -q inet || [ $((i += 1)) -gt 30 ]; do
+    sleep 1
+  done

@@ -1,0 +1,177 @@
+#!/bin/bash
+# overlay-init, the slim base's shim: PID 1 after the initrd's switch_root, on the read-only EROFS
+# root, at /usr/lib/devvm/overlay-init. It finds the VM's own disk (ext4, labelled devvm-disk) and
+# the modules disk (EROFS, labelled devvm-mods) by what blkid reads in their superblocks, checks the
+# VM's disk with e2fsck -p, grows its file system offline when the disk is larger, and mounts it
+# with noinit_itable, so a grown disk's new inode tables are never written. On it go the root
+# overlay (system/upper and system/work, the EROFS root below), the binds of /home,
+# /var/lib/docker, /var/lib/containerd and /nix from the disk itself, since Docker's overlays and
+# Nix's store can't sit on another overlay, and the modules at /usr/lib/modules/<release> under an
+# overlay whose upper folder, kmod/<package version>-<key>, is the image's own. A folder made at
+# this boot is marked for devvm-kmod. It loads virtio_rng, so sshd and resolved don't wait for
+# entropy, moves /dev, /proc and /sys into the overlay and runs systemd in it.
+#
+# It never formats a disk. A missing or damaged disk, a missing modules disk or one for another
+# kernel, and every other failure write the reason to the console, which Lima keeps in the VM's
+# serial log, and power the VM off: PID 1 must never exit, which would panic the kernel and leave
+# the VM hung until Lima's start timeout.
+#
+# DEVVM_SLIM_TEST is the tests' harness, honoured only when this isn't PID 1: its root/ stands for /
+# and its bin/ is the whole PATH.
+set -u
+shopt -s execfail
+if [[ $$ != 1 && -n ${DEVVM_SLIM_TEST-} ]]; then
+  R=$DEVVM_SLIM_TEST/root PATH=$DEVVM_SLIM_TEST/bin
+else
+  R='' PATH=/usr/sbin:/usr/bin
+fi
+export PATH
+m=$R/usr/lib/devvm/mnt
+D=$m/disk N=$m/root M=$m/mods
+num='^[0-9]+$'
+name='^[A-Za-z0-9][A-Za-z0-9.+~_-]*$'
+
+log() { echo "devvm-shim: $*" >&2; }
+die() {
+  log "$*"
+  log "powering the VM off"
+  sync
+  poweroff -f
+  # poweroff -f returns only when it failed: sysrq's power-off, then never exit.
+  echo o > "$R/proc/sysrq-trigger"
+  while :; do sleep 60; done
+}
+
+# probe DISK: TYPE:LABEL of the file system blkid finds in DISK's superblock, with no cache.
+probe() {
+  local out line t='' l=''
+  out=$(blkid -p -s TYPE -s LABEL -o export "$1" 2>/dev/null)
+  set -f
+  local IFS=$'\n'
+  for line in $out; do
+    case $line in TYPE=*) t=${line#TYPE=} ;; LABEL=*) l=${line#LABEL=} ;; esac
+  done
+  set +f
+  printf '%s:%s' "$t" "$l"
+}
+
+# find_disks: the VM's disk and the modules disk, each the one disk of its kind.
+find_disks() {
+  local d
+  disk='' mods=''
+  for d in "$R"/dev/vd[a-z]; do
+    [[ -e $d ]] || continue
+    case $(probe "$d") in
+    ext4:devvm-disk)
+      [[ -z $disk ]] || die "two disks labelled devvm-disk, $disk and $d"
+      disk=$d
+      ;;
+    erofs:devvm-mods)
+      [[ -z $mods ]] || die "two disks labelled devvm-mods, $mods and $d"
+      mods=$d
+      ;;
+    esac
+  done
+}
+
+# Virtio's disks may show up late, so it looks again whenever the disks change, for up to 5 s,
+# waiting 10 ms at first, then twice as long each time, up to 640 ms.
+seen='' waited=0 step=10
+while :; do
+  now=$(echo "$R"/dev/vd[a-z])
+  if [[ $now != "$seen" ]]; then
+    seen=$now
+    find_disks
+  fi
+  [[ -n $disk && -n $mods ]] && break
+  if ((waited >= 5000)); then
+    [[ -n $disk ]] || die "no ext4 file system labelled devvm-disk on any disk: the VM's disk is missing or damaged, and devvm never formats it"
+    die "no EROFS file system labelled devvm-mods on any disk: the kernel's modules are missing"
+  fi
+  sleep "$((step / 1000)).$(printf '%03d' $((step % 1000)))"
+  ((waited += step, step = step < 640 ? step * 2 : step))
+done
+
+# fsck CHECK…: e2fsck on the VM's disk, which may mend it but must leave it sound.
+fsck() {
+  local rc=0
+  e2fsck "$@" "$disk" || rc=$?
+  ((rc < 4)) || die "e2fsck $* couldn't mend the VM's disk $disk (exit $rc)"
+}
+fsck -p
+
+# Lima grows the disk when the VM is made from the small template, or its size changes: the file
+# system follows, offline, before the mount.
+bytes=$(blockdev --getsize64 "$disk") || die "can't read the size of $disk"
+super=$(dumpe2fs -h "$disk" 2>/dev/null) || die "can't read the superblock of $disk"
+count='' size=''
+set -f
+IFS=$'\n'
+for line in $super; do
+  case $line in "Block count:"*) count=${line##* } ;; "Block size:"*) size=${line##* } ;; esac
+done
+unset IFS
+set +f
+if ! [[ $bytes =~ $num && $count =~ $num && $size =~ $num && $size != 0 ]]; then
+  die "can't read the sizes of $disk and its file system"
+fi
+if ((bytes / size > count)); then
+  log "growing the VM's file system to its disk's $bytes bytes"
+  fsck -f -p
+  resize2fs "$disk" || die "resize2fs couldn't grow the VM's file system on $disk"
+fi
+
+mount -t ext4 -o noinit_itable,discard "$disk" "$D" || die "can't mount the VM's disk $disk"
+mkdir -p "$D/system/upper" "$D/system/work" "$D/home" "$D/docker" "$D/containerd" "$D/nix" "$D/kmod" ||
+  die "can't make the VM's folders on $disk"
+mount -t overlay overlay -o "lowerdir=$R/,upperdir=$D/system/upper,workdir=$D/system/work,redirect_dir=on,index=off,metacopy=off" "$N" ||
+  die "can't mount the root overlay"
+mountpoint -q "$N" || die "the root overlay isn't a mount point"
+for b in home:/home docker:/var/lib/docker containerd:/var/lib/containerd nix:/nix; do
+  to=${b#*:}
+  mkdir -p "$N$to" || die "can't make $to"
+  mount --bind "$D/${b%%:*}" "$N$to" || die "can't bind $to from the VM's disk"
+  mountpoint -q "$N$to" || die "$to isn't a mount point after its bind"
+done
+
+# meta VAR FILE: VAR set to the modules image's devvm/FILE, which must be a name fit for a path.
+meta() {
+  local v=
+  IFS= read -r v < "$M/devvm/$2" || [[ -n $v ]] || die "the modules disk has no devvm/$2"
+  [[ $v =~ $name ]] || die "the modules disk's devvm/$2 isn't a name: $v"
+  printf -v "$1" '%s' "$v"
+}
+mount -t erofs -o ro "$mods" "$M" || die "can't mount the modules disk $mods"
+rel=$(uname -r)
+for_rel='' pv='' key=''
+meta for_rel release
+[[ $for_rel == "$rel" ]] || die "the modules disk is for kernel $for_rel, and this kernel is $rel"
+meta pv package-version
+meta key key
+# Each image has its own upper folder: a changed lower layer under a kept upper one is undefined in
+# overlayfs. A new folder is made whole under another name and then renamed, so a boot that stops
+# halfway leaves no folder without its mark.
+k=$D/kmod/$pv-$key
+if [[ ! -d $k ]]; then
+  if ! { rm -rf "$k.new" && mkdir -p "$k.new/upper" "$k.new/work" && : > "$k.new/upper/.devvm-kmod-new" && mv "$k.new" "$k"; }; then
+    die "can't make the modules folder $k"
+  fi
+fi
+mkdir -p "$N/usr/lib/modules/$rel" || die "can't make /usr/lib/modules/$rel"
+mount -t overlay overlay -o "lowerdir=$M,upperdir=$k/upper,workdir=$k/work" "$N/usr/lib/modules/$rel" ||
+  die "can't mount the modules overlay"
+mountpoint -q "$N/usr/lib/modules/$rel" || die "/usr/lib/modules/$rel isn't a mount point"
+
+# Without it, the kernel's random pool was ready 2.3 to 5 s into a boot on vz, and systemd's
+# random seed and resolved, and so sysinit.target and ssh, waited for it.
+modprobe -d "$N" virtio_rng || log "can't load virtio_rng: sshd and resolved may wait for entropy"
+
+# chroot that can't run systemd would end PID 1, which execfail doesn't cover.
+[[ -e $N/sbin/init || -L $N/sbin/init ]] || die "the root has no /sbin/init"
+for f in dev proc sys; do
+  mount --move "$R/$f" "$N/$f" || die "can't move /$f into the root overlay"
+done
+cd "$N" || die "can't enter the root overlay"
+mount --move . / || die "can't move the root overlay to /"
+exec chroot . /sbin/init "$@"
+die "can't run systemd"

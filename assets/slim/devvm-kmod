@@ -1,0 +1,126 @@
+#!/bin/bash
+# devvm-kmod, at /usr/lib/devvm/devvm-kmod: devvm-kmod.service runs it before Lima's boot.sh, so
+# the VM isn't ready until it ends, at a boot whose modules folder the shim made new (a new kernel,
+# or a new module set), which the shim marks with /usr/lib/modules/<release>/.devvm-kmod-new. When
+# DKMS has modules registered, it installs linux-headers-<release> from snapshot.ubuntu.com at the
+# time the kernel's bundle was built from (the modules image's devvm/snapshot), through a source
+# of its own for that one package, as the live archive drops an older kernel's packages once a
+# newer one supersedes it, and through the proxy in cidata, as /etc/environment isn't written yet.
+# It checks the headers' build link rather than the package, as headers that apt upgrade
+# installed ahead of a kernel leave their link on the root overlay, hidden under the modules
+# overlay. Then it builds the modules with dkms autoinstall.
+#
+# The work has 230 s, inside the unit's 4 minutes, and a failure doesn't stop the boot: the
+# modules that aren't installed for this kernel, and why, go to /var/lib/devvm/kmod-failed, which
+# devvm reads and names in a warning, and the mark goes, so later boots don't try again.
+#
+#   devvm-kmod        the boot
+#   devvm-kmod build  the work, which the boot runs under timeout
+#
+# DEVVM_SLIM_TEST is the tests' harness: its root/ stands for / and its bin/ is the whole PATH.
+set -euo pipefail
+if [[ -n ${DEVVM_SLIM_TEST-} ]]; then
+  R=$DEVVM_SLIM_TEST/root PATH=$DEVVM_SLIM_TEST/bin
+else
+  R='' PATH=/usr/sbin:/usr/bin
+fi
+export PATH
+rel=$(uname -r)
+mods=$R/usr/lib/modules/$rel
+mark=$mods/.devvm-kmod-new
+failed=$R/var/lib/devvm/kmod-failed
+headers=linux-headers-$rel
+
+log() { echo "devvm-kmod: $*" >&2; }
+fail() {
+  log "$*"
+  exit 1
+}
+
+# proxy: the proxy's settings from cidata's etc_environment, Lima's copy of the guest's
+# environment, by name.
+proxy() {
+  local line k
+  [[ -f $R/mnt/lima-cidata/etc_environment ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    k=${line%%=*}
+    case $k in
+    http_proxy | https_proxy | no_proxy | HTTP_PROXY | HTTPS_PROXY | NO_PROXY) export "$k=${line#*=}" ;;
+    esac
+  done < "$R/mnt/lima-cidata/etc_environment"
+}
+
+# build: the headers, when their build link has no Makefile behind it, then the modules.
+build() {
+  local snap='' codename='' line i s lists apt reinstall=() re_snap='^[0-9]{8}T[0-9]{6}Z$'
+  if [[ ! -e $mods/build/Makefile ]]; then
+    # A last line without its newline still reads; a missing file fails the check below.
+    IFS= read -r snap < "$mods/devvm/snapshot" || true
+    [[ $snap =~ $re_snap ]] || fail "the modules image has no snapshot time"
+    while IFS= read -r line || [[ -n $line ]]; do
+      case $line in VERSION_CODENAME=*) codename=${line#*=} ;; esac
+    done < "$R/etc/os-release"
+    [[ $codename =~ ^[a-z]+$ ]] || fail "no release codename in /etc/os-release"
+    proxy
+    # The network: networkd's wait-online is off, so the default route, for up to 30 s.
+    for ((i = 0; i < 300; i++)); do
+      [[ -z $(ip -4 route show default 2>/dev/null) ]] || break
+      sleep 0.1
+    done
+    mkdir -p "$R/run"
+    src=$(mktemp -d "$R/run/devvm-kmod.XXXXXX")
+    trap 'rm -rf "$src"' EXIT
+    lists=$src/lists
+    mkdir -p "$lists/partial"
+    for s in "$codename" "$codename-updates" "$codename-security"; do
+      printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/%s %s main\n' "$snap" "$s"
+    done > "$src/sources.list"
+    apt=(-q -o "Dir::Etc::SourceList=$src/sources.list" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$lists"
+      -o APT::Get::List-Cleanup=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+    apt-get "${apt[@]}" update || fail "can't install $headers: apt can't read the snapshot of $snap"
+    if [[ $(dpkg-query -W -f='${Status}' "$headers" 2>/dev/null) == 'install ok installed' ]]; then
+      reinstall=(--reinstall)
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends ${reinstall[@]+"${reinstall[@]}"} "$headers" ||
+      fail "can't install $headers from the snapshot of $snap"
+    [[ -e $mods/build/Makefile ]] || fail "$headers is installed, and $mods/build still has no Makefile"
+  fi
+  dkms autoinstall -k "$rel" || fail "dkms autoinstall failed for $rel"
+}
+
+if [[ ${1-} == build ]]; then
+  build
+  exit
+fi
+[[ -e $mark ]] || exit 0
+if status=$(dkms status 2>&1); then
+  if [[ -z $status ]]; then
+    rm -f "$mark"
+    exit 0
+  fi
+  log "building this VM's DKMS modules for $rel"
+  out=$(timeout 230 "$BASH" "$0" build 2>&1) && rc=0 || rc=$?
+else
+  # Without DKMS's list, which modules need building is unknown: that's a failure, not none.
+  rc=1 out="devvm-kmod: dkms status failed: ${status:0:512}"
+fi
+printf '%s\n' "$out" >&2
+mkdir -p "${failed%/*}"
+if ((rc == 0)); then
+  rm -f "$failed"
+else
+  # What isn't installed for this kernel, then why, at most 16 KiB of it.
+  report=
+  while IFS= read -r line; do
+    [[ $line == *", $rel, "* && $line != *': installed' ]] && report+=$line$'\n'
+  done <<< "$(dkms status 2>/dev/null)"
+  ((rc != 124)) || report+="devvm-kmod: timed out after 230 s"$'\n'
+  while IFS= read -r line; do
+    [[ $line != 'devvm-kmod: '* ]] || report+=$line$'\n'
+  done <<< "$out"
+  tmp=$(mktemp "${failed%/*}/.kmod-failed.XXXXXX")
+  printf '%s' "${report:0:16384}" > "$tmp"
+  mv -f "$tmp" "$failed"
+  log "the DKMS modules for $rel aren't all built: $failed says which"
+fi
+rm -f "$mark"
