@@ -2603,6 +2603,11 @@ func ImageInUse(key string, vms string) M {
 	return M{id: "image_in_use", vals: []val{{"key", key}, {"vms", vms}}}
 }
 
+// ImageLayoutUnbuilt is [image_layout_unbuilt]: "{{.what}} can't be made with the {{.layout}} layout, which the {{.backend}} backend doesn't build yet. Unset DEVVM_LAYOUT."
+func ImageLayoutUnbuilt(backend string, layout string, what string) M {
+	return M{id: "image_layout_unbuilt", vals: []val{{"backend", backend}, {"layout", layout}, {"what", what}}}
+}
+
 // ImageLeftover is [image_leftover]: "Image {{.key}} is left over from a failed build of {{.image}}, so devvm builds it again."
 func ImageLeftover(image string, key string) M {
 	return M{id: "image_leftover", vals: []val{{"image", image}, {"key", key}}}
@@ -6354,6 +6359,7 @@ var specs = map[string]spec{
 	"image_building":                  {fields: []string{"key"}},
 	"image_from":                      {fields: []string{"from", "image"}},
 	"image_in_use":                    {fields: []string{"key", "vms"}},
+	"image_layout_unbuilt":            {fields: []string{"backend", "layout", "what"}},
 	"image_leftover":                  {fields: []string{"image", "key"}},
 	"image_missing":                   {fields: []string{"key"}},
 	"image_ready":                     {fields: []string{"image"}},

@@ -20,6 +20,7 @@ import (
 	"github.com/devvmhq/devvm/internal/proxy"
 	"github.com/devvmhq/devvm/internal/redact"
 	"github.com/devvmhq/devvm/internal/settings"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
@@ -398,6 +399,25 @@ func TestBuildImageHostProxyRefused(t *testing.T) {
 	writeTestFile(t, l.disk("devvm-img-"+layerKey), "qcow2")
 	if _, err := l.BuildImage(t.Context(), backend.ImageSpec{Image: "foo", Key: layerKey, Parent: baseKey, Net: backend.NetNone}); err != nil || len(*spawned) != 0 {
 		t.Errorf("NetNone: %v, %v", err, *spawned)
+	}
+}
+
+// Lima builds and makes only the legacy layout yet: an image or a VM of
+// the slim layout is refused, naming it, before anything runs.
+func TestLayoutRefused(t *testing.T) {
+	l, f := buildLima(t, "darwin", "")
+	sp := baseSpec(t, l)
+	sp.Layout = state.SlimLayout
+	_, err := l.BuildImage(t.Context(), sp)
+	if got := msg.NamesOf(err); got != "image_layout_unbuilt backend=lima layout=slim what=base" {
+		t.Errorf("BuildImage = %s", got)
+	}
+	err = l.CreateVM(t.Context(), baseKey, backend.VMSpec{Name: "devvm-p-0123456789abcd", Layout: state.SlimLayout})
+	if got := msg.NamesOf(err); got != "image_layout_unbuilt backend=lima layout=slim what=devvm-p-0123456789abcd" {
+		t.Errorf("CreateVM = %s", got)
+	}
+	if ran := f.lines(); len(ran) != 0 {
+		t.Errorf("ran %q", ran)
 	}
 }
 

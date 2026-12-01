@@ -122,6 +122,41 @@ func noDirect(_ vmname.VM, argv []string, _ backend.ExecOpts) error {
 	return nil
 }
 
+// A new VM gets its image's layout: legacy, which its state leaves out,
+// unless the layout new images get (Env.Layout) is slim, which its
+// machine's spec and its state then record. A --from base's VM stays
+// legacy.
+func TestUpLayout(t *testing.T) {
+	for _, tc := range []struct {
+		layout state.ImageLayout
+		from   string
+		want   state.ImageLayout
+	}{
+		{state.LegacyLayout, "", state.LegacyLayout},
+		{state.SlimLayout, "", state.SlimLayout},
+		{state.SlimLayout, "evil/alpine:3@sha256:" + strings.Repeat("e", 64), state.LegacyLayout},
+	} {
+		e, f, _ := upEnv(t, allNative())
+		e.Layout = tc.layout
+		o := Options{Network: "open", Ports: "none", From: tc.from, Toolchains: &[]string{}, Agents: &[]string{}}
+		if err := (Launch{e}).Up(t.Context(), o); err != nil {
+			t.Fatal(msg.NamesOf(err))
+		}
+		spec, _ := call(f, "CreateVM").Args[1].(backend.VMSpec)
+		img, _ := call(f, "BuildImage").Args[0].(backend.ImageSpec)
+		st, err := state.ReadVM(e.Dirs, spec.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.Layout != tc.want || img.Layout != tc.want || st.Layout != tc.want {
+			t.Errorf("%q from %q: made %q from %q, its state %q, want %q", tc.layout, tc.from, spec.Layout, img.Layout, st.Layout, tc.want)
+		}
+		if raw, err := os.ReadFile(st.File()); err != nil || strings.Contains(string(raw), `"layout"`) != (tc.want != state.LegacyLayout) {
+			t.Errorf("%q from %q: vm.json %s, %v", tc.layout, tc.from, raw, err)
+		}
+	}
+}
+
 // With network policy: its proxy runs before the VM starts confined, with
 // the VM's key as the proxy's password, and the self-check passes before
 // the setup and the shell.

@@ -359,6 +359,7 @@ After the tables, devvm says on stderr how many images are stale or unfinished a
 | `backend` | the [backend](../backends/_index.md) that has the image or built the tool, `lima`. Only a built tool has it |
 | `digest` | an image's full SHA-256 of what its base started from |
 | `sized` | whether devvm knows an image's size |
+| `layout` | how an image and the VMs made from it boot and keep their disks, `legacy` for every image ([a VM's state](../internals/overview.md#a-vms-state)). An unfinished build has none |
 | `built` | whether devvm has built a tool image. Only a built one has `backend` and `libc` |
 | `total` | the disk the images and shared tools take together |
 | `unused_tools` | the part the unused tool images take |
@@ -376,7 +377,8 @@ After the tables, devvm says on stderr how many images are stale or unfinished a
       "state": "current",
       "size": 2254857830,
       "sized": true,
-      "backend": "lima"
+      "backend": "lima",
+      "layout": "legacy"
     }
   ],
   "tools": [

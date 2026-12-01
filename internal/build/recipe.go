@@ -138,7 +138,8 @@ func (b *Env) basePlan(in inputs) (planned, error) {
 	return b.keyed(in, p), nil
 }
 
-// keyed is p on this backend, with its rebuild counter.
+// keyed is p on this backend, with its rebuild counter and its base's
+// layout.
 func (b *Env) keyed(in inputs, p planned) planned {
 	p.Backend = b.Backend.Name()
 	ref := ""
@@ -146,6 +147,7 @@ func (b *Env) keyed(in inputs, p planned) planned {
 		ref = in.from.Ref
 	}
 	p.Rebuild = in.rebuilds.Counter(p.Backend, ref, p.Image.String())
+	p.Layout = string(layoutOn(b.Layout, ref))
 	return p
 }
 

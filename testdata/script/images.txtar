@@ -58,7 +58,7 @@ stub_calls
 ! stdout mise
 # --json: the same as fields, sizes in bytes; the notes stay on stderr.
 exec devvm images --json
-stdout '^{\n  "version": 1,\n  "images": \[\n    {\n      "name": "base",\n      "from": "ubuntu 26\.04 \(\d{8}\)",\n      "digest": "sha256:[0-9a-f]{64}",\n      "key": "[0-9a-f]{12}",\n      "state": "current",\n      "size": \d+,\n      "sized": true,\n      "backend": "lima"\n'
+stdout '^{\n  "version": 1,\n  "images": \[\n    {\n      "name": "base",\n      "from": "ubuntu 26\.04 \(\d{8}\)",\n      "digest": "sha256:[0-9a-f]{64}",\n      "key": "[0-9a-f]{12}",\n      "state": "current",\n      "size": \d+,\n      "sized": true,\n      "backend": "lima",\n      "layout": "legacy"\n'
 stdout '^      "name": "go",\n      "tool": "go",\n      "version": "1\.20\.0",\n      "built": true,\n      "backend": "lima",\n      "libc": "musl",\n      "size": \d+,\n      "vms": 1,\n      "state": "in use"\n'
 stdout '^      "name": "go",\n      "tool": "go",\n      "version": "1\.27\.2",\n      "built": false,\n      "size": 0,\n      "vms": 0,\n      "state": "not built"\n'
 stdout '^  "total": \d+,\n  "unused_tools": \d+,\n  "nix_cache": {\n    "files": 0,\n    "size": 0,\n    "cap": \d+\n  }\n}\n\z'
@@ -96,6 +96,16 @@ stderr '^devvm: arg_missing args=IMAGE\|KEY\.\.\. command=devvm images rm$'
 exec sh -c 'grep -c "^limactl delete" "$STUB_LOG" || true'
 stdout '^0$'
 exec sh -c 'test -e "$IMAGES/$(cat base.key)"'
+
+# A test build's DEVVM_LAYOUT takes legacy or slim; anything else stops it,
+# naming the variable.
+env DEVVM_LAYOUT=legacy
+exec devvm images --json
+stdout '"layout": "legacy"'
+env DEVVM_LAYOUT=thin
+! exec devvm images --json
+stderr 'DEVVM_LAYOUT: unknown layout "thin"'
+env DEVVM_LAYOUT=
 
 -- foo.sh --
 #!/bin/bash

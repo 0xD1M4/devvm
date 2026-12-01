@@ -183,6 +183,9 @@ type imageJSON struct {
 	Size    int64  `json:"size"`
 	Sized   bool   `json:"sized"`
 	Backend string `json:"backend"`
+	// Layout is how it and its VMs boot and keep their disks, legacy or
+	// slim, as its record has it: left out for an unfinished one.
+	Layout string `json:"layout,omitempty"`
 }
 
 // toolImageJSON is a shared tool image: its backend, C library, size and
@@ -209,10 +212,14 @@ func imagesJSON(imgs []vm.ListedImage, ts []tools.Listed, nix nixCacheJSON) imag
 		if l.SHA256 != "" {
 			digest = "sha256:" + l.SHA256
 		}
-		out.Images = append(out.Images, imageJSON{
+		j := imageJSON{
 			Name: l.Name, From: l.Origin, Digest: digest, Key: l.Key, State: l.State,
 			Size: l.Size, Sized: l.Sized, Backend: l.Backend,
-		})
+		}
+		if l.Name != "" {
+			j.Layout = l.Layout.String()
+		}
+		out.Images = append(out.Images, j)
 	}
 	for _, t := range ts {
 		j := toolImageJSON{Name: t.Name, Tool: t.Tool, Version: t.Version, Built: t.Built, State: t.State}

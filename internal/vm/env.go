@@ -114,6 +114,9 @@ type Env struct {
 	// place of pastePutWait and pasteCountWait: a test build's; 0 is
 	// those.
 	PasteWait time.Duration
+	// Layout is the layout new images and VMs get (build.Env.Layout): a
+	// test build's DEVVM_LAYOUT, legacy otherwise.
+	Layout state.ImageLayout
 	// Links returns the links a VM's start and setup give it: its targets'
 	// addresses and names, for its /etc/hosts and its NO_PROXY (checkLinks checks them first); nil gives none.
 	Links func(st *state.VM) ([]GuestLink, error)
@@ -236,7 +239,7 @@ func canPin(reg *backend.Registry) bool {
 // commands take too.
 func (e *Env) Builder(b backend.Backend, fromRef string) *build.Env {
 	return &build.Env{
-		Dirs: e.Dirs, Assets: e.Assets, Backend: b, Review: e.Registry.Review, Tools: e.Tools, From: fromRef, Version: e.Version,
+		Dirs: e.Dirs, Assets: e.Assets, Backend: b, Review: e.Registry.Review, Tools: e.Tools, From: fromRef, Layout: e.Layout, Version: e.Version,
 		Reporter: e.Reporter, Pick: e.PickFeatures, FreeSpace: e.FreeSpace,
 	}
 }

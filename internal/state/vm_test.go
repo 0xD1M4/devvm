@@ -105,6 +105,70 @@ func TestVMRoundTrip(t *testing.T) {
 	}
 }
 
+// A VM's layout: a state without it, as every state before the slim
+// layout, reads as legacy and is written back without it; a slim VM's
+// reads back as slim; a layout this devvm doesn't know makes the state
+// corrupt rather than read as legacy, which would start the VM without
+// its disks.
+func TestVMLayout(t *testing.T) {
+	d := testDirs(t)
+	path := d.VM(vmP).State()
+	write(t, path, vmJSON(vmP))
+	v, err := ReadVM(d, vmP)
+	if err != nil || v.Layout != LegacyLayout {
+		t.Fatalf("no layout: %+v, %v", v, err)
+	}
+	if err := v.Update(t.Context(), func(*VM) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if data := read(t, path); strings.Contains(data, "layout") {
+		t.Errorf("a legacy VM written with its layout:\n%s", data)
+	}
+	if err := v.Update(t.Context(), func(v *VM) error { v.Layout = SlimLayout; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if data := read(t, path); !strings.Contains(data, "\n  \"layout\": \"slim\"\n") {
+		t.Errorf("a slim VM:\n%s", data)
+	}
+	if back, err := ReadVM(d, vmP); err != nil || back.Layout != SlimLayout {
+		t.Errorf("slim: %+v, %v", back, err)
+	}
+	if err := SetSection(v, "layout", counter{N: 1}); err == nil {
+		t.Error("a section named layout: want an error")
+	}
+	for _, l := range []string{`"legacy"`, `"thin"`, `3`} {
+		write(t, path, strings.Replace(vmJSON(vmP), "}", `, "layout": `+l+`}`, 1))
+		_, err := ReadVM(d, vmP)
+		wantCorrupt(t, err, path, 0)
+	}
+	write(t, path, vmJSON(vmP))
+	err = v.Update(t.Context(), func(v *VM) error { v.Layout = "thin"; return nil })
+	if err == nil || strings.Contains(read(t, path), "thin") {
+		t.Errorf("an unknown layout written: %v", err)
+	}
+}
+
+// Each layout's name as devvm shows it, and as a test build's DEVVM_LAYOUT
+// gives it: legacy for none.
+func TestParseImageLayout(t *testing.T) {
+	for in, want := range map[string]ImageLayout{"": LegacyLayout, "legacy": LegacyLayout, "slim": SlimLayout} {
+		got, err := ParseImageLayout(in)
+		if err != nil || got != want {
+			t.Errorf("ParseImageLayout(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"thin", "Slim", " slim", "legacy,slim"} {
+		if got, err := ParseImageLayout(in); err == nil {
+			t.Errorf("ParseImageLayout(%q) = %q, want an error", in, got)
+		}
+	}
+	for l, want := range map[ImageLayout]string{LegacyLayout: "legacy", SlimLayout: "slim"} {
+		if got := l.String(); got != want {
+			t.Errorf("%q.String() = %q, want %q", string(l), got, want)
+		}
+	}
+}
+
 // A folder's state is read by the name it records alone: another name
 // with the same hash (made for the folder by another backend) reads as no
 // state, and is never written or removed through it.

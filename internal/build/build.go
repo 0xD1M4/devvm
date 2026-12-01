@@ -46,6 +46,9 @@ type Env struct {
 	// From is the container image base starts from (--from); "" for the
 	// backend's own Ubuntu. Its images are apart from other bases'.
 	From string
+	// Layout is the layout new images get (ImageLayout): a test build's
+	// DEVVM_LAYOUT, legacy otherwise.
+	Layout state.ImageLayout
 	// Version is devvm's version, which each image's record keeps.
 	Version string
 	// Lookup looks up From's digest when building; nil for the internet's
@@ -93,6 +96,20 @@ type Choice struct{ *Env }
 
 // Names reads and checks images' names against the layers there are.
 type Names struct{ *Env }
+
+// ImageLayout is the layout of the images b builds, and of the VMs made
+// from them (layoutOn).
+func (b *Env) ImageLayout() state.ImageLayout { return layoutOn(b.Layout, b.From) }
+
+// layoutOn is the layout of the images on the base that starts from ref
+// (--from) when new images get layout: legacy for a --from base, which
+// keeps its own kernel and cloud-init.
+func layoutOn(layout state.ImageLayout, ref string) state.ImageLayout {
+	if ref != "" {
+		return state.LegacyLayout
+	}
+	return layout
+}
 
 // Key returns an image's key as it is now.
 func (b *Env) Key(name image.Name) (string, error) {
@@ -353,7 +370,9 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	}
 	key := chain.Key()
 	// What its key hashes is what it's given.
-	spec := backend.ImageSpec{Image: name.String(), Key: key, Parent: p.Parent, From: p.from, Recipe: p.Recipe, Net: backend.NetInternet}
+	spec := backend.ImageSpec{
+		Image: name.String(), Key: key, Parent: p.Parent, From: p.from, Recipe: p.Recipe, Layout: state.ImageLayout(p.Layout), Net: backend.NetInternet,
+	}
 	// One devvm at a time builds it: another waits, then finds it built,
 	// or left over from a build that didn't finish.
 	unlock, err := b.lockBuild(ctx, name, key)
@@ -427,7 +446,10 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	}
 	// The record is written last: an image without one didn't finish.
 	// Every image on a --from base records it and its digest.
-	rec := state.Image{Name: name.String(), Chain: chain.String(), From: b.From, Digest: digest, Libc: libc, Glibc: glibc, Built: time.Now().UTC().Truncate(time.Second), MadeBy: b.Version}
+	rec := state.Image{
+		Name: name.String(), Chain: chain.String(), From: b.From, Digest: digest, Libc: libc, Glibc: glibc, Layout: spec.Layout,
+		Built: time.Now().UTC().Truncate(time.Second), MadeBy: b.Version,
+	}
 	if name == image.Base {
 		rec.Libc, rec.Glibc = out.Libc, out.Glibc
 		if b.From == "" {
@@ -592,6 +614,7 @@ type Image struct {
 	From   string
 	Digest string // what its base started from, as its record has it
 	Chain  image.Chain
+	Layout state.ImageLayout // as its record has it
 	// Current is whether its key is still what its inputs hash to. One
 	// that isn't is stale: nothing new is built on it.
 	Current bool
@@ -623,7 +646,7 @@ func (b Images) List(ctx context.Context) ([]Image, error) {
 		} else if err != nil {
 			return nil, err
 		}
-		img := Image{Key: key, Name: rec.Name, From: rec.From, Digest: rec.Digest, Chain: image.ParseChain(rec.Chain)}
+		img := Image{Key: key, Name: rec.Name, From: rec.From, Digest: rec.Digest, Chain: image.ParseChain(rec.Chain), Layout: rec.Layout}
 		// Each against its own base's inputs, as last recorded.
 		if in.from, err = b.fromAsRecorded(rec.From); err != nil {
 			return nil, err

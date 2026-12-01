@@ -92,7 +92,7 @@ A value the VM's state doesn't have shows as `-`, so a VM whose creation didn't 
 
 ### devvm ls --json
 
-`devvm ls --json` prints the same list as one JSON object, as [output for scripts](command-line.md#output-for-scripts) describes. `vms` has a VM's columns as fields, sorted by name. `image` is the image alone, `tools` is the list of its shared tools, `[]` for none, and `from` is the container image its base started from, which is left out for a base from Ubuntu's cloud image. A value the VM's state doesn't have is `""`. `folder` is the folder alone, and `folder_state` is `there` when something is at its path, `gone` when nothing is, and `not_connected` when the folder was on a disk that isn't connected. `links` is how many links the VM has, `0` for none. `net` is the tier alone, and a VM that's learning the hosts it needs also has `learning_since`, the time it started learning.
+`devvm ls --json` prints the same list as one JSON object, as [output for scripts](command-line.md#output-for-scripts) describes. `vms` has a VM's columns as fields, sorted by name. `image` is the image alone, `tools` is the list of its shared tools, `[]` for none, and `from` is the container image its base started from, which is left out for a base from Ubuntu's cloud image. `layout` is how the VM boots and keeps its disks, `legacy` for every VM, and it's left out for a VM whose creation didn't finish ([a VM's state](../internals/overview.md#a-vms-state)). A value the VM's state doesn't have is `""`.
 
 ```json
 {
@@ -104,6 +104,7 @@ A value the VM's state doesn't have shows as `-`, so a VM whose creation didn't 
       "image": "base",
       "tools": ["node", "claude"],
       "from": "node:24",
+      "layout": "legacy",
       "git": "on",
       "net": "internet",
       "learning_since": "2026-11-07T10:00:00Z",
@@ -115,6 +116,8 @@ A value the VM's state doesn't have shows as `-`, so a VM whose creation didn't 
   ]
 }
 ```
+
+`folder` is the folder alone, and `folder_state` is `there` when something is at its path, `gone` when nothing is, and `not_connected` when the folder was on a disk that isn't connected. `links` is how many links the VM has, `0` for none. `net` is the tier alone, and a VM that's learning the hosts it needs also has `learning_since`, the time it started learning.
 
 ## A subfolder
 

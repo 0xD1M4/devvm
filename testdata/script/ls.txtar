@@ -63,11 +63,12 @@ stdout '^devvm-half-0123456789ab03 +Stopped +- +- +- +- +- +-\n'
 # Sorted by name.
 stdout '\ndevvm-cl-.*\ndevvm-from-.*\ndevvm-half-.*\ndevvm-img-foo-.*\ndevvm-net-'
 # --json: the same, the image and what its base started from apart, ""
-# for what a VM lacks, and nothing else on stdout.
+# for what a VM lacks, its layout legacy unless the VM has none, and
+# nothing else on stdout.
 exec devvm ls --json
 stdout '^{\n  "version": 1,\n  "vms": \[\n'
 stdout '^      "name": "devvm-cl-0123456789ab01",\n      "status": "Stopped",\n      "image": "base",\n      "tools": \[\n        "node",\n        "claude"\n      \],\n'
-stdout '^      "name": "devvm-from-0123456789ab02",\n      "status": "Running",\n      "image": "base",\n      "tools": \[\],\n      "from": "node:24",\n      "git": "on",\n      "net": "open",\n      "backend": "lima",\n      "folder": "/p/from",\n      "folder_state": "gone",\n      "links": 0\n'
+stdout '^      "name": "devvm-from-0123456789ab02",\n      "status": "Running",\n      "image": "base",\n      "tools": \[\],\n      "from": "node:24",\n      "layout": "legacy",\n      "git": "on",\n      "net": "open",\n      "backend": "lima",\n      "folder": "/p/from",\n      "folder_state": "gone",\n      "links": 0\n'
 stdout '^      "name": "devvm-half-0123456789ab03",\n      "status": "Stopped",\n      "image": "",\n      "tools": \[\],\n      "git": "",\n'
 ! stdout '^NAME'
 

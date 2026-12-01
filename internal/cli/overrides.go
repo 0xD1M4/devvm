@@ -6,6 +6,7 @@ import (
 
 	"github.com/devvmhq/devvm/internal/backend/registry"
 	"github.com/devvmhq/devvm/internal/platform"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/testbuild"
 )
 
@@ -47,6 +48,10 @@ type Overrides struct {
 	// in place of diskutil's answer (vm.Env.Volumes); "fail" makes each
 	// lookup fail.
 	Volume string
+	// Layout (DEVVM_LAYOUT) is the layout new images and VMs get
+	// (vm.Env.Layout), in place of legacy: slim, which no backend makes
+	// yet, so each refuses it.
+	Layout state.ImageLayout
 	// LockOrder, in every test build, checks the order the state's
 	// locks are taken in (state.CheckLockOrder), and that every lock's
 	// wait shows (platform.CheckWaiting).
@@ -106,6 +111,10 @@ func readOverrides(getenv func(string) string) (Overrides, error) {
 	if err != nil {
 		return Overrides{}, err
 	}
+	layout, err := state.ParseImageLayout(getenv("DEVVM_LAYOUT"))
+	if err != nil {
+		return Overrides{}, fmt.Errorf("DEVVM_LAYOUT: %w", err)
+	}
 	return Overrides{
 		Overrides: registry.Overrides{
 			Host: platform.Overrides{
@@ -133,6 +142,7 @@ func readOverrides(getenv func(string) string) (Overrides, error) {
 		Volume:     getenv("DEVVM_VOLUME"),
 		ClipTools:  getenv("DEVVM_CLIP_TOOLS"),
 		PasteWait:  pasteWait,
+		Layout:     layout,
 		LockOrder:  true,
 	}, nil
 }

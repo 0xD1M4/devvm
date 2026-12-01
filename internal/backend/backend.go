@@ -19,6 +19,7 @@ import (
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/redact"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
@@ -292,15 +293,19 @@ func (e *RemountError) Error() string { return e.Msg.Error() }
 // Unwrap returns the message, so errors.As finds it.
 func (e *RemountError) Unwrap() error { return e.Msg }
 
-// ImageSpec is an image to build. Its name, its parent's key, From and
-// its Recipe are what go into it, and its key hashes every one of them;
-// the rest is how its build runs, which the image keeps nothing of.
+// ImageSpec is an image to build. Its name, its parent's key, From, its
+// Recipe and its Layout are what go into it, and its key hashes every one
+// of them; the rest is how its build runs, which the image keeps nothing
+// of.
 type ImageSpec struct {
 	Image  string       // its name: base, or base's layers joined with + (docker+foo; image.Name)
 	Key    string       // its key (image.Input's); the backend stores it under it
 	Parent string       // its parent's key; "" for base
 	From   *From        // base only: the container image it starts from; nil for Ubuntu
 	Recipe image.Recipe // what the build runs, in order, as it is
+	// Layout is how it and the VMs made from it boot and keep their
+	// disks, its parent's: a backend refuses one it can't build.
+	Layout state.ImageLayout
 
 	MemoryGiB float64 // memory while building; 0 for the backend's default
 	Net       Net     // the network the build gets: NetInternet or NetNone
@@ -507,6 +512,9 @@ func gibText(g float64) string { return strconv.FormatFloat(g, 'g', -1, 64) }
 type VMSpec struct {
 	Want
 	Name vmname.VM
+	// Layout is its image's (ImageSpec.Layout), which its state records:
+	// a backend refuses one it can't make.
+	Layout state.ImageLayout
 	// CloneAt is where a --clone VM keeps its own clone of the project (the
 	// folder's path); "" for a VM that mounts the folder. A backend may keep
 	// it on a disk of its own.

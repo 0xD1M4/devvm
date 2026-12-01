@@ -15,6 +15,7 @@ import (
 	"github.com/devvmhq/devvm/internal/netpolicy"
 	"github.com/devvmhq/devvm/internal/settings"
 	"github.com/devvmhq/devvm/internal/sshagent"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/tools"
 	"github.com/devvmhq/devvm/internal/vm"
 	"github.com/devvmhq/devvm/internal/vmname"
@@ -153,24 +154,25 @@ func TestJSONShapes(t *testing.T) {
 	cases := []shapeCase{
 		{
 			"ls", lsJSON([]vm.Listed{{
-				Name: "devvm-a", Status: "Running", Image: "base", Tools: []string{"node"}, From: "node:24", Git: "on", Net: "internet", Learning: at,
+				Name: "devvm-a", Status: "Running", Image: "base", Tools: []string{"node"}, From: "node:24", Layout: "legacy", Git: "on", Net: "internet", Learning: at,
 				Backend: "lima", Folder: "/a",
 			}}),
 			[]string{
-				"vms[].backend: string", "vms[].folder: string", "vms[].folder_state: string", "vms[].from: string", "vms[].git: string", "vms[].image: string", "vms[].links: number",
+				"vms[].backend: string", "vms[].folder: string", "vms[].folder_state: string", "vms[].from: string", "vms[].git: string", "vms[].image: string",
+				"vms[].layout: string", "vms[].links: number",
 				"vms[].learning_since: string", "vms[].name: string", "vms[].net: string", "vms[].status: string", "vms[].tools[]: string",
 			},
 		},
 		{
 			"images", imagesJSON(
-				[]vm.ListedImage{{Listed: build.Listed{Image: build.Image{Key: "k", Name: "base"}, SHA256: "ab", State: "current", Origin: "ubuntu 26.04", Size: 1, Sized: true}, Backend: "lima"}},
+				[]vm.ListedImage{{Listed: build.Listed{Image: build.Image{Key: "k", Name: "base", Layout: state.SlimLayout}, SHA256: "ab", State: "current", Origin: "ubuntu 26.04", Size: 1, Sized: true}, Backend: "lima"}},
 				[]tools.Listed{{
 					Name: "node", Tool: "node", Version: "24", Built: true, Size: 2, VMs: 1, State: "current",
 					Backend: "lima", Target: tools.Target{Libc: "gnu"}, Targeted: true,
 				}},
 				nixCacheJSON{Files: 1, Size: 2, Cap: 3}),
 			[]string{
-				"images[].backend: string", "images[].digest: string", "images[].from: string", "images[].key: string", "images[].name: string",
+				"images[].backend: string", "images[].digest: string", "images[].from: string", "images[].key: string", "images[].layout: string", "images[].name: string",
 				"images[].size: number", "images[].sized: bool", "images[].state: string",
 				"nix_cache.cap: number", "nix_cache.files: number", "nix_cache.size: number",
 				"tools[].backend: string", "tools[].built: bool", "tools[].libc: string", "tools[].name: string", "tools[].size: number",

@@ -20,8 +20,11 @@ type Listed struct {
 	Image  string   // its image: base, or its layers joined with +
 	Tools  []string // its shared tools: node claude
 	From   string   // the container image its base started from (--from), if any
-	Git    string   // its .git protection: on, off, or clone for a --clone VM
-	Net    string   // its tier, or unenforced (netpolicy.Listed)
+	// Layout is its layout's name (state.ImageLayout's String): legacy or
+	// slim.
+	Layout string
+	Git    string // its .git protection: on, off, or clone for a --clone VM
+	Net    string // its tier, or unenforced (netpolicy.Listed)
 	// Learning is since when it learns the hosts it reaches, on the
 	// internet tier; the zero time when it doesn't.
 	Learning time.Time
@@ -83,7 +86,7 @@ func (e *Env) listed(ctx context.Context, k Known) (Listed, error) {
 	l.Image, l.Tools, l.Git, l.Folder = st.Image, tools.Names(st), gitprotect.Mode(st), st.Dir
 	l.FolderState, l.Links = e.FolderOf(ctx, st), len(linksOf(st).Links)
 	if l.Image != "" {
-		l.From = st.From
+		l.From, l.Layout = st.From, st.Layout.String()
 	}
 	var err error
 	l.Net, err = netpolicy.Listed(ctx, k.Backend, st, in.Status == backend.StatusRunning)

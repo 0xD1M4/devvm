@@ -58,8 +58,11 @@ type vmJSON struct {
 	// Tools is its shared tools: node, claude.
 	Tools []string `json:"tools"`
 	From  string   `json:"from,omitempty"`
-	Git   string   `json:"git"`
-	Net   string   `json:"net"`
+	// Layout is how it boots and keeps its disks: legacy or slim; left
+	// out for a VM whose state doesn't have its image.
+	Layout string `json:"layout,omitempty"`
+	Git    string `json:"git"`
+	Net    string `json:"net"`
 	// LearningSince is since when it learns the hosts it reaches, on the
 	// internet tier, when it does.
 	LearningSince string `json:"learning_since,omitempty"`
@@ -77,7 +80,7 @@ func lsJSON(ls []vm.Listed) lsOutput {
 	out := lsOutput{VMs: make([]vmJSON, 0, len(ls))}
 	for _, l := range ls {
 		out.VMs = append(out.VMs, vmJSON{
-			Name: l.Name, Status: l.Status, Image: l.Image, Tools: append([]string{}, l.Tools...), From: l.From, Git: l.Git, Net: l.Net,
+			Name: l.Name, Status: l.Status, Image: l.Image, Tools: append([]string{}, l.Tools...), From: l.From, Layout: l.Layout, Git: l.Git, Net: l.Net,
 			LearningSince: jsonTime(l.Learning), Backend: l.Backend, Folder: l.Folder, FolderState: string(l.FolderState), Links: l.Links,
 		})
 	}

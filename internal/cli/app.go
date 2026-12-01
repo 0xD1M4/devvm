@@ -168,6 +168,7 @@ func (a *app) vmEnv() (*vm.Env, error) {
 		e.Folder = a.folder.rule()
 		e.HistoryMax = a.testOverrides().HistoryMax
 		e.PasteWait = time.Duration(a.testOverrides().PasteWait) * time.Second
+		e.Layout = a.testOverrides().Layout
 		if v := a.testOverrides().Volume; v != "" {
 			e.VolumesOnly = true
 			e.Volumes = func(context.Context, platform.FolderStat) (string, error) {

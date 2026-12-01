@@ -595,7 +595,7 @@ func (e remaking) build(ctx context.Context, t *target, p *remakeInVM) (chainOf,
 			return chainOf{}, err
 		}
 	}
-	return chainOf{key: c.Key(), chain: c.String()}, nil
+	return chainOf{key: c.Key(), chain: c.String(), layout: b.ImageLayout()}, nil
 }
 
 // buildTools builds the shared tools names for a VM of b's base, built,
@@ -626,8 +626,11 @@ func (e remaking) holdTools(ctx context.Context, p remakeInVM) (func(), error) {
 }
 
 // chainOf is an image's build chain, as a VM is made from it (its key)
-// and its state records it.
-type chainOf struct{ key, chain string }
+// and its state records it, with its layout.
+type chainOf struct {
+	key, chain string
+	layout     state.ImageLayout
+}
 
 // setAside stops t's VM, what runs for it with it, and gives its machine
 // its aside name (vmname.Aside), so a new one can have its name.
@@ -655,6 +658,7 @@ func (e remaking) finish(ctx context.Context, t *target, p remakeInVM, c chainOf
 	if err != nil {
 		return err
 	}
+	spec.Layout = c.layout
 	if err := e.creation.makeMachine(ctx, b, st, c.key, spec); err != nil {
 		return err
 	}
@@ -698,7 +702,7 @@ func (e remaking) finish(ctx context.Context, t *target, p remakeInVM, c chainOf
 	// machine aside and puts it back.
 	committed.Store(true)
 	err = st.Update(ctx, func(st *state.VM) error {
-		st.Image, st.Chain = p.Image, c.chain
+		st.Image, st.Chain, st.Layout = p.Image, c.chain, c.layout
 		return edit(st, remakeSection, func(r *remakeInVM) error { r.Done = true; return nil })
 	})
 	if err != nil {

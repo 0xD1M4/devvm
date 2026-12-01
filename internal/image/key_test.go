@@ -44,12 +44,21 @@ func TestKeyChangesWithEachField(t *testing.T) {
 		"a step not root":   func(in *Input) { in.Recipe.Steps[1].Root = false },
 		"what's missing":    func(in *Input) { in.Missing = "" },
 		"the rebuild":       func(in *Input) { in.Rebuild = "2" },
+		"the slim layout":   func(in *Input) { in.Layout = "slim" },
 	} {
 		in := input()
 		change(&in)
 		if in.Key() == first {
 			t.Errorf("%s: the same key", name)
 		}
+	}
+}
+
+// An image of the legacy layout keeps the key it had before keys hashed
+// the layout, so no legacy image is built again.
+func TestKeyLegacyLayout(t *testing.T) {
+	if got, want := input().Key(), "274ed76dedce"; got != want {
+		t.Errorf("a legacy image's key %s, want %s", got, want)
 	}
 }
 

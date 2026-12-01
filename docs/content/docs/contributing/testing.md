@@ -260,6 +260,16 @@ DEVVM_UNREVIEWED=lima:ports-all devvm
 
 It's for tests only, of an emulation before its review: none needs it now, as every emulation is reviewed. It never makes a feature a backend lacks usable, and `devvm doctor` still shows the feature `unreviewed`.
 
+## The slim layout
+
+The [slim base](design.md#the-slim-base) is built step by step, and only a [test build](#test-builds) asks for its images and VMs, when `DEVVM_LAYOUT=slim` is set. A release ignores the variable, so its new images and VMs are always legacy:
+
+```sh
+DEVVM_LAYOUT=slim devvm build base
+```
+
+devvm then asks the backend for new images, new VMs and remakes in the slim layout, which goes into each image's key, its record and each VM's `vm.json`, so slim images never take a legacy image's key. A `--from` base stays legacy. No backend builds the slim layout yet, so Lima refuses such an image or VM before anything runs (`image_layout_unbuilt`). `DEVVM_LAYOUT` takes `slim` or `legacy`, and any other value stops a test build.
+
 ## A host of any size
 
 devvm reads this machine's CPUs, its memory and the free space on its disks when it fits base to the host, checks a size you give it, checks free space before a build or a new VM, and warns in `devvm doctor`. All of these reads go through `platform.Host`, so the CLI tests can stand in for a host of any size and pass the same way on a large Mac and on a small CI runner. In a test build, three environment variables replace what `platform.Host` reads:

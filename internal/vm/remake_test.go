@@ -338,6 +338,37 @@ func strs(args []any) []string {
 	return out
 }
 
+// A remake makes the VM's new machine in the layout new images get
+// (Env.Layout), and its state records that layout once the new machine
+// is the VM: a legacy VM remade with the slim layout is slim.
+func TestRemakeLayout(t *testing.T) {
+	e, f, st, _ := remakeEnv(t)
+	if st.Layout != state.LegacyLayout {
+		t.Fatalf("made %q", st.Layout)
+	}
+	e.Layout = state.SlimLayout
+	n := len(f.Calls())
+	if err := (Lifecycle{e}).AddLayers(t.Context(), "devvm layer add docker", []string{"docker"}, RemakeOptions{Force: true}); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	for _, c := range f.Calls()[n:] {
+		switch c.Method {
+		case "BuildImage":
+			if sp, _ := c.Args[0].(backend.ImageSpec); sp.Layout != state.SlimLayout {
+				t.Errorf("built %s in %q", sp.Image, sp.Layout)
+			}
+		case "CreateVM":
+			if sp, _ := c.Args[1].(backend.VMSpec); sp.Layout != state.SlimLayout {
+				t.Errorf("made %s in %q", sp.Name, sp.Layout)
+			}
+		}
+	}
+	after, err := state.ReadVM(e.Dirs, st.Name())
+	if err != nil || after.Layout != state.SlimLayout || after.Image != "docker" {
+		t.Errorf("after the remake: %q, %q, %v", after.Image, after.Layout, err)
+	}
+}
+
 // Without a terminal devvm layer add refuses unless --force, and in one
 // it asks, [y/N], naming the image and whether home is kept; no keeps
 // the VM. Layers the VM has are said, and with all of them nothing runs.

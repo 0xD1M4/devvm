@@ -21,8 +21,8 @@ const Base = "base"
 const keyFormat = "devvm image key 1"
 
 // Input is everything an image's key hashes: what its build is given
-// (backend.ImageSpec's name, parent, From and Recipe), the backend, and
-// its rebuild counter.
+// (backend.ImageSpec's name, parent, From, Recipe and Layout), the
+// backend, and its rebuild counter.
 type Input struct {
 	// Backend is the backend that builds the image: lima.
 	Backend string
@@ -40,6 +40,9 @@ type Input struct {
 	Missing string
 	// Rebuild is its rebuild counter; "" for none.
 	Rebuild string
+	// Layout is the layout it's built in (state.ImageLayout): "" for
+	// legacy, which isn't hashed, so a legacy image keeps its key.
+	Layout string
 }
 
 // Key is the image's key: 12 hex digits of a SHA-256 over its input, each
@@ -64,6 +67,9 @@ func (in Input) Key() string {
 	}
 	if in.Rebuild != "" {
 		k.field("rebuild", in.Rebuild)
+	}
+	if in.Layout != "" {
+		k.field("layout", in.Layout)
 	}
 	return k.sum()
 }

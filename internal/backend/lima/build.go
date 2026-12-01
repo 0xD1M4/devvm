@@ -16,9 +16,20 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/ubuntu"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
+
+// layoutBuilt refuses what, an image or a VM, in a layout Lima doesn't
+// build or make yet: anything but legacy, which only a test build asks
+// for (DEVVM_LAYOUT).
+func layoutBuilt(what string, layout state.ImageLayout) error {
+	if layout != state.LegacyLayout {
+		return msg.ImageLayoutUnbuilt(Name, layout.String(), what)
+	}
+	return nil
+}
 
 // BuildImage builds the image's instance, devvm-img-<key>, which is then
 // the image: base is a VM made from Ubuntu's cloud image with base.yaml's
@@ -32,8 +43,12 @@ import (
 // failed create or clone: a cleanup on the ui stack, which runs after the
 // caller has shown the run log's end. Once it exists, a failure keeps it,
 // stopped, for inspection; the next build deletes it (it has no record).
-// The registry's guard has checked spec (ImageSpec.Validate).
+// The registry's guard has checked spec (ImageSpec.Validate). Only the
+// legacy layout is built (layoutBuilt).
 func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backend.Built, error) {
+	if err := layoutBuilt(spec.Image, spec.Layout); err != nil {
+		return backend.Built{}, err
+	}
 	inst, err := vmname.Image(spec.Key)
 	if err != nil {
 		return backend.Built{}, err

@@ -10,6 +10,7 @@ var docs = map[string]string{ //nolint:gosec // message IDs and pages, not crede
 	"nix_cache_locked":                "internals/network#the-shared-nix-cache",
 	"backend_unreviewed":              "backends#when-a-backend-lacks-something",
 	"backend_unreviewed_used":         "contributing/testing#unreviewed-emulations",
+	"image_layout_unbuilt":            "contributing/testing#the-slim-layout",
 	"backend_unknown_vm":              "backends#a-vms-backend",
 	"ports_forward_failed":            "using/ports-size#ports",
 	"net_tier_backend":                "backends#when-a-backend-lacks-something",

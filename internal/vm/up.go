@@ -431,6 +431,7 @@ func (e creation) create(ctx context.Context, o Options, f project.Folder, b bac
 		return err
 	}
 	st.Image, st.Dir, st.Chain, st.From, st.Backend = n.img.String(), f.Dir, chain.String(), n.from, b.Name()
+	st.Layout = n.spec.Layout
 	st.SetFolder(id, e.recordedVolume(ctx, f.Dir, id, volumeWaitMove))
 	st.MadeBy = e.Version
 	st.BackendAt, _ = backend.LocationOf(b)
@@ -639,7 +640,7 @@ func (e creation) plan(ctx context.Context, o Options, f project.Folder, b backe
 		return newVM{}, err
 	}
 	n.spec = e.machineSpec(b, f, n.tools, o.SSHAgent, machine, o.Clone)
-	n.spec.ProjectCache = n.cache
+	n.spec.ProjectCache, n.spec.Layout = n.cache, n.builder.ImageLayout()
 	if o.SSHAgent {
 		n.agent = sshagent.On
 	}

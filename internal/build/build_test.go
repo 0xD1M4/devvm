@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -347,6 +348,74 @@ func TestBuild(t *testing.T) {
 		if c.Method != "Images" {
 			t.Errorf("a built image called %s", c.Method)
 		}
+	}
+}
+
+// The layout new images get (Env.Layout) goes into each image's key, its
+// spec and its record, and List reads it back: slim images are apart from
+// legacy ones, which are stale beside them. A --from base stays legacy.
+func TestBuildLayout(t *testing.T) {
+	b, f := testEnv(t)
+	ctx := t.Context()
+	legacy, err := b.Chain("foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (Builds{b}).Build(ctx, "foo"); err != nil {
+		t.Fatal(err)
+	}
+	b.Layout = state.SlimLayout
+	slim, err := b.Chain("foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range slim {
+		if slim[i].Key == legacy[i].Key {
+			t.Errorf("%s: the same key in both layouts", slim[i].Name)
+		}
+	}
+	n := len(f.Calls())
+	if err := (Builds{b}).Build(ctx, "foo"); err != nil {
+		t.Fatal(err)
+	}
+	built := 0
+	for _, c := range f.Calls()[n:] {
+		if c.Method != "BuildImage" {
+			continue
+		}
+		built++
+		if sp := c.Args[0].(backend.ImageSpec); sp.Layout != state.SlimLayout {
+			t.Errorf("%s built in layout %q", sp.Image, sp.Layout)
+		}
+	}
+	if built != 2 {
+		t.Errorf("built %d images in the slim layout, want 2", built)
+	}
+	for i, l := range slim {
+		if rec := record(t, b, l.Key); rec.Layout != state.SlimLayout {
+			t.Errorf("%s's slim record: %+v", l.Name, rec)
+		}
+		if rec := record(t, b, legacy[i].Key); rec.Layout != state.LegacyLayout {
+			t.Errorf("%s's legacy record: %+v", l.Name, rec)
+		}
+	}
+	imgs, err := (Images{b}).List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, img := range imgs {
+		got[img.Key] = img.Layout.String() + " " + strconv.FormatBool(img.Current)
+	}
+	want := map[string]string{
+		legacy[0].Key: "legacy false", legacy[1].Key: "legacy false",
+		slim[0].Key: "slim true", slim[1].Key: "slim true",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("List: %v, want %v", got, want)
+	}
+	if got := (&Env{Layout: state.SlimLayout, From: "alpine:3"}).ImageLayout(); got != state.LegacyLayout {
+		t.Errorf("a --from base's layout: %q", got)
 	}
 }
 

@@ -221,6 +221,68 @@ func checkFixtureCore(t *testing.T, f stateFixture, st *state.VM, raw map[string
 	if st.MadeBy != f.release || st.Created.IsZero() || st.Backend != "lima" {
 		t.Errorf("%s: made by %q at %v on %q", st.Name(), st.MadeBy, st.Created, st.Backend)
 	}
+	// A release before the slim layout wrote none: its VMs are legacy.
+	if _, ok := raw["layout"]; !ok && st.Layout != state.LegacyLayout {
+		t.Errorf("%s: no layout, read as %q", st.Name(), st.Layout)
+	}
+}
+
+// Every VM state a release wrote is written back as it was, field for
+// field, by a change that changes nothing: a legacy VM's file gets no
+// layout.
+func TestFixtureVMStatesWrittenBack(t *testing.T) {
+	for _, c := range fixtureCopies(t) {
+		t.Run(c.name(), func(t *testing.T) {
+			for slug, st := range fixtureVMs(t, c) {
+				was := readJSONFile(t, st.File())
+				if err := st.Update(t.Context(), func(*state.VM) error { return nil }); err != nil {
+					t.Fatal(slug, err)
+				}
+				if now := readJSONFile(t, st.File()); !reflect.DeepEqual(now, was) {
+					t.Errorf("%s: the release wrote\n%v\nwritten back:\n%v", slug, was, now)
+				}
+			}
+		})
+	}
+}
+
+// Every image record a release wrote reads today as legacy, and is
+// written back as it was, field for field.
+func TestFixtureImageRecords(t *testing.T) {
+	for _, c := range fixtureCopies(t) {
+		t.Run(c.name(), func(t *testing.T) {
+			recs, err := state.Images(c.dirs)
+			if err != nil || len(recs) == 0 {
+				t.Fatalf("records %v, %v", recs, err)
+			}
+			for key, rec := range recs {
+				was := readJSONFile(t, c.dirs.ImageRecord(key))
+				if _, ok := was["layout"]; !ok && rec.Layout != state.LegacyLayout {
+					t.Errorf("%s: no layout, read as %q", key, rec.Layout)
+				}
+				if err := state.WriteImage(c.dirs, key, rec); err != nil {
+					t.Fatal(key, err)
+				}
+				if now := readJSONFile(t, c.dirs.ImageRecord(key)); !reflect.DeepEqual(now, was) {
+					t.Errorf("%s: the release wrote\n%v\nwritten back:\n%v", key, was, now)
+				}
+			}
+		})
+	}
+}
+
+// readJSONFile reads the JSON object in the file at path.
+func readJSONFile(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // the test's own copy of a fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(path, err)
+	}
+	return out
 }
 
 // checkFixtureSections checks each of st's sections, read and written

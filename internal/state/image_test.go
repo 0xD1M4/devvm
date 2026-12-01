@@ -43,6 +43,42 @@ func TestImage(t *testing.T) {
 	}
 }
 
+// A record's layout: one without it, as every record before the slim
+// layout, reads as legacy and is written without it; a slim one reads back
+// as slim; a layout this devvm doesn't know makes the record corrupt
+// rather than read as legacy.
+func TestImageLayout(t *testing.T) {
+	d := testDirs(t)
+	write(t, d.ImageRecord("0123456789ab"), `{"name": "base", "libc": "gnu"}`)
+	got, err := ReadImage(d, "0123456789ab")
+	if err != nil || got.Layout != LegacyLayout {
+		t.Errorf("no layout: %+v, %v", got, err)
+	}
+	if err := WriteImage(d, "0123456789ab", got); err != nil {
+		t.Fatal(err)
+	}
+	if data := read(t, d.ImageRecord("0123456789ab")); strings.Contains(data, "layout") {
+		t.Errorf("a legacy record written with its layout:\n%s", data)
+	}
+	if err := WriteImage(d, "0123456789cd", Image{Name: "base", Layout: SlimLayout}); err != nil {
+		t.Fatal(err)
+	}
+	if data := read(t, d.ImageRecord("0123456789cd")); !strings.Contains(data, "\n  \"layout\": \"slim\"") {
+		t.Errorf("a slim record:\n%s", data)
+	}
+	if got, err := ReadImage(d, "0123456789cd"); err != nil || got.Layout != SlimLayout {
+		t.Errorf("slim: %+v, %v", got, err)
+	}
+	for _, l := range []string{`"legacy"`, `"thin"`, `3`} {
+		write(t, d.ImageRecord("0123456789ef"), `{"name": "base", "layout": `+l+`}`)
+		_, err := ReadImage(d, "0123456789ef")
+		wantCorrupt(t, err, d.ImageRecord("0123456789ef"), 0)
+	}
+	if err := WriteImage(d, "0123456789ef", Image{Name: "base", Layout: "thin"}); err == nil {
+		t.Error("WriteImage with an unknown layout: want an error")
+	}
+}
+
 // Fields a record doesn't know are ignored: a newer devvm's read.
 func TestImageUnknownFields(t *testing.T) {
 	d := testDirs(t)

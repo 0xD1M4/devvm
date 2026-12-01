@@ -42,6 +42,9 @@ exec devvm ls --json
 cp stdout $WORK/ls.json
 json_superset $WORK/fixture/json/ls.json $WORK/ls.json
 ! stderr .
+# 0.1.0 recorded no layout: each of its VMs is legacy.
+stdout -count=4 '"layout": "legacy"'
+! stdout '"layout": "slim"'
 
 # The global settings and the store, read as 0.1.0 saved them.
 exec devvm secret --json
@@ -60,6 +63,9 @@ json_superset $WORK/fixture/json/retention.json $WORK/retention.json
 exec devvm images --json
 cp stdout $WORK/images.json
 json_superset -shape $WORK/fixture/json/images.json $WORK/images.json
+# Its base image is legacy too.
+stdout -count=1 '"layout": "legacy"'
+! stdout '"layout": "slim"'
 
 # Each VM's own settings, as 0.1.0 showed them.
 cd $HOME/src/web
@@ -170,6 +176,8 @@ stdout '^limactl shell --start=false --workdir \S*/home/src/app devvm-app-[0-9a-
 # The launch kept every field 0.1.0 wrote, but the start it records and
 # its ssh port, now one of the sandbox's list.
 json_superset -changes .agent.made.started -changes .ports.host.ssh $WORK/app-before.json $APP_dir/vm.json
+# It's legacy, and its state still names no layout.
+! grep '"layout"' $APP_dir/vm.json
 exec sh -c 'p=$(sed -n "s/.*\"ssh\": \([0-9]*\).*/\1/p" "$APP_dir/vm.json") && case ",$DEVVM_SSH_PORTS," in *",$p,"*) ;; *) exit 1 ;; esac'
 vm_state $APP_dir/vm.json
 stdout '^agent\.made\.started=off_[0-9a-f]{32}$'
@@ -207,6 +215,9 @@ stub_calls
 stdout '^limactl edit --tty=false devvm-web-[0-9a-f]{14} --set \.ssh\.localPort=[0-9]+$'
 ! stdout '(?s)limactl edit .*limactl edit'
 ! stdout 'limactl (create|clone|delete)'
+# Both stay legacy, their states naming no layout.
+! grep '"layout"' $SCRATCH_dir/vm.json
+! grep '"layout"' $WEB_dir/vm.json
 
 # devvm agent save reads web's Claude Code settings, which are 0.1.0's
 # store's.

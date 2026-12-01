@@ -1012,6 +1012,10 @@ other = "The folders {{.data}} and {{.config}} can't be made yours alone, so oth
 description = "path is a version file, version the layout version it records and current this devvm's"
 other = "{{.path}} says devvm's folders have layout version {{.version}}, newer than this devvm's {{.current}}, so a newer devvm changed them. Run that devvm, or upgrade this one."
 
+[image_layout_unbuilt]
+description = "what is an image's name (base+docker) or a VM's; layout is an image layout's name (slim), which only a test build's DEVVM_LAYOUT asks for; backend is a backend's name (lima)"
+other = "{{.what}} can't be made with the {{.layout}} layout, which the {{.backend}} backend doesn't build yet. Unset DEVVM_LAYOUT."
+
 [layout_unchecked]
 description = "reason is why devvm couldn't read or write a layout version file, which it names"
 other = "Checking the layout version of devvm's folders failed: {{.reason}}. Fix the file it names, or delete it."

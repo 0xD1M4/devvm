@@ -445,6 +445,9 @@ func (l *images) DeleteImage(ctx context.Context, key string) error {
 // hosts the VM's disk is then an overlay of the image's.
 func (l *machines) CreateVM(ctx context.Context, image string, spec backend.VMSpec) error {
 	vm := spec.Name
+	if err := layoutBuilt(vm.String(), spec.Layout); err != nil {
+		return err
+	}
 	if len(vm) > l.NameMax() {
 		return msg.LimaHomeTooLong(l.Dirs.Lima, vm)
 	}

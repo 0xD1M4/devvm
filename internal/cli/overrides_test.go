@@ -7,6 +7,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend/lima"
 	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/platform"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/testbuild"
 	"github.com/devvmhq/devvm/internal/upgrade"
 	"github.com/devvmhq/devvm/packaging"
@@ -25,7 +26,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 		t.Errorf("readOverrides = %+v, %v", o, err)
 	}
 	for _, k := range []string{
-		"DEVVM_HOST_MISE", "DEVVM_KVM", "DEVVM_UBUNTU_URL", "DEVVM_UNREVIEWED",
+		"DEVVM_HOST_MISE", "DEVVM_KVM", "DEVVM_UBUNTU_URL", "DEVVM_UNREVIEWED", "DEVVM_LAYOUT",
 		"DEVVM_REPO_URL", "DEVVM_RELEASE_KEY", "DEVVM_RELEASE_KEYS", "DEVVM_RELEASE_CA", "DEVVM_TEST_VERSION", "DEVVM_HISTORY_MAX", "DEVVM_TOOL_SLOTS", "DEVVM_LIMA_TEMPLATES",
 		platform.TestCPUs, platform.TestMemoryGiB, platform.TestFreeGiB, platform.TestListWait,
 	} {
@@ -50,6 +51,10 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	b, _ := r.Lookup("lima")
 	if l, _ := backend.As[*lima.Lima](b); l.KVM != "/dev/kvm" || len(r.Unreviewed) != 0 || l.Templates() == "1" {
 		t.Errorf("KVM %q, let through %v, templates %q", l.KVM, r.Unreviewed, l.Templates())
+	}
+	// New images and VMs get the legacy layout.
+	if env, err := a.vmEnv(); err != nil || env.Layout != state.LegacyLayout {
+		t.Errorf("the layout: %v", err)
 	}
 	if got, want := a.host().CPUs(), (platform.Host{}).CPUs(); got != want {
 		t.Errorf("the host's CPUs = %d, want %d", got, want)

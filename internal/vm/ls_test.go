@@ -135,6 +135,9 @@ func TestList(t *testing.T) {
 		}
 		vmState(t, d, v.name, func(st *state.VM) error {
 			st.Backend = be
+			if v.name == web {
+				st.Layout = state.SlimLayout
+			}
 			for k, val := range v.kv {
 				if err := setField(st, k, val); err != nil {
 					return err
@@ -165,11 +168,11 @@ func TestList(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Listed{
-		{Name: other, Status: "Running", Image: "base", Tools: []string{"go"}, Git: "on", Net: "open", Backend: "other", Folder: "/p/api", FolderState: FolderGone},
-		{Name: clone, Status: "Stopped", Image: "base", Git: "clone", Net: "unenforced", Backend: "lima", Folder: "/p/cl", FolderState: FolderGone},
+		{Name: other, Status: "Running", Image: "base", Tools: []string{"go"}, Layout: "legacy", Git: "on", Net: "open", Backend: "other", Folder: "/p/api", FolderState: FolderGone},
+		{Name: clone, Status: "Stopped", Image: "base", Layout: "legacy", Git: "clone", Net: "unenforced", Backend: "lima", Folder: "/p/cl", FolderState: FolderGone},
 		{Name: half, Status: "Stopped", Backend: "lima", FolderState: FolderThere},
-		{Name: img, Status: "Stopped", Image: "base", From: "node:24", Git: "off", Net: "open", Backend: "lima", Folder: "/p/img-foo", FolderState: FolderGone},
-		{Name: web, Status: "Running", Image: "docker", Tools: []string{"node", "claude"}, Git: "on", Net: "unenforced", Backend: "lima", Folder: webDir, FolderState: FolderThere},
+		{Name: img, Status: "Stopped", Image: "base", From: "node:24", Layout: "legacy", Git: "off", Net: "open", Backend: "lima", Folder: "/p/img-foo", FolderState: FolderGone},
+		{Name: web, Status: "Running", Image: "docker", Tools: []string{"node", "claude"}, Layout: "slim", Git: "on", Net: "unenforced", Backend: "lima", Folder: webDir, FolderState: FolderThere},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("List =\n%+v\nwant\n%+v", got, want)

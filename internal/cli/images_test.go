@@ -3,9 +3,29 @@ package cli
 import (
 	"testing"
 
+	"github.com/devvmhq/devvm/internal/build"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/tools"
 	"github.com/devvmhq/devvm/internal/ui"
+	"github.com/devvmhq/devvm/internal/vm"
 )
+
+// devvm images --json gives each image its record's layout, legacy for a
+// record without one, and an unfinished build, which has no record, none.
+func TestImagesJSONLayout(t *testing.T) {
+	out := imagesJSON([]vm.ListedImage{
+		{Listed: build.Listed{Image: build.Image{Key: "a", Name: "base"}}},
+		{Listed: build.Listed{Image: build.Image{Key: "b", Name: "base", Layout: state.SlimLayout}}},
+		{Listed: build.Listed{Image: build.Image{Key: "c"}, State: build.StateUnfinished}},
+	}, nil, nixCacheJSON{})
+	got := map[string]string{}
+	for _, j := range out.Images {
+		got[j.Key] = j.Layout
+	}
+	if got["a"] != "legacy" || got["b"] != "slim" || got["c"] != "" {
+		t.Errorf("layouts %v", got)
+	}
+}
 
 // The tool table: each build's C library, as its record says, and - for
 // what a row lacks, a tool that isn't built included.

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/devvmhq/devvm/internal/msg"
@@ -148,6 +149,10 @@ type VM struct {
 	// MadeBy is the version of the devvm that made the VM. Later
 	// changes keep it.
 	MadeBy string
+	// Layout is how its machine boots and keeps its disks, its image's:
+	// legacy for a state without it, as every state before the slim
+	// layout.
+	Layout ImageLayout
 
 	// name is the VM's name, chosen when it's made for the backend it's
 	// made on (project.New), and never again: a folder's VM is found by
@@ -185,11 +190,14 @@ type core struct {
 	BackendAt string    `json:"backend_at,omitempty"`
 	Created   time.Time `json:"created,omitzero"`
 	MadeBy    string    `json:"made_by"`
+	// Layout is left out for legacy, so a legacy VM's file stays as an
+	// older devvm wrote it.
+	Layout ImageLayout `json:"layout,omitempty"`
 }
 
 // coreFields are the names of core's fields, which no section takes.
 func coreFields() []string {
-	return []string{"version", "id", "name", "alias", "image", "chain", "from", "dir", "folder", "folder_volume", "folder_unchecked", "backend", "backend_at", "created", "made_by"}
+	return []string{"version", "id", "name", "alias", "image", "chain", "from", "dir", "folder", "folder_volume", "folder_unchecked", "backend", "backend_at", "created", "made_by", "layout"}
 }
 
 // New is a new VM's state, not written yet: Create writes it, once its
@@ -277,12 +285,16 @@ func (v *VM) decode(data []byte) error {
 			return &CorruptError{Path: path, Reason: "no " + f}
 		}
 	}
+	// Never read as legacy: the VM would start without its disks.
+	if !c.Layout.known() {
+		return &CorruptError{Path: path, Reason: "unknown layout " + strconv.Quote(string(c.Layout))}
+	}
 	for _, f := range coreFields() {
 		delete(all, f)
 	}
 	*v = VM{
 		ID: c.ID, Alias: c.Alias, Image: c.Image, Chain: c.Chain, From: c.From, Dir: c.Dir,
-		Backend: c.Backend, BackendAt: c.BackendAt, Created: c.Created, MadeBy: c.MadeBy,
+		Backend: c.Backend, BackendAt: c.BackendAt, Created: c.Created, MadeBy: c.MadeBy, Layout: c.Layout,
 		folder: c.Folder, folderVolume: c.Volume, folderUnchecked: c.Unchecked, name: name, sections: all, file: v.file, claims: v.claims, exists: true,
 	}
 	return nil
@@ -291,9 +303,13 @@ func (v *VM) decode(data []byte) error {
 // encode is v as its state file has it: the core fields, then the
 // sections by name, indented.
 func (v *VM) encode() ([]byte, error) {
+	if !v.Layout.known() {
+		return nil, fmt.Errorf("unknown layout %q", v.Layout)
+	}
 	c, err := json.Marshal(core{
 		Version: vmVersion, ID: v.ID, Name: v.name.String(), Alias: v.Alias, Image: v.Image, Chain: v.Chain, From: v.From,
 		Dir: v.Dir, Folder: v.folder, Volume: v.folderVolume, Unchecked: v.folderUnchecked, Backend: v.Backend, BackendAt: v.BackendAt, Created: v.Created, MadeBy: v.MadeBy,
+		Layout: v.Layout,
 	})
 	if err != nil {
 		return nil, err
