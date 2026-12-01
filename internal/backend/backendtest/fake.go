@@ -71,6 +71,11 @@ type Fake struct {
 	// its Take (none: empty); PackagesSent is what the last build's Send
 	// wrote.
 	PackagesOut, PackagesSent []byte
+	// SlimOut is the tar stream a slim base's build gives back, read by
+	// its Slim's Take once its packages are given back (none: empty);
+	// SlimFiles is what the last one's Take kept.
+	SlimOut   []byte
+	SlimFiles backend.SlimFiles
 	// ExecFunc, when set, is what Exec returns after recording the call
 	// (Errs aside).
 	ExecFunc func(vm vmname.VM, argv []string, o backend.ExecOpts) error
@@ -246,6 +251,13 @@ func (f *images) BuildImage(_ context.Context, spec backend.ImageSpec) (backend.
 				return backend.Built{}, err
 			}
 		}
+	}
+	if s := spec.Slim; s != nil {
+		files, err := s.Take(bytes.NewReader(f.SlimOut))
+		if err != nil {
+			return backend.Built{}, err
+		}
+		f.SlimFiles = files
 	}
 	if !slices.Contains(f.ImageKeys, spec.Key) {
 		f.ImageKeys = append(f.ImageKeys, spec.Key)

@@ -46,31 +46,41 @@ func takePackages(ctx context.Context, l *Lima, vm vmname.VM, p *backend.Package
 	}
 	d := shell.Quote(backend.PackagesDir)
 	if p.Take != nil {
-		pr, pw := io.Pipe()
-		taken := make(chan error, 1)
-		go func() {
-			err := p.Take(pr)
-			// What's left unread is drained, so the VM's tar ends.
-			_, _ = io.Copy(io.Discard, pr)
-			taken <- err
-		}()
-		// The tar's own error output goes to the run log, and so does
-		// either side's failure.
-		err := l.Exec(ctx, vm, []string{"sudo", "sh", "-c", "mkdir -p " + d + "/out && tar -c -C " + d + "/out ."}, backend.ExecOpts{Stdout: pw, Stderr: l.LogWriter()})
-		_ = pw.CloseWithError(err)
-		terr := <-taken
-		if err != nil || terr != nil {
-			_, _ = fmt.Fprintf(l.LogWriter(), "taking the packages out of %s: the VM's tar: %v; reading them: %v\n", vm, err, terr)
-		}
-		if terr != nil {
-			return terr
-		}
-		if err != nil {
-			return msg.PackagesTakeFailed(vm).Because(err)
+		if err := takeOut(ctx, l, vm, []string{"sudo", "sh", "-c", "mkdir -p " + d + "/out && tar -c -C " + d + "/out ."}, p.Take, msg.PackagesTakeFailed(vm)); err != nil {
+			return err
 		}
 	}
 	if err := l.Exec(ctx, vm, []string{"sudo", "rm", "-rf", backend.PackagesDir}, backend.ExecOpts{}); err != nil {
 		return msg.PackagesTakeFailed(vm).Because(err)
+	}
+	return nil
+}
+
+// takeOut hands take the standard output of argv, a command in the build
+// VM that writes a tar stream of what the build gives back: take's own
+// error when it refuses it, and failed when the command fails.
+func takeOut(ctx context.Context, l *Lima, vm vmname.VM, argv []string, take func(io.Reader) error, failed msg.M) error {
+	pr, pw := io.Pipe()
+	taken := make(chan error, 1)
+	go func() {
+		err := take(pr)
+		// What's left unread is drained, so the VM's tar ends.
+		_, _ = io.Copy(io.Discard, pr)
+		taken <- err
+	}()
+	// The tar's own error output goes to the run log, and so does either
+	// side's failure.
+	err := l.Exec(ctx, vm, argv, backend.ExecOpts{Stdout: pw, Stderr: l.LogWriter()})
+	_ = pw.CloseWithError(err)
+	terr := <-taken
+	if err != nil || terr != nil {
+		_, _ = fmt.Fprintf(l.LogWriter(), "taking what the build gave back out of %s: the VM's tar: %v; reading it: %v\n", vm, err, terr)
+	}
+	if terr != nil {
+		return terr
+	}
+	if err != nil {
+		return failed.Because(err)
 	}
 	return nil
 }

@@ -66,11 +66,14 @@ type Recipe struct {
 }
 
 // Step is one step of a recipe: a script fed on its standard input to
-// bash with Args, as the VM's user, who has sudo, or as root. An origin
-// step is the backend's to run as it says.
+// bash with Args, as the VM's user, who has sudo, or as root, or with
+// Chroot as root in a chroot of that folder of the VM, with the root
+// being built's /etc/skel as its home, so what it sets up for a user is
+// every user's. An origin step is the backend's to run as it says.
 type Step struct {
-	Name string // for status lines and errors: base.sh
-	Data []byte
-	Args []string
-	Root bool
+	Name   string // for status lines and errors: base.sh
+	Data   []byte
+	Args   []string
+	Root   bool
+	Chroot string // a slim base's root being built (backend.SlimRoot); "" for none
 }

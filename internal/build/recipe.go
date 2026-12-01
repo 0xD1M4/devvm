@@ -17,6 +17,11 @@ type inputs struct {
 	from     *backend.From // nil for the backend's own Ubuntu
 	features []string      // base's, in the order chosen
 	rebuilds state.Rebuilds
+	// snapshot is the time of the snapshot a slim base's packages come
+	// from (state.SnapshotPin); "" for another layout, or none pinned.
+	// pin is that snapshot's pin, which its build checks against.
+	snapshot string
+	pin      *state.SnapshotPin
 }
 
 // inputs reads them as they are now: From with its digest as last
@@ -32,6 +37,15 @@ func (b *Env) inputs() (inputs, error) {
 	}
 	if in.rebuilds, err = state.ReadRebuilds(b.Dirs); err != nil {
 		return inputs{}, err
+	}
+	if in.layout(b.Layout) == state.SlimLayout {
+		p, err := state.ReadSnapshotPin(b.Dirs)
+		switch {
+		case err == nil:
+			in.snapshot, in.pin = p.Time, &p
+		case !errors.Is(err, fs.ErrNotExist):
+			return inputs{}, err
+		}
 	}
 	return in, nil
 }
@@ -111,6 +125,12 @@ func (b *Env) basePlan(in inputs) (planned, error) {
 	if p.Recipe.Origin, err = b.Backend.Origin(in.from); err != nil {
 		return planned{}, err
 	}
+	if in.layout(b.Layout) == state.SlimLayout {
+		if p, err = (slimRecipe{b}).plan(p, in); err != nil {
+			return planned{}, err
+		}
+		return b.keyed(in, p), nil
+	}
 	data, err := image.OwnScript(b.Assets, "layers/base.sh")
 	if err != nil {
 		return planned{}, err
@@ -142,13 +162,24 @@ func (b *Env) basePlan(in inputs) (planned, error) {
 // layout.
 func (b *Env) keyed(in inputs, p planned) planned {
 	p.Backend = b.Backend.Name()
-	ref := ""
-	if in.from != nil {
-		ref = in.from.Ref
-	}
-	p.Rebuild = in.rebuilds.Counter(p.Backend, ref, p.Image.String())
-	p.Layout = string(layoutOn(b.Layout, ref))
+	p.Rebuild = in.rebuilds.Counter(p.Backend, in.ref(), p.Image.String())
+	p.Layout = string(in.layout(b.Layout))
 	return p
+}
+
+// ref is what base starts from as --from gives it; "" for the backend's
+// own Ubuntu.
+func (in inputs) ref() string {
+	if in.from == nil {
+		return ""
+	}
+	return in.from.Ref
+}
+
+// layout is the layout of the images built on in's base, when new
+// images get layout (layoutOn).
+func (in inputs) layout(layout state.ImageLayout) state.ImageLayout {
+	return layoutOn(layout, in.ref())
 }
 
 // chainOf is plans' chain: each image's name and key.

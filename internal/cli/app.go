@@ -159,7 +159,7 @@ func (a *app) vmEnv() (*vm.Env, error) {
 		if err != nil {
 			return nil, err
 		}
-		e := vm.NewEnv(d, assets.FS, self, devvmVersion(), reg, tl, store, a.u)
+		e := vm.NewEnv(d, archiveKeyFS(assets.FS, a.testOverrides().ArchiveKey), self, devvmVersion(), reg, tl, store, a.u)
 		e.PickFeatures = pickFeatures(a.u)
 		e.PickParts = pickParts(a.u)
 		e.PickOne = pickOne(a.u)
@@ -169,6 +169,7 @@ func (a *app) vmEnv() (*vm.Env, error) {
 		e.HistoryMax = a.testOverrides().HistoryMax
 		e.PasteWait = time.Duration(a.testOverrides().PasteWait) * time.Second
 		e.Layout = a.testOverrides().Layout
+		e.SnapshotAt, e.SnapshotURL = a.testOverrides().Snapshot, a.testOverrides().SnapshotURL
 		if v := a.testOverrides().Volume; v != "" {
 			e.VolumesOnly = true
 			e.Volumes = func(context.Context, platform.FolderStat) (string, error) {

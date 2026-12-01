@@ -3,6 +3,7 @@ package cli
 import (
 	"testing"
 
+	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/lima"
 	"github.com/devvmhq/devvm/internal/minisign"
@@ -26,7 +27,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 		t.Errorf("readOverrides = %+v, %v", o, err)
 	}
 	for _, k := range []string{
-		"DEVVM_HOST_MISE", "DEVVM_KVM", "DEVVM_UBUNTU_URL", "DEVVM_UNREVIEWED", "DEVVM_LAYOUT",
+		"DEVVM_HOST_MISE", "DEVVM_KVM", "DEVVM_UBUNTU_URL", "DEVVM_UNREVIEWED", "DEVVM_LAYOUT", "DEVVM_SNAPSHOT", "DEVVM_SNAPSHOT_URL", "DEVVM_ARCHIVE_KEY",
 		"DEVVM_REPO_URL", "DEVVM_RELEASE_KEY", "DEVVM_RELEASE_KEYS", "DEVVM_RELEASE_CA", "DEVVM_TEST_VERSION", "DEVVM_HISTORY_MAX", "DEVVM_TOOL_SLOTS", "DEVVM_LIMA_TEMPLATES",
 		platform.TestCPUs, platform.TestMemoryGiB, platform.TestFreeGiB, platform.TestListWait,
 	} {
@@ -52,9 +53,11 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	if l, _ := backend.As[*lima.Lima](b); l.KVM != "/dev/kvm" || len(r.Unreviewed) != 0 || l.Templates() == "1" {
 		t.Errorf("KVM %q, let through %v, templates %q", l.KVM, r.Unreviewed, l.Templates())
 	}
-	// New images and VMs get the legacy layout.
-	if env, err := a.vmEnv(); err != nil || env.Layout != state.LegacyLayout {
-		t.Errorf("the layout: %v", err)
+	// New images and VMs get the legacy layout, and a slim base's
+	// snapshot would be Ubuntu's, checked with devvm's own archive key.
+	env, err := a.vmEnv()
+	if err != nil || env.Layout != state.LegacyLayout || env.SnapshotAt != "" || env.SnapshotURL != "" || env.Assets != assets.FS {
+		t.Errorf("the layout and the snapshot: %v", err)
 	}
 	if got, want := a.host().CPUs(), (platform.Host{}).CPUs(); got != want {
 		t.Errorf("the host's CPUs = %d, want %d", got, want)

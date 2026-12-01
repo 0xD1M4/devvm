@@ -1,0 +1,84 @@
+# The modules a slim VM gets of Ubuntu's kernel, the subset: find -path patterns under kernel/ in a
+# release's modules folder, a folder taking everything below it, and "!" excluding. bundle.sh adds
+# every module a chosen one needs, from modules.dep, and then fails when an excluded module is among
+# them, so a dependency can't bring one back.
+net
+fs
+crypto
+lib
+block
+virt
+arch/*/kvm
+arch/*/crypto
+arch/*/lib
+drivers/net
+drivers/block
+drivers/md
+drivers/vhost
+drivers/virtio
+drivers/target
+drivers/input/misc
+drivers/char/hw_random
+drivers/cdrom
+drivers/ptp
+drivers/char/tpm
+drivers/nvdimm
+drivers/dax
+drivers/vfio
+drivers/hid/usbhid
+# the devices vz and Lima's QEMU present, by name
+drivers/rtc/rtc-pl031.ko
+drivers/rtc/rtc-cmos.ko
+drivers/gpio/gpio-pl061.ko
+drivers/input/keyboard/gpio_keys.ko
+drivers/firmware/qemu_fw_cfg.ko
+drivers/scsi/virtio_scsi.ko
+drivers/scsi/sr_mod.ko
+drivers/scsi/sd_mod.ko
+drivers/scsi/sg.ko
+drivers/char/virtio_console.ko
+drivers/hid/hid-generic.ko
+drivers/usb/host/xhci-pci.ko
+drivers/usb/host/xhci-hcd.ko
+# other hypervisors' vsock transports: VMware's carries the net-pf-40 alias, so the first AF_VSOCK
+# socket loaded it on vz, and it took the guest-to-host slot from virtio's, cutting Lima's guest agent
+# off
+!net/vmw_vsock/vmw_vsock_vmci_transport.ko
+!net/vmw_vsock/hv_sock.ko
+!drivers/misc/vmw_vmci
+# real hardware: vendors' VFIO drivers need their NICs' drivers
+!drivers/vfio/pci/mlx5
+!drivers/vfio/pci/pds
+!net/dsa
+!net/bluetooth
+!net/wireless
+!net/mac80211
+!net/nfc
+!net/ieee802154
+!net/mac802154
+!drivers/net/wireless
+!drivers/net/ethernet
+!drivers/net/usb
+!drivers/net/wwan
+!drivers/net/can
+!drivers/net/ieee802154
+!drivers/net/hamradio
+!drivers/net/arcnet
+!drivers/net/fddi
+!drivers/net/plip
+!drivers/net/wan
+!drivers/net/phy
+!drivers/net/pcs
+!drivers/net/dsa
+!drivers/net/mdio
+!drivers/net/ipa
+!drivers/net/fjes
+!drivers/net/thunderbolt
+!drivers/net/mctp
+!drivers/net/hyperv
+!drivers/net/xen-netback
+!drivers/block/drbd
+!drivers/block/rnbd
+!drivers/block/mtip32xx
+!drivers/block/xen-blkback
+!drivers/target/iscsi/cxgbit

@@ -24,7 +24,8 @@ import (
 // layer built, edited, rebuilt, listed and deleted; the user's CAs in a
 // build and out of its image, Java's cacerts too; the host's proxy kept
 // out of a build's image; a failed and an interrupted build; base built
-// again from its package cache with the mirror unreachable.
+// again from its package cache with the mirror unreachable; a test
+// build's slim base (imagesSlim).
 func imagesSection(s *S) {
 	s.Section("images")
 	kb := imagesBase(s)
@@ -34,6 +35,7 @@ func imagesSection(s *S) {
 	imagesProxy(s)
 	imagesFailed(s, kb)
 	imagesPackages(s, kb)
+	imagesSlim(s)
 	imagesGolden(s, kb)
 }
 

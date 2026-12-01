@@ -402,6 +402,26 @@ func TestStepCounts(t *testing.T) {
 	}
 }
 
+// A phase's step that isn't one logged command (StepStatus) is numbered
+// in the same count, in the log too; outside a phase it isn't.
+func TestStepStatusCounts(t *testing.T) {
+	t.Parallel()
+	u, _, _ := testUI(t, "")
+	ctx := u.WithSteps(t.Context(), 3)
+	if err := u.logged(ctx, msg.MsgUnknown("a"), "true"); err != nil {
+		t.Fatal(err)
+	}
+	u.StepStatus(ctx, msg.MsgUnknown("b"))()
+	if err := u.logged(ctx, msg.MsgUnknown("c"), "true"); err != nil {
+		t.Fatal(err)
+	}
+	u.StepStatus(t.Context(), msg.MsgUnknown("outside"))()
+	want := "# [1/3] msg_unknown name=a\n+ true\n# [2/3] msg_unknown name=b\n# [3/3] msg_unknown name=c\n+ true\n"
+	if got := readFile(t, u.logPath()); got != want {
+		t.Errorf("log:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestKeepsTheLast20Logs(t *testing.T) {
 	t.Parallel()
 	u, _, _ := testUI(t, "")

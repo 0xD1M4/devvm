@@ -35,8 +35,11 @@ type Image struct {
 	// their disks: legacy, which a record leaves out, for every record
 	// before the slim layout.
 	Layout ImageLayout `json:"layout,omitempty"`
-	Built  time.Time   `json:"built"`   // when its build finished
-	MadeBy string      `json:"made_by"` // the version of the devvm that built it
+	// Kernel is the key of a slim base's kernel bundle (paths.Dirs'
+	// Kernel), the one its build made: "" for every other image.
+	Kernel string    `json:"kernel,omitempty"`
+	Built  time.Time `json:"built"`   // when its build finished
+	MadeBy string    `json:"made_by"` // the version of the devvm that built it
 }
 
 // ImageLayout is how an image and the VMs made from it boot and keep

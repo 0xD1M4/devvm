@@ -268,7 +268,17 @@ The [slim base](design.md#the-slim-base) is built step by step, and only a [test
 DEVVM_LAYOUT=slim devvm build base
 ```
 
-devvm then asks the backend for new images, new VMs and remakes in the slim layout, which goes into each image's key, its record and each VM's `vm.json`, so slim images never take a legacy image's key. A `--from` base stays legacy. No backend builds the slim layout yet, so Lima refuses such an image or VM before anything runs (`image_layout_unbuilt`). `DEVVM_LAYOUT` takes `slim` or `legacy`, and any other value stops a test build.
+devvm then asks the backend for new images, new VMs and remakes in the slim layout, which goes into each image's key, its record and each VM's `vm.json`, so slim images never take a legacy image's key. A `--from` base stays legacy. Lima builds a slim base, as [building the slim base](../internals/images.md#building-the-slim-base) describes, but no slim layer or VM yet, so it refuses such an image or VM before it makes anything of it (`image_layout_unbuilt`), and a remake then puts the old machine back. `DEVVM_LAYOUT` takes `slim` or `legacy`, and any other value stops a test build.
+
+A slim base pins a snapshot of Ubuntu's archive at its first build, and three more variables of a test build stand in for Ubuntu's snapshot service and its key, so the CLI tests never reach the network:
+
+| Variable | Replaces |
+| --- | --- |
+| `DEVVM_SNAPSHOT` | the time the snapshot is pinned at, `20261128T000000Z` say, in place of the start of the hour before now |
+| `DEVVM_SNAPSHOT_URL` | the snapshot service's archive, in place of `https://snapshot.ubuntu.com/ubuntu`. A `file://` folder works for the pin and the stubs, and a real build VM's apt needs `http://` or `https://` |
+| `DEVVM_ARCHIVE_KEY` | a keyring file in place of devvm's copy of Ubuntu's archive key, which the snapshot's `InRelease` files and a recording's are checked against |
+
+The CLI tests point `DEVVM_SNAPSHOT_URL` at an empty folder, so a slim base that a script didn't ask for fails at once (`snapshot_unreachable`). The `slim_archive DIR` command makes a made-up archive in `DIR`, signed by a key of the test's own, with `internal/build/buildtest`, sets the three variables to it, and gives the stubs what a slim base's build hands back from it: the packages of a recording (`$STUB_DIR/packages-out.tar`) and the files of `build.sh out` (`$STUB_DIR/slim-out.tar`), whose 4 GiB template is a sparse entry of a few KB.
 
 ## A host of any size
 

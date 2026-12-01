@@ -37,6 +37,7 @@ import (
 //	history-unsafe      an import of agents' history finds a path outside them (and fails)
 //	history-floods      an export of agents' history writes, stdout and stderr, until they're gone
 //	packages-out.tar    the packages a base build gives back, else none
+//	slim-out.tar        the files a slim base's build gives back (build.sh out), else none
 //	agent-save.tar      the stream devvm agent save reads of the VM's agents' settings, else
 //	                    an empty one
 //	net-direct          a direct connection (curl --noproxy, past the VM's proxy) works,
@@ -263,10 +264,15 @@ func (g *guest) files() (code int, done bool) {
 		}
 		g.print(g.textOr("paste-count", "0") + "\n")
 		return 0, true
-	case strings.Contains(all, "tar -x -C "):
+	// By its arguments alone: a build's script on its input may unpack a
+	// tar of its own (slim/files.sh).
+	case strings.Contains(g.joined(), "tar -x -C "):
 		return g.status(g.copyIn("packages-in.tar")), true
-	case strings.Contains(all, "tar -c -C "):
+	case strings.Contains(g.joined(), "tar -c -C "):
 		g.print(string(g.raw("packages-out.tar", string(make([]byte, 1024)))))
+		return 0, true
+	case strings.Contains(all, "/files/build.sh' 'out'"):
+		g.print(string(g.raw("slim-out.tar", string(make([]byte, 1024)))))
 		return 0, true
 	case strings.Contains(all, "tar -xf - "):
 		if err := g.copyIn("sync.tar"); err != nil {

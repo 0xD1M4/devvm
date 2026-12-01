@@ -9,7 +9,10 @@ import (
 	"testing"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/state"
+	"github.com/devvmhq/devvm/internal/vmname"
 )
 
 // A build's packages go into its VM before the recipe's steps, unpacked
@@ -106,7 +109,7 @@ func TestBuildImagePackagesTakeLogged(t *testing.T) {
 	if _, err := l.BuildImage(t.Context(), spec); msg.IDOf(err) != "packages_take_failed" {
 		t.Fatalf("got %v, want packages_take_failed", err)
 	}
-	if !strings.Contains(log.String(), "taking the packages out of "+inst) {
+	if !strings.Contains(log.String(), "taking what the build gave back out of "+inst) {
 		t.Errorf("the run log doesn't say why: %q", log.String())
 	}
 	for _, c := range f.calls {
@@ -147,5 +150,40 @@ func TestBuildImageSourcesUnreachable(t *testing.T) {
 	_, err = l.BuildImage(t.Context(), baseSpec(t, l))
 	if msg.IDOf(err) == "build_sources_unreachable" {
 		t.Errorf("exit 1: %v", err)
+	}
+	// A slim base's own script that reached no snapshot (it exits 76)
+	// names Ubuntu's snapshot service.
+	l, f = buildLima(t, "darwin", "")
+	slim := baseSpec(t, l)
+	slim.Layout = state.SlimLayout
+	slim.Recipe.Steps = []image.Step{{Name: backend.SlimBuildScript, Data: []byte("build\n"), Args: []string{"sources", "https://s/x"}, Root: true}}
+	slim.Slim = &backend.Slim{Take: func(io.Reader) (backend.SlimFiles, error) { return backend.SlimFiles{}, nil }}
+	f.exit = map[string]int{"limactl shell --start=false --workdir / " + inst + " sudo bash -s -- sources": backend.ExitSnapshotUnreachable}
+	_, err = l.BuildImage(t.Context(), slim)
+	if e, ok := errors.AsType[*backend.LoggedError](err); !ok || e.Msg.Names() != "build_snapshot_unreachable script="+backend.SlimBuildScript+" vm="+inst {
+		t.Errorf("slim/build.sh's exit 76: %v", err)
+	}
+	// Any other step's exit 76 is its own failure: base.sh's, a layer's,
+	// or a feature's in a slim base's root.
+	for name, c := range map[string]struct {
+		parent string // base's instance's status, "" for none
+		spec   func(*Lima) backend.ImageSpec
+		line   string
+	}{
+		"base.sh": {"", func(l *Lima) backend.ImageSpec { return baseSpec(t, l) }, "limactl shell --start=false " + inst + " bash -s"},
+		"a layer": {"Stopped", func(*Lima) backend.ImageSpec {
+			return backend.ImageSpec{Image: "foo", Key: layerKey, Parent: baseKey, Recipe: image.Recipe{Steps: []image.Step{{Name: "foo.sh", Data: []byte("exit 76\n")}}}}
+		}, "limactl shell --start=false " + vmname.ImagePrefix + layerKey + " bash -s"},
+		"a feature in the root": {"", func(*Lima) backend.ImageSpec {
+			s := slim
+			s.Recipe.Steps = []image.Step{{Name: "docker.sh", Data: []byte("exit 76\n"), Chroot: backend.SlimRoot}}
+			return s
+		}, "limactl shell --start=false --workdir / " + inst + " sudo chroot " + backend.SlimRoot + " /usr/bin/env HOME=/etc/skel USER=root LOGNAME=root bash -s"},
+	} {
+		l, f := buildLima(t, "darwin", c.parent)
+		f.exit = map[string]int{c.line: backend.ExitSnapshotUnreachable}
+		if _, err := l.BuildImage(t.Context(), c.spec(l)); msg.IDOf(err) != "script_failed" {
+			t.Errorf("%s's exit 76: %v", name, err)
+		}
 	}
 }

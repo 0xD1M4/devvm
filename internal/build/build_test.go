@@ -355,7 +355,9 @@ func TestBuild(t *testing.T) {
 // spec and its record, and List reads it back: slim images are apart from
 // legacy ones, which are stale beside them. A --from base stays legacy.
 func TestBuildLayout(t *testing.T) {
-	b, f := testEnv(t)
+	st := newSlimTest(t)
+	b, f := st.b, st.f
+	b.Layout, f.SlimOut = state.LegacyLayout, st.s.Out(st.out)
 	ctx := t.Context()
 	legacy, err := b.Chain("foo")
 	if err != nil {
@@ -365,6 +367,10 @@ func TestBuildLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Layout = state.SlimLayout
+	// The snapshot is pinned as base starts to build, so its key holds it.
+	if err := (Builds{b}).pinSnapshot(ctx, backend.PinFirst); err != nil {
+		t.Fatal(err)
+	}
 	slim, err := b.Chain("foo")
 	if err != nil {
 		t.Fatal(err)

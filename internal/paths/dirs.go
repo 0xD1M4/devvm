@@ -135,6 +135,30 @@ func (d Dirs) UbuntuPin() string { return filepath.Join(d.Images(), "ubuntu.json
 // UbuntuPinLock is held by the devvm pinning Ubuntu's cloud image.
 func (d Dirs) UbuntuPinLock() string { return filepath.Join(d.ImageLocks(), "ubuntu") }
 
+// SnapshotPin is the state of Ubuntu's archive that a slim base's packages
+// come from on this machine, pinned at its first build: base's key hashes
+// it, so it can't be in an image's folder.
+func (d Dirs) SnapshotPin() string { return filepath.Join(d.Images(), "snapshot.json") }
+
+// SnapshotPinLock is held by the devvm pinning the snapshot.
+func (d Dirs) SnapshotPinLock() string { return filepath.Join(d.ImageLocks(), "snapshot") }
+
+// Kernels holds the slim base's kernel bundles, each in a folder named
+// by its own key (Kernel): the kernel, its initrd, its modules' image and
+// what the bundle was made of.
+func (d Dirs) Kernels() string { return filepath.Join(d.Images(), "kernels") }
+
+// Kernel is the kernel bundle with this key, in Kernels.
+func (d Dirs) Kernel(key string) string { return filepath.Join(d.Kernels(), key) }
+
+// SlimRoot is a slim base's root, an EROFS image every VM on it boots, in
+// its image's folder.
+func (d Dirs) SlimRoot(key string) string { return filepath.Join(d.Image(key), "root.erofs") }
+
+// SlimTemplate is a slim base's template, the disk a VM on it starts
+// with, in its image's folder.
+func (d Dirs) SlimTemplate(key string) string { return filepath.Join(d.Image(key), "template.raw") }
+
 // UbuntuImages holds Ubuntu's cloud images as devvm downloads them for
 // base, each under its SHA-256 (UbuntuImage). Not a cache: Ubuntu removes
 // its dated releases after a few months, and building a pinned base again

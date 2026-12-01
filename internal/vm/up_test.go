@@ -138,6 +138,9 @@ func TestUpLayout(t *testing.T) {
 	} {
 		e, f, _ := upEnv(t, allNative())
 		e.Layout = tc.layout
+		if tc.want == state.SlimLayout {
+			slimArchive(t, e, f)
+		}
 		o := Options{Network: "open", Ports: "none", From: tc.from, Toolchains: &[]string{}, Agents: &[]string{}}
 		if err := (Launch{e}).Up(t.Context(), o); err != nil {
 			t.Fatal(msg.NamesOf(err))

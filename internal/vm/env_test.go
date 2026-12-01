@@ -85,7 +85,10 @@ func upEnv(t *testing.T, caps backend.Caps) (*Env, *backendtest.Fake, *[]backend
 	d.Home = filepath.Join(root, "home")
 	e := &Env{
 		Dirs: d, Assets: assets.FS, Registry: reg, Tools: tl, Proxy: testProxy(t, d), Dir: dir, OS: "darwin", Version: testVersion,
-		Host: func() (Host, error) { return Host{CPUs: 8, MemoryGiB: 32}, nil },
+		// A slim base's snapshot: a folder that holds none, never the
+		// network, until slimArchive gives it one.
+		SnapshotURL: "file://" + filepath.Join(root, "snapshot"),
+		Host:        func() (Host, error) { return Host{CPUs: 8, MemoryGiB: 32}, nil },
 		Protector: func(dir string) *gitprotect.Protector {
 			// As macOS, the Env's OS.
 			return gitprotect.New(dir, d.Home, gitprotect.Flags{Chflags: func(context.Context, string, string) error { return nil }}, &msg.Fake{})

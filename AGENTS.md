@@ -15,7 +15,7 @@ Each package's concerns and identifiers: [The packages](docs/content/docs/contri
 | `internal/shell/`, `internal/vmname/` | quoting for a POSIX shell; every VM's name (`vmname.VM`, parsed where it's read) and a project VM's name grammar |
 | `internal/project/`, `internal/gitprotect/`, `internal/hostsafety/`, `internal/hostgit/` | a project folder; `.git` protection; the folder's other host checks; every host git command devvm runs |
 | `internal/sshconfig/`, `internal/sshagent/` | the ssh config for running VMs by name; each VM's SSH agent and devvm's own |
-| `internal/build/`, `internal/image/` | building images and their records; image keys and names, and the shared tools' registry (`SharedTools`) |
+| `internal/build/`, `internal/image/` | building images and their records, `buildtest/` (tests only); image keys and names, and the shared tools' registry (`SharedTools`) |
 | `internal/fetch/` | every HTTP client |
 | `internal/upgrade/` | devvm upgrade; `upgradetest/` (tests only); `legacy.go`, the bridge from the old release key |
 | `internal/minisign/` | every signature check of devvm's own: minisign, each key's role and kind, two of three (`Keys`), the co-signer's signing (`SecretKey`); `minisigntest/` (tests only) |
@@ -41,7 +41,7 @@ Each package's concerns and identifiers: [The packages](docs/content/docs/contri
 | `internal/ports/` | a VM's ports and the one allocator of host ports |
 | `internal/paths/`, `internal/state/` | every folder and file devvm uses; `vm.json`, the layout version, files written whole |
 | `internal/settings/` | the defaults: `config.toml` over `settings.json`, each value's check |
-| `internal/platform/`, `internal/ubuntu/`, `internal/testbuild/` | build-tagged OS code; Ubuntu's cloud image, its pin and its resumable download; whether this is a test build |
+| `internal/platform/`, `internal/ubuntu/`, `internal/testbuild/` | build-tagged OS code; Ubuntu's cloud image, its pin and its resumable download, and the archive's snapshot, `ubuntutest/` (tests only); whether this is a test build |
 | `assets/` | the files devvm ships, embedded (`assets.FS`) |
 | `internal/structure/` | the structure test |
 | `internal/stubtest/`, `internal/leaktest/`, `internal/memnet/` | the test stubs; the goroutine leak checks (`Main`, `Check`); the network in memory for synctest bubbles |

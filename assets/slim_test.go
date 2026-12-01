@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -82,6 +83,13 @@ func (h *slimHarness) calls(t *testing.T) []string {
 // and returns its combined output and whether it succeeded.
 func (h *slimHarness) run(t *testing.T, shell, name string, args ...string) (string, bool) {
 	t.Helper()
+	out, code := h.exit(t, shell, name, args...)
+	return out, code == 0
+}
+
+// exit is run, with the script's exit code.
+func (h *slimHarness) exit(t *testing.T, shell, name string, args ...string) (string, int) {
+	t.Helper()
 	b, err := fs.ReadFile(FS, "slim/"+name)
 	must(t, err)
 	script := filepath.Join(h.dir, name)
@@ -89,7 +97,11 @@ func (h *slimHarness) run(t *testing.T, shell, name string, args ...string) (str
 	cmd := exec.CommandContext(t.Context(), shell, append([]string{script}, args...)...) //nolint:gosec // G204: devvm's own embedded script, with the test's arguments
 	cmd.Env = []string{"DEVVM_SLIM_TEST=" + h.dir, "PATH=" + h.bin, "HOME=" + h.dir}
 	out, err := cmd.CombinedOutput()
-	return string(out), err == nil
+	if e, ok := errors.AsType[*exec.ExitError](err); ok {
+		return string(out), e.ExitCode()
+	}
+	must(t, err)
+	return string(out), 0
 }
 
 // slimBash is the bash a test that runs a script once runs it with: the

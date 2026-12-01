@@ -572,8 +572,22 @@ func TestStalePackages(t *testing.T) {
 	if err := os.Chtimes(taken, day, day); err != nil {
 		t.Fatal(err)
 	}
+	// So does a slim base's build's folder of its files, and a new one
+	// stays.
+	slimLeft, slimNew := filepath.Join(b.Dirs.Images(), ".slim-left"), filepath.Join(b.Dirs.Images(), ".slim-new")
+	write(t, filepath.Join(slimLeft, "root.erofs"), "x")
+	write(t, filepath.Join(slimNew, "root.erofs"), "x")
+	if err := os.Chtimes(slimLeft, day, day); err != nil {
+		t.Fatal(err)
+	}
 	if err := images.DeletePackages(ctx, s); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(slimLeft); err == nil {
+		t.Error("the old slim build's folder stayed")
+	}
+	if _, err := os.Stat(slimNew); err != nil {
+		t.Errorf("a slim build's new folder went: %v", err)
 	}
 	if _, err := os.Stat(b.Dirs.PackageFile(shared.sum())); err != nil {
 		t.Errorf("a file a set names went: %v", err)

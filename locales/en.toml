@@ -746,6 +746,9 @@ other = "Converting {{.from}} wrote an unexpected {{.file}}, so devvm didn't use
 [cloning_image]
 other = "cloning {{.parent}}'s image"
 
+[taking_slim]
+other = "taking base's root, template and kernel out of {{.vm}}"
+
 [running_script]
 description = "what is a VM's name, or a build VM as its steps name it (tools_build_vm)"
 other = "running {{.script}} in {{.what}}"
@@ -756,6 +759,9 @@ other = "{{.script}} failed in {{.vm}}, and devvm keeps it stopped until the nex
 [build_sources_unreachable]
 other = "{{.script}} in {{.vm}} reached no package source, neither the mirror you set nor Ubuntu's archive. Check that you're online, then run the command again."
 
+[build_snapshot_unreachable]
+other = "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, which base's packages come from. The service may be down, so run the command again later."
+
 [packages_missing]
 description = "name and version are a package base's key recorded, which devvm's package cache lacks or has changed"
 other = "devvm's package cache doesn't have {{.name}} {{.version}}, which this base recorded, so devvm can't build it again. Run devvm rebuild base to record base's packages again."
@@ -763,6 +769,26 @@ other = "devvm's package cache doesn't have {{.name}} {{.version}}, which this b
 [packages_refused]
 description = "why is what devvm found wrong with what the build gave back"
 other = "devvm refused the packages base's build gave back, so it keeps none of them: {{.why}}."
+
+[snapshot_pinned]
+description = "time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
+other = "base's packages come from Ubuntu's archive as it was at {{.time}}"
+
+[snapshot_unreachable]
+description = "url is the snapshot's InRelease devvm couldn't fetch"
+other = "devvm couldn't read {{.url}} from Ubuntu's snapshot service, so it can't pin base's packages. Check that you're online. If you are, the service may be down, so try again later."
+
+[snapshot_refused]
+description = "suite is the archive's suite (resolute-updates); url its InRelease at the snapshot; why what's wrong with it"
+other = "devvm didn't pin {{.suite}} from Ubuntu's snapshot service at {{.url}}: {{.why}}. Check that nothing between you and the service serves an old copy, then run the command again."
+
+[slim_refused]
+description = "why is what devvm found wrong with the files a slim base's build gave back"
+other = "devvm refused the files base's build gave back, so it keeps none of them: {{.why}}."
+
+[slim_bundle_differs]
+description = "dir is the folder of the kernel bundle kept already under the key of the one base's build made; file is the bundle's file that differs from the build's, or is missing there"
+other = "The kernel bundle kept in {{.dir}} isn't the one base's build made, as its {{.file}} differs or is missing. Delete that folder if no base you keep was built with it, or run devvm rebuild base once the hour has turned, which pins a newer snapshot."
 
 [packages_stale]
 description = "suite is the archive's suite (resolute-updates), date its InRelease's date, release the pinned cloud image's (release-YYYYMMDD)"
@@ -785,6 +811,9 @@ other = "Sending base's recorded packages into {{.vm}} failed."
 
 [packages_take_failed]
 other = "Taking the packages base downloaded out of {{.vm}} failed."
+
+[slim_take_failed]
+other = "Taking base's root, template and kernel out of {{.vm}} failed."
 
 [interrupted_image]
 other = "interrupted: deleting the unfinished image {{.vm}}"
@@ -1762,6 +1791,10 @@ other = "waiting for another devvm to finish changing a rebuild counter"
 [ubuntu_pin_waiting]
 description = "a status step: devvm waits while another devvm pins Ubuntu's cloud image"
 other = "waiting for another devvm to finish pinning Ubuntu's image"
+
+[snapshot_pin_waiting]
+description = "a status step: devvm waits while another devvm pins the snapshot of Ubuntu's archive"
+other = "waiting for another devvm to finish pinning Ubuntu's archive"
 
 [ubuntu_image_waiting]
 description = "a status step: devvm waits while another devvm downloads Ubuntu's cloud image"

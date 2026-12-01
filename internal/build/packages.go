@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -76,8 +77,18 @@ var (
 // gives them back and stored by its commit. nil for an image that isn't a
 // base from the backend's own Ubuntu.
 type packages struct {
-	spec  *backend.Packages
-	taken *taken // recording: what the build gave back; nil replaying
+	spec   *backend.Packages
+	taken  *taken           // recording: what the build gave back; nil replaying
+	replay state.PackageSet // replaying: the set the key recorded
+}
+
+// set is the packages of the build: the set it replays, or what it gave
+// back once it has.
+func (p *packages) set() state.PackageSet {
+	if p.taken != nil {
+		return p.taken.set
+	}
+	return p.replay
 }
 
 // cache is the package cache in devvm's folders, and devvm's own files,
@@ -89,15 +100,17 @@ type cache struct {
 
 // basePackages returns base's packages for the build of key, from the
 // backend's own Ubuntu: the set key recorded, checked against the cache
-// (packages_missing for a file that's gone or changed), or a recording.
-func (b cache) basePackages(key string) (*packages, error) {
+// (packages_missing for a file that's gone or changed), or a recording,
+// whose InRelease files must be those of snapshot, a slim base's pinned
+// snapshot, when it's set.
+func (b cache) basePackages(key string, snapshot *state.SnapshotPin) (*packages, error) {
 	set, err := state.ReadPackageSet(b.Dirs, key)
 	switch {
 	case err == nil:
 		if err := b.checkCached(set); err != nil {
 			return nil, err
 		}
-		return &packages{spec: &backend.Packages{Send: func(w io.Writer) error { return b.sendSet(w, set) }}}, nil
+		return &packages{spec: &backend.Packages{Send: func(w io.Writer) error { return b.sendSet(w, set) }}, replay: set}, nil
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, err
 	}
@@ -105,7 +118,7 @@ func (b cache) basePackages(key string) (*packages, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &taken{dirs: b, mirror: mirror}
+	t := &taken{dirs: b, mirror: mirror, snapshot: snapshot}
 	return &packages{
 		spec: &backend.Packages{
 			Send: func(w io.Writer) error { return sendMirrors(w, mirror) },
@@ -213,8 +226,12 @@ func writeTarFile(tw *tar.Writer, name string, data []byte) error {
 // archive's package lists, kept in a folder of its own in the cache (dir)
 // until commit, the InRelease files, and the set they make.
 type taken struct {
-	dirs        cache
-	mirror      string // config.toml's ubuntu-mirror, "" for none
+	dirs   cache
+	mirror string // config.toml's ubuntu-mirror, "" for none
+	// snapshot is a slim base's pinned snapshot, whose InRelease files the
+	// build must give back, and only those; nil for a legacy base, whose
+	// InRelease files must be as new as the pinned cloud image.
+	snapshot    *state.SnapshotPin
 	dir         string
 	set         state.PackageSet
 	names       []string // every InRelease's and list's, as given back
@@ -396,8 +413,12 @@ func (t *taken) signedEntries(want map[string]int64) (*signed, error) {
 }
 
 // verified is each InRelease the build gave back, its signature checked
-// and none older than the pinned cloud image's release.
+// and none older than the pinned cloud image's release; for a slim base,
+// those of its snapshot (fromSnapshot).
 func (t *taken) verified() ([]ubuntu.Release, error) {
+	if t.snapshot != nil {
+		return t.fromSnapshot()
+	}
 	pin, err := state.ReadUbuntuPin(t.dirs.Dirs)
 	if err != nil {
 		return nil, err
@@ -412,6 +433,48 @@ func (t *taken) verified() ([]ubuntu.Release, error) {
 			return nil, t.stale(r, pin.Release)
 		}
 		releases = append(releases, r)
+	}
+	return releases, nil
+}
+
+// fromSnapshot is each InRelease the build gave back, which must be
+// exactly those devvm fetched from the snapshot when it pinned it, by
+// their SHA-256s, each once and none left out (packages_lists_missing),
+// so the live archive's, signed by the same key, can't pass for them;
+// each is checked again as the pin's were, its signature and its date.
+func (t *taken) fromSnapshot() ([]ubuntu.Release, error) {
+	at, err := ubuntu.ParseSnapshotTime(t.snapshot.Time)
+	if err != nil {
+		return nil, err
+	}
+	given := map[string]bool{}
+	var releases []ubuntu.Release
+	for _, in := range t.releases {
+		s := sha256.Sum256(in)
+		sum := hex.EncodeToString(s[:])
+		suite := ""
+		for name, pinned := range t.snapshot.InRelease {
+			if pinned == sum {
+				suite = name
+			}
+		}
+		switch {
+		case suite == "":
+			return nil, refused("an InRelease that isn't one of the snapshot " + t.snapshot.Time + "'s")
+		case given[suite]:
+			return nil, refused("twice: " + suite + "'s InRelease")
+		}
+		r, err := ubuntu.VerifyRelease(t.dirs.Assets, in, time.Now())
+		if err != nil || r.Suite != suite || !r.InSnapshot(at) {
+			return nil, refused(suite + "'s InRelease isn't the snapshot's")
+		}
+		given[suite] = true
+		releases = append(releases, r)
+	}
+	for _, suite := range slices.Sorted(maps.Keys(t.snapshot.InRelease)) {
+		if !given[suite] {
+			return nil, msg.PackagesListsMissing(suite)
+		}
 	}
 	return releases, nil
 }
@@ -862,22 +925,26 @@ func usedFiles(d paths.Dirs) (map[string]bool, error) {
 // killed devvm does.
 const takenAge = 24 * time.Hour
 
-// removeOldTaken deletes builds' folders older than takenAge.
+// removeOldTaken deletes builds' folders older than takenAge: what they
+// gave back of their packages (.taken-…) and a slim base's files
+// (.slim-…, slimTake's).
 func removeOldTaken(d paths.Dirs) error {
-	entries, err := os.ReadDir(d.Packages())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		fi, err := e.Info()
-		if err != nil || !e.IsDir() || !strings.HasPrefix(e.Name(), ".taken-") || time.Since(fi.ModTime()) < takenAge {
+	for dir, prefix := range map[string]string{d.Packages(): ".taken-", d.Images(): ".slim-"} {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(d.Packages(), e.Name())); err != nil {
+		if err != nil {
 			return err
+		}
+		for _, e := range entries {
+			fi, err := e.Info()
+			if err != nil || !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) || time.Since(fi.ModTime()) < takenAge {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

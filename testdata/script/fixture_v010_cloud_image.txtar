@@ -10,7 +10,9 @@
 # devvm gc --caches keeps that copy, frees Lima's entry for it, which
 # 0.1.0's record names, and devvm's own copies, a stopped download's and
 # a killed import's, that nothing names. It keeps Lima's entries that no
-# record names, which may be the user's own Lima's.
+# record names, which may be the user's own Lima's. A test build's slim
+# base then builds beside 0.1.0's images, keeping the pin and them as they
+# are.
 [!darwin] [!linux] skip 'a fixture for macOS and Linux only'
 env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 mkdir $HOME/src/db $HOME/src/app $HOME/src/web $HOME/src/scratch
@@ -80,6 +82,31 @@ exec devvm gc --caches --force
 ! stderr 'unreadable|corrupt|failed'
 exec sh -c 'test "$(ls "$OWN")" = "$(cat "$WORK/sum").img"'
 exec sh -c 'test ! -e "$(cat "$WORK/entry")" && test -e "$(cat "$WORK/old-entry")"'
+
+# A test build's slim base (DEVVM_LAYOUT=slim, from slim_archive's
+# made-up archive) builds from the same pinned cloud image, which stays
+# pinned as it was, and the fixture's legacy images and their records
+# stay as they are beside it. 0.1.0's data folder has no snapshot until
+# then.
+! exists $DATA/images/snapshot.json
+cp $DATA/images/ubuntu.json $WORK/ubuntu.json
+exec sh -c 'cd "$DATA/images" && for k in ????????????; do echo "$k"; cat "$k/record.json"; done'
+cp stdout $WORK/legacy
+exec sh -c 'stub vms | sort'
+cp stdout $WORK/vms
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=slim
+exec devvm build base
+stdout '^==> snapshot_pinned time=\d{8}T\d{6}Z$'
+stdout '^==> image_ready image=base$'
+! stdout origin_pinned
+cmp $DATA/images/ubuntu.json $WORK/ubuntu.json
+exists $DATA/images/snapshot.json
+exec sh -c 'cd "$DATA/images" && for k in $(grep -E "^[0-9a-f]{12}$" "$WORK/legacy"); do echo "$k"; cat "$k/record.json"; done'
+cmp stdout $WORK/legacy
+exec sh -c 'stub vms | sort | grep -vxF -f "$WORK/vms"'
+stdout -count=1 '^devvm-img-[0-9a-f]{12} Stopped$'
+env DEVVM_LAYOUT=
 
 -- template.yaml --
 # One of Lima's own templates: an image of Ubuntu's devvm never pins here.

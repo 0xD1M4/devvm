@@ -23,7 +23,7 @@ import (
 
 // layoutBuilt refuses what, an image or a VM, in a layout Lima doesn't
 // build or make yet: anything but legacy, which only a test build asks
-// for (DEVVM_LAYOUT).
+// for (DEVVM_LAYOUT); a slim base builds (buildable).
 func layoutBuilt(what string, layout state.ImageLayout) error {
 	if layout != state.LegacyLayout {
 		return msg.ImageLayoutUnbuilt(Name, layout.String(), what)
@@ -43,10 +43,12 @@ func layoutBuilt(what string, layout state.ImageLayout) error {
 // failed create or clone: a cleanup on the ui stack, which runs after the
 // caller has shown the run log's end. Once it exists, a failure keeps it,
 // stopped, for inspection; the next build deletes it (it has no record).
-// The registry's guard has checked spec (ImageSpec.Validate). Only the
-// legacy layout is built (layoutBuilt).
+// The registry's guard has checked spec (ImageSpec.Validate). The legacy
+// layout is built, and a slim base (buildable, slim.go): its build VM
+// goes once its files are taken, and its instance is made again from
+// them.
 func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backend.Built, error) {
-	if err := layoutBuilt(spec.Image, spec.Layout); err != nil {
+	if err := buildable(spec); err != nil {
 		return backend.Built{}, err
 	}
 	inst, err := vmname.Image(spec.Key)
@@ -96,9 +98,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	if err != nil {
 		return backend.Built{}, err
 	}
-	if !host.None() {
-		steps += 2
-	}
+	steps += proxySteps(host) + slimSteps(spec, host)
 	if spec.From != nil {
 		steps += ociSteps
 		if !spec.Trust.None() {
@@ -111,14 +111,14 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	ctx = l.WithSteps(ctx, steps)
 	var built backend.Built
 	var conv *converted
+	o, size := origin{}, backend.Size{}
 	if spec.Parent == "" {
 		// What it's made from is its recipe's origin, as given.
-		o, err := l.originOf(spec.Recipe.Origin, spec.From)
-		if err != nil {
+		if o, err = l.originOf(spec.Recipe.Origin, spec.From); err != nil {
 			return backend.Built{}, err
 		}
-		want, size, err := l.buildSize(o)
-		if err != nil {
+		var want backend.Size
+		if want, size, err = l.buildSize(o); err != nil {
 			return backend.Built{}, err
 		}
 		if spec.MemoryGiB > 0 {
@@ -174,6 +174,10 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	if err := buildScripts(ctx, l.Lima, inst, spec, hp); err != nil {
 		return failed(err)
 	}
+	files, err := takeSlim(ctx, l.Lima, inst, spec.Slim)
+	if err != nil {
+		return failed(err)
+	}
 	// Flushed first: a guest that ignores Lima's stop request is stopped
 	// hard.
 	if err := l.Runner.Run(ctx, msg.M{}, l.limactl(ctx, "shell", "--workdir", "/", inst.String(), "sync")); err != nil {
@@ -186,6 +190,9 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	// What its runs left (its sandbox profile, the record of its start)
 	// is of no more use: an image's instance never starts again.
 	if err := os.RemoveAll(l.Dirs.VM(inst).Dir); err != nil {
+		return backend.Built{}, err
+	}
+	if err := l.remakeSlim(ctx, inst, spec, o.yaml, size, files, &created); err != nil {
 		return backend.Built{}, err
 	}
 	if l.overlays() {
@@ -201,10 +208,21 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	return built, nil
 }
 
+// proxySteps is how many steps the build's proxy adds to the count: sudo
+// told to keep its variables, and that taken out again; none without one.
+func proxySteps(host backend.HostProxy) int {
+	if host.None() {
+		return 0
+	}
+	return 2
+}
+
 // buildScripts runs a build's scripts in its VM (inst), in order: the
 // user's CAs added and sudo told to keep the build's proxy (hp) as root,
-// spec's recipe as it is, each step after the CAs' and hp's variables,
-// then both taken out again.
+// spec's recipe as it is, each step after the CAs' and hp's variables
+// (and a slim base's own, slimExports), then both taken out again. A step
+// in a slim base's root gets the CAs and sudo's proxy in that root, added
+// before it and taken out after it, so the root keeps neither.
 func buildScripts(ctx context.Context, l *Lima, inst vmname.VM, spec backend.ImageSpec, hp backend.HostProxy) error {
 	sudoOn, sudoOff := sudoScripts(hp)
 	for _, s := range []backend.Script{spec.Trust.Add, sudoOn} {
@@ -215,9 +233,26 @@ func buildScripts(ctx context.Context, l *Lima, inst vmname.VM, spec backend.Ima
 	if err := sendPackages(ctx, l, inst, spec.Packages); err != nil {
 		return err
 	}
+	env := slices.Concat(spec.Trust.Env, proxyExports(hp), slimExports(spec))
 	for _, s := range spec.Recipe.Steps {
-		if err := l.runStep(ctx, inst, s, slices.Concat(spec.Trust.Env, proxyExports(hp))); err != nil {
+		if !inRoot(s) {
+			if err := l.runStep(ctx, inst, s, env); err != nil {
+				return err
+			}
+			continue
+		}
+		for _, sc := range []backend.Script{spec.Trust.Add, sudoOn} {
+			if err := l.runIn(ctx, inst, sc, s.Chroot); err != nil {
+				return err
+			}
+		}
+		if err := l.runStep(ctx, inst, s, env); err != nil {
 			return err
+		}
+		for _, sc := range []backend.Script{sudoOff, spec.Trust.Remove} {
+			if err := l.runIn(ctx, inst, sc, s.Chroot); err != nil {
+				return err
+			}
 		}
 	}
 	if err := takePackages(ctx, l, inst, spec.Packages); err != nil {
@@ -344,9 +379,24 @@ func (l *images) runScript(ctx context.Context, vm vmname.VM, s backend.Script, 
 	return nil
 }
 
+// runIn runs a build's root script, fed to sh on its standard input, as
+// root in a chroot of dir (a slim base's root): an empty one isn't run.
+func (l *images) runIn(ctx context.Context, vm vmname.VM, s backend.Script, dir string) error {
+	if len(s.Data) == 0 {
+		return nil
+	}
+	cmd := l.limactl(ctx, chrootArgv(vm, dir, "sh", nil)...)
+	cmd.Stdin = bytes.NewReader(s.Data)
+	if err := l.Runner.Run(ctx, msg.RunningScript(s.Name, shown(ctx, vm)), cmd); err != nil {
+		return backend.Logged(msg.ScriptFailed(s.Name, vm))
+	}
+	return nil
+}
+
 // runStep runs a recipe's step in the VM: its script after env (the
 // build's own exports, which the image keeps nothing of), fed on its
-// standard input to bash with its arguments, as the VM's user, or as root.
+// standard input to bash with its arguments, as the VM's user, as root,
+// or as root in a chroot of its Chroot (chrootArgv).
 func (l *images) runStep(ctx context.Context, vm vmname.VM, s image.Step, env []byte) error {
 	argv := []string{"shell", vm.String(), "bash", "-s"}
 	if s.Root {
@@ -355,11 +405,21 @@ func (l *images) runStep(ctx context.Context, vm vmname.VM, s image.Step, env []
 	if len(s.Args) > 0 {
 		argv = slices.Concat(argv, []string{"--"}, s.Args)
 	}
+	if inRoot(s) {
+		argv = chrootArgv(vm, s.Chroot, "bash", s.Args)
+	}
 	cmd := l.limactl(ctx, argv...)
 	cmd.Stdin = bytes.NewReader(slices.Concat(env, s.Data))
 	if err := l.Runner.Run(ctx, msg.RunningScript(s.Name, vm.String()), cmd); err != nil {
-		if e, ok := errors.AsType[*exec.ExitError](err); ok && e.ExitCode() == backend.ExitUnreachable {
-			return backend.Logged(msg.BuildSourcesUnreachable(s.Name, vm))
+		if e, ok := errors.AsType[*exec.ExitError](err); ok {
+			switch {
+			case e.ExitCode() == backend.ExitUnreachable:
+				return backend.Logged(msg.BuildSourcesUnreachable(s.Name, vm))
+			case e.ExitCode() == backend.ExitSnapshotUnreachable && s.Name == backend.SlimBuildScript && !inRoot(s):
+				// Only slim/build.sh's own exit says so: a layer's or a
+				// feature's 76 is any tool's (EX_PROTOCOL).
+				return backend.Logged(msg.BuildSnapshotUnreachable(s.Name, vm))
+			}
 		}
 		return backend.Logged(msg.ScriptFailed(s.Name, vm))
 	}

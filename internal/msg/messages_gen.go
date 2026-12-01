@@ -738,6 +738,11 @@ func BuildFailed(image string, reason string) M {
 	return M{id: "build_failed", vals: []val{{"image", image}, {"reason", reason}}}
 }
 
+// BuildSnapshotUnreachable is [build_snapshot_unreachable]: "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, which base's packages come from. The service may be down, so run the command again later."
+func BuildSnapshotUnreachable(script string, vm vmname.VM) M {
+	return M{id: "build_snapshot_unreachable", vals: []val{{"script", script}, {"vm", string(vm)}}}
+}
+
 // BuildSourcesUnreachable is [build_sources_unreachable]: "{{.script}} in {{.vm}} reached no package source, neither the mirror you set nor Ubuntu's archive. Check that you're online, then run the command again."
 func BuildSourcesUnreachable(script string, vm vmname.VM) M {
 	return M{id: "build_sources_unreachable", vals: []val{{"script", script}, {"vm", string(vm)}}}
@@ -4973,6 +4978,41 @@ func SizeStoredInvalid(key string, value string, vm vmname.VM) M {
 	return M{id: "size_stored_invalid", vals: []val{{"key", key}, {"value", value}, {"vm", string(vm)}}}
 }
 
+// SlimBundleDiffers is [slim_bundle_differs]: "The kernel bundle kept in {{.dir}} isn't the one base's build made, as its {{.file}} differs or is missing. Delete that folder if no base you keep was built with it, or run devvm rebuild base once the hour has turned, which pins a newer snapshot."
+func SlimBundleDiffers(dir string, file string) M {
+	return M{id: "slim_bundle_differs", vals: []val{{"dir", dir}, {"file", file}}}
+}
+
+// SlimRefused is [slim_refused]: "devvm refused the files base's build gave back, so it keeps none of them: {{.why}}."
+func SlimRefused(why string) M {
+	return M{id: "slim_refused", vals: []val{{"why", why}}}
+}
+
+// SlimTakeFailed is [slim_take_failed]: "Taking base's root, template and kernel out of {{.vm}} failed."
+func SlimTakeFailed(vm vmname.VM) M {
+	return M{id: "slim_take_failed", vals: []val{{"vm", string(vm)}}}
+}
+
+// SnapshotPinWaiting is [snapshot_pin_waiting]: "waiting for another devvm to finish pinning Ubuntu's archive"
+func SnapshotPinWaiting() M {
+	return M{id: "snapshot_pin_waiting"}
+}
+
+// SnapshotPinned is [snapshot_pinned]: "base's packages come from Ubuntu's archive as it was at {{.time}}"
+func SnapshotPinned(time string) M {
+	return M{id: "snapshot_pinned", vals: []val{{"time", time}}}
+}
+
+// SnapshotRefused is [snapshot_refused]: "devvm didn't pin {{.suite}} from Ubuntu's snapshot service at {{.url}}: {{.why}}. Check that nothing between you and the service serves an old copy, then run the command again."
+func SnapshotRefused(suite string, url string, why string) M {
+	return M{id: "snapshot_refused", vals: []val{{"suite", suite}, {"url", url}, {"why", why}}}
+}
+
+// SnapshotUnreachable is [snapshot_unreachable]: "devvm couldn't read {{.url}} from Ubuntu's snapshot service, so it can't pin base's packages. Check that you're online. If you are, the service may be down, so try again later."
+func SnapshotUnreachable(url string) M {
+	return M{id: "snapshot_unreachable", vals: []val{{"url", url}}}
+}
+
 // SpaceBackendUnknown is [space_backend_unknown]: "The {{.backend}} backend didn't answer, so its VMs and images aren't counted."
 func SpaceBackendUnknown(backend string) M {
 	return M{id: "space_backend_unknown", vals: []val{{"backend", backend}}}
@@ -5086,6 +5126,11 @@ func Stopping(vm vmname.VM) M {
 // SyncFailed is [sync_failed]: "Setting up {{.vm}} failed."
 func SyncFailed(vm vmname.VM) M {
 	return M{id: "sync_failed", vals: []val{{"vm", string(vm)}}}
+}
+
+// TakingSlim is [taking_slim]: "taking base's root, template and kernel out of {{.vm}}"
+func TakingSlim(vm vmname.VM) M {
+	return M{id: "taking_slim", vals: []val{{"vm", string(vm)}}}
 }
 
 // TierLinkedClients is [tier_linked_clients]: "{{.vms}} link to {{.vm}} from a stricter tier than {{.tier}}, so it keeps its tier. Remove those links with devvm link rm in their folders first."
@@ -5986,6 +6031,7 @@ var specs = map[string]spec{
 	"base_will_rebuild":               {},
 	"branch_names_invalid":            {fields: []string{"refs"}},
 	"build_failed":                    {fields: []string{"image", "reason"}},
+	"build_snapshot_unreachable":      {fields: []string{"script", "vm"}},
 	"build_sources_unreachable":       {fields: []string{"script", "vm"}},
 	"building_image":                  {fields: []string{"image", "key"}},
 	"building_image_from":             {fields: []string{"from", "image", "key"}},
@@ -6833,6 +6879,13 @@ var specs = map[string]spec{
 	"size_pending_running":            {fields: []string{"size", "vm"}},
 	"size_question":                   {fields: []string{"have_cpus", "have_memory"}},
 	"size_stored_invalid":             {fields: []string{"key", "value", "vm"}},
+	"slim_bundle_differs":             {fields: []string{"dir", "file"}},
+	"slim_refused":                    {fields: []string{"why"}},
+	"slim_take_failed":                {fields: []string{"vm"}},
+	"snapshot_pin_waiting":            {},
+	"snapshot_pinned":                 {fields: []string{"time"}},
+	"snapshot_refused":                {fields: []string{"suite", "url", "why"}},
+	"snapshot_unreachable":            {fields: []string{"url"}},
 	"space_backend_unknown":           {fields: []string{"backend"}},
 	"space_caches_note":               {},
 	"space_failed":                    {fields: []string{"reason"}},
@@ -6856,6 +6909,7 @@ var specs = map[string]spec{
 	"stopped":                         {fields: []string{"vm"}},
 	"stopping":                        {fields: []string{"vm"}},
 	"sync_failed":                     {fields: []string{"vm"}},
+	"taking_slim":                     {fields: []string{"vm"}},
 	"tier_linked_clients":             {fields: []string{"tier", "vm", "vms"}},
 	"tier_linked_targets":             {fields: []string{"targets", "tier", "vm"}},
 	"token_is_placeholder":            {},

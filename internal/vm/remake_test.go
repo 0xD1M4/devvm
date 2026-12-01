@@ -347,6 +347,7 @@ func TestRemakeLayout(t *testing.T) {
 		t.Fatalf("made %q", st.Layout)
 	}
 	e.Layout = state.SlimLayout
+	slimArchive(t, e, f)
 	n := len(f.Calls())
 	if err := (Lifecycle{e}).AddLayers(t.Context(), "devvm layer add docker", []string{"docker"}, RemakeOptions{Force: true}); err != nil {
 		t.Fatal(msg.NamesOf(err))

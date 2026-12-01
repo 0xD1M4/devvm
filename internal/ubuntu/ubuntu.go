@@ -98,7 +98,11 @@ type Finder struct {
 	// URL lists the dated releases (release-YYYYMMDD/), each with its
 	// SHA256SUMS and SHA256SUMS.gpg. http(s):// or file://.
 	URL string
-	// Assets holds devvm's own files, Keyring among them.
+	// SnapshotURL is the snapshot service's archive, which a slim base's
+	// snapshot is pinned from (Snapshot); "" for SnapshotURL's.
+	SnapshotURL string
+	// Assets holds devvm's own files, Keyring and ArchiveKeyring among
+	// them.
 	Assets fs.FS
 	// Arch is the host's, as Go and Ubuntu's image names have it (arm64,
 	// amd64).

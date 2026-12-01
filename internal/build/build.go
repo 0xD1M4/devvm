@@ -10,11 +10,13 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +33,7 @@ import (
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/tools"
 	"github.com/devvmhq/devvm/internal/trust"
+	"github.com/devvmhq/devvm/internal/ubuntu"
 )
 
 // Env is what images on one backend are built with, shared by Builds,
@@ -49,6 +52,17 @@ type Env struct {
 	// Layout is the layout new images get (ImageLayout): a test build's
 	// DEVVM_LAYOUT, legacy otherwise.
 	Layout state.ImageLayout
+	// Snapshots pins the snapshot of Ubuntu's archive a slim base's
+	// packages come from; nil for Ubuntu's snapshot service as this
+	// machine reaches it (snapshots).
+	Snapshots Snapshotter
+	// SnapshotAt is the time a slim base's snapshot is pinned at: a test
+	// build's DEVVM_SNAPSHOT, or "" for the start of the hour before now.
+	SnapshotAt string
+	// SnapshotURL is the snapshot service's archive, which a slim base's
+	// build gets its packages from: a test build's DEVVM_SNAPSHOT_URL, or
+	// "" for Ubuntu's (ubuntu.SnapshotURL).
+	SnapshotURL string
 	// Version is devvm's version, which each image's record keeps.
 	Version string
 	// Lookup looks up From's digest when building; nil for the internet's
@@ -70,6 +84,10 @@ type Env struct {
 	// image is built: what runs beside a build (a new VM's tools'
 	// resolve) starts then. It may be called for each image built.
 	Building func()
+
+	// templateSize is the size a slim base's template must be, in bytes:
+	// 0 for backend.SlimTemplateGiB's; tests give a smaller one.
+	templateSize int64
 
 	// looked is set once lookUp has run, which holds lookMu: builds on
 	// one Env may run at once.
@@ -147,8 +165,83 @@ func (b Builds) lookUp(ctx context.Context) error {
 	if err := b.pin(ctx, backend.PinFirst); err != nil {
 		return err
 	}
+	if err := b.pinSnapshot(ctx, backend.PinFirst); err != nil {
+		return err
+	}
 	b.looked = true
 	return nil
+}
+
+// Snapshotter pins a snapshot of Ubuntu's archive (ubuntu.Finder).
+type Snapshotter interface {
+	// Snapshot is the snapshot at at (ubuntu.SnapshotTime's form), its
+	// InRelease files fetched and checked.
+	Snapshot(ctx context.Context, at string) (state.SnapshotPin, error)
+}
+
+// pinSnapshot pins the snapshot of Ubuntu's archive a slim base's
+// packages come from, as how asks: when none is pinned (PinFirst), or
+// anew (PinNewest), at SnapshotAt or the start of the hour before now,
+// and says so; nothing for any other layout. One devvm at a time pins,
+// under SnapshotPinLock, so two first builds pin the same snapshot.
+func (b Builds) pinSnapshot(ctx context.Context, how backend.Pin) error {
+	if b.ImageLayout() != state.SlimLayout || how == backend.PinOlder {
+		return nil
+	}
+	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
+		return err
+	}
+	unlock, err := platform.LockFile(ctx, b.Dirs.SnapshotPinLock(), msg.Waiting(b.Status, msg.SnapshotPinWaiting()))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = state.ReadSnapshotPin(b.Dirs)
+	switch {
+	case how == backend.PinFirst && err == nil:
+		return nil
+	case how == backend.PinFirst && !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	at := b.SnapshotAt
+	if at == "" {
+		at = ubuntu.SnapshotTime(time.Now().Add(-time.Hour).Truncate(time.Hour))
+	}
+	snaps, err := b.snapshots()
+	if err != nil {
+		return err
+	}
+	p, err := snaps.Snapshot(ctx, at)
+	if err != nil {
+		return err
+	}
+	if err := state.WriteSnapshotPin(b.Dirs, p); err != nil {
+		return err
+	}
+	b.Info(msg.SnapshotPinned(at))
+	return nil
+}
+
+// snapshots is Snapshots, or Ubuntu's snapshot service (SnapshotURL's) as
+// this machine reaches it: through the company proxy, trusting your CAs
+// as well as its own, as the cloud image's lookups do.
+func (b Builds) snapshots() (Snapshotter, error) {
+	if b.Snapshots != nil {
+		return b.Snapshots, nil
+	}
+	f := ubuntu.New(b.Assets, "")
+	f.SnapshotURL, f.CAs = b.SnapshotURL, b.Dirs.TrustedCAs()
+	if t := f.Client.Transport(); t != nil && b.proxy() != nil {
+		t.Proxy = b.proxy().Route
+	}
+	pool, err := trust.Pool(b.Dirs.TrustedCAs())
+	if err != nil {
+		return nil, err
+	}
+	if pool != nil {
+		f.Client.Trust(pool)
+	}
+	return f, nil
 }
 
 // pin has the backend pin what base starts from, as how asks, and says
@@ -440,7 +533,7 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 		b.Info(msg.BuildingImage(name.String(), key))
 	}
 	b.LogNote()
-	out, err := b.buildWith(ctx, spec, name)
+	out, bundle, err := b.buildWith(ctx, spec, name, in.pin)
 	if err != nil {
 		return err
 	}
@@ -448,7 +541,7 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	// Every image on a --from base records it and its digest.
 	rec := state.Image{
 		Name: name.String(), Chain: chain.String(), From: b.From, Digest: digest, Libc: libc, Glibc: glibc, Layout: spec.Layout,
-		Built: time.Now().UTC().Truncate(time.Second), MadeBy: b.Version,
+		Kernel: bundle, Built: time.Now().UTC().Truncate(time.Second), MadeBy: b.Version,
 	}
 	if name == image.Base {
 		rec.Libc, rec.Glibc = out.Libc, out.Glibc
@@ -469,25 +562,44 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 
 // buildWith has the backend build spec, the image named name: base from
 // the backend's own Ubuntu with its packages (basePackages), which a
-// recording stores once the image is built, before its record.
-func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name image.Name) (backend.Built, error) {
+// recording stores once the image is built, before its record, and a slim
+// base's files (slimTake), whose kernel bundle's key it returns. A slim
+// base is checked against snapshot, the pin its key was worked out from.
+func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name image.Name, snapshot *state.SnapshotPin) (out backend.Built, bundle string, err error) {
 	if name != image.Base || b.From != "" {
-		return b.Backend.BuildImage(ctx, spec)
+		out, err = b.Backend.BuildImage(ctx, spec)
+		return out, "", err
 	}
-	pk, err := cache{b.Dirs, b.Assets}.basePackages(spec.Key)
+	if spec.Layout != state.SlimLayout {
+		snapshot = nil
+	} else if snapshot == nil {
+		return backend.Built{}, "", errors.New("a slim base without a pinned snapshot")
+	}
+	pk, err := cache{b.Dirs, b.Assets}.basePackages(spec.Key, snapshot)
 	if err != nil {
-		return backend.Built{}, err
+		return backend.Built{}, "", err
 	}
 	spec.Packages = pk.spec
-	out, err := b.Backend.BuildImage(ctx, spec)
+	var slim *slimTake
+	if snapshot != nil {
+		slim = &slimTake{
+			dirs: b.Dirs, assets: b.Assets, key: spec.Key, arch: runtime.GOARCH, snapshot: snapshot.Time, packages: pk.set,
+			templateSize: cmp.Or(b.templateSize, backend.SlimTemplateGiB<<30),
+		}
+		spec.Slim = &backend.Slim{Take: slim.take}
+	}
+	out, err = b.Backend.BuildImage(ctx, spec)
+	if slim != nil {
+		bundle = slim.bundle
+	}
 	if pk.taken == nil {
-		return out, err
+		return out, bundle, err
 	}
 	if err != nil {
 		pk.taken.discard()
-		return out, err
+		return out, "", err
 	}
-	return out, pk.taken.commit(ctx, spec.Key, b.LogWriter(), b.Status)
+	return out, bundle, pk.taken.commit(ctx, spec.Key, b.LogWriter(), b.Status)
 }
 
 // sayFitted says what base got when the backend fitted it to the host
@@ -707,6 +819,15 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 	if name == image.Base {
 		if err := b.pin(ctx, backend.PinNewest); err != nil {
 			return err
+		}
+		// A slim base's snapshot is fetched under a status line.
+		if b.ImageLayout() == state.SlimLayout {
+			stop := b.Status(msg.CheckingImage(name.String()))
+			err := b.pinSnapshot(ctx, backend.PinNewest)
+			stop()
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if err := b.bumpRebuild(ctx, name); err != nil {

@@ -105,6 +105,15 @@ func (s ImageSpec) Validate() error {
 	if s.Key == "" {
 		return errors.New("an image without a key")
 	}
+	slimBase := s.SlimBase()
+	if (s.Slim != nil) != slimBase {
+		return errors.New("a slim base from Ubuntu, and only one, gives back a slim base's files")
+	}
+	for _, st := range s.Recipe.Steps {
+		if st.Chroot != "" && (!slimBase || st.Chroot != SlimRoot) {
+			return fmt.Errorf("the step %s runs in a chroot of %q, which only a slim base's root is", st.Name, st.Chroot)
+		}
+	}
 	return nil
 }
 

@@ -8,7 +8,9 @@ import (
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/backendtest"
+	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
@@ -46,6 +48,18 @@ func TestImageSpecValidate(t *testing.T) {
 		{"a bad key", func(s *backend.ImageSpec) { s.Key = "../x" }, "invalid image key"},
 		{"a bad parent key", func(s *backend.ImageSpec) { s.Parent = "x y" }, "invalid image key"},
 		{"no key", func(s *backend.ImageSpec) { s.Key = "" }, "without a key"},
+		{"a slim base", func(s *backend.ImageSpec) { slimBase(s) }, ""},
+		{"a legacy base's slim files", func(s *backend.ImageSpec) { s.Slim = &backend.Slim{} }, "slim base"},
+		{"a slim base without its files", func(s *backend.ImageSpec) { slimBase(s); s.Slim = nil }, "slim base"},
+		{"a slim layer's slim files", func(s *backend.ImageSpec) { slimBase(s); s.Parent = layerKey }, "slim base"},
+		{"a slim --from base's files", func(s *backend.ImageSpec) { slimBase(s); s.From = &backend.From{Ref: "node:24"} }, "slim base"},
+		{"a legacy base's chroot", func(s *backend.ImageSpec) {
+			s.Recipe.Steps = []image.Step{{Name: "base.sh", Chroot: backend.SlimRoot}}
+		}, "chroot"},
+		{"another chroot", func(s *backend.ImageSpec) {
+			slimBase(s)
+			s.Recipe.Steps[0].Chroot = "/"
+		}, "chroot"},
 	} {
 		spec := base
 		tc.change(&spec)
@@ -53,6 +67,13 @@ func TestImageSpecValidate(t *testing.T) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.err)
 		}
 	}
+}
+
+// slimBase makes s a slim base's: its files given back, base.sh in its
+// root.
+func slimBase(s *backend.ImageSpec) {
+	s.Layout, s.Slim = state.SlimLayout, &backend.Slim{}
+	s.Recipe.Steps = []image.Step{{Name: "base.sh", Chroot: backend.SlimRoot}}
 }
 
 func toolsSpec() backend.ToolsSpec {

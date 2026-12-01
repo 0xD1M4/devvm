@@ -1,0 +1,79 @@
+# A test build's DEVVM_LAYOUT=slim builds base in the slim layout. The
+# snapshot of Ubuntu's archive is pinned once, from a made-up archive a
+# test key signs (DEVVM_ARCHIVE_KEY in place of Ubuntu's archive key,
+# DEVVM_SNAPSHOT_URL and DEVVM_SNAPSHOT in place of Ubuntu's snapshot
+# service and the hour before now). The recipe's steps run in the build VM
+# and in a chroot of the root it makes, base's packages are recorded from
+# the snapshot alone, the files it gives back are checked and kept
+# read-only, and the image's instance is made again from them, booting the
+# kernel directly with base's key. A second build of the same key replays
+# its packages and pins nothing.
+env IMAGES=$XDG_DATA_HOME/devvm/images
+
+# Without a snapshot to pin (the sandbox's holds none), nothing builds.
+env DEVVM_LAYOUT=slim
+! exec devvm build base
+stdout '^==> origin_pinned origin=release-20261016$'
+stderr '^devvm: snapshot_unreachable url=file://\S+/snapshot/\d{8}T\d{6}Z/dists/resolute/InRelease$'
+! exists $IMAGES/snapshot.json
+stub_calls
+! stdout 'limactl create'
+
+slim_archive $WORK/archive
+
+! exists $IMAGES/snapshot.json
+exec devvm build base
+! stdout origin_pinned
+stdout '^==> snapshot_pinned time=20261128T000000Z$'
+stdout '^==> image_ready image=base$'
+! stderr .
+catg $IMAGES/snapshot.json
+stdout '^  "time": "20261128T000000Z",$'
+stdout '^    "resolute-updates": "[0-9a-f]{64}",?$'
+
+stub_calls
+stdout '^limactl create --tty=false --mount-none --name=devvm-img-[0-9a-f]{12} --set \.images = \[\{"location":"\S+/images/ubuntu/[0-9a-f]{64}\.img",'
+stdout '^limactl shell --start=false --workdir / devvm-img-[0-9a-f]{12} sudo bash -s -- sources file://\S+/archive/snapshot/20261128T000000Z$'
+stdout '^limactl shell --start=false --workdir / devvm-img-[0-9a-f]{12} sudo bash -s -- root 20261128T000000Z$'
+stdout '^limactl shell --start=false --workdir / devvm-img-[0-9a-f]{12} sudo chroot /var/lib/devvm-build/root /usr/bin/env HOME=/etc/skel USER=root LOGNAME=root bash -s$'
+stdout '^limactl shell --start=false --workdir / devvm-img-[0-9a-f]{12} sudo bash -s -- image 4$'
+stdout '^limactl shell --start=false --workdir / devvm-img-[0-9a-f]{12} sh -c cd ./. && exec .sudo. .bash. ./var/lib/devvm-build/files/build\.sh. .out.$'
+stdout '^limactl delete -f devvm-img-[0-9a-f]{12}$'
+stdout '^limactl create --tty=false --mount-none --name=devvm-img-[0-9a-f]{12} --set \.images = \[\{"location":"\S+/images/[0-9a-f]{12}/template\.raw","arch":"\w+","kernel":\{"location":"\S+/images/kernels/[0-9a-f]{12}/kernel","cmdline":"console=\w+ quiet .* devvm\.base=[0-9a-f]{12}"\},"initrd":\{"location":"\S+/images/kernels/[0-9a-f]{12}/initrd"\}\}\] --cpus=\d+ --memory=\d+ --disk=4 -$'
+# The image's instance never starts: its creation is the build's last call.
+stdout 'template\.raw.* --disk=4 -\n\z'
+
+# The record: the slim layout and the bundle's key; the root, the template
+# and the bundle kept read-only; the package set recorded.
+catg $IMAGES/????????????/record.json
+stdout '^  "layout": "slim",$'
+stdout '^  "kernel": "[0-9a-f]{12}",$'
+exec sh -c 'for f in "$1"/????????????/root.erofs "$1"/????????????/template.raw "$1"/kernels/*/kernel "$1"/kernels/*/initrd "$1"/kernels/*/modules.erofs "$1"/kernels/*/bundle.txt; do ls -ln "$f"; done' sh $IMAGES
+stdout -count=6 '^-r--r--r--[@.+]? '
+# The template, 4 GiB, is as sparse here as it came: well under a MiB.
+exec sh -c 'du -k "$1"/????????????/template.raw' sh $IMAGES
+stdout '^[0-9]{1,3}\s'
+exists $DATA/packages/sets
+exec devvm images --json
+stdout '"layout": "slim"'
+
+# The same key again: its packages replayed, nothing pinned.
+exec devvm images rm --force base
+stub_reset
+rm $STUB_DIR/packages-out.tar
+exec devvm build base
+! stdout snapshot_pinned
+stdout '^==> image_ready image=base$'
+exec tar -tf $STUB_DIR/packages-in.tar
+stdout '^in/Packages$'
+stdout -count=7 '^in/[0-9a-f]{64}\.deb$'
+
+# Files the build gives back that don't check out are refused, and nothing
+# of them is kept.
+exec devvm images rm --force base
+cp $WORK/archive/archive.gpg $STUB_DIR/slim-out.tar
+! exec devvm build base
+stderr '^devvm: slim_refused why='
+exec sh -c '! ls "$1"/????????????/root.erofs' sh $IMAGES
+exec sh -c 'ls "$1"/kernels | wc -l' sh $IMAGES
+stdout '^ *1$'

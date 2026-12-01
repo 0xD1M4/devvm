@@ -200,12 +200,12 @@ func layerCases() []ruleCase {
 		{
 			name:  "upgradetest outside tests",
 			files: map[string]string{"internal/upgrade/a.go": imports("upgrade", "internal/upgrade/upgradetest")},
-			want:  &want{ruleLayers, "upgradetest and minisigntest are for tests"},
+			want:  &want{ruleLayers, "upgradetest, minisigntest, buildtest and ubuntutest are for tests"},
 		},
 		{
 			name:  "minisigntest outside tests",
 			files: map[string]string{"internal/upgrade/a.go": imports("upgrade", "internal/minisign/minisigntest")},
-			want:  &want{ruleLayers, "upgradetest and minisigntest are for tests"},
+			want:  &want{ruleLayers, "upgradetest, minisigntest, buildtest and ubuntutest are for tests"},
 		},
 		{
 			name:  "the co-signer imported by devvm",

@@ -34,8 +34,8 @@ func devvm() rules {
 		// fake's own types each implement.
 		maxMethods: 24,
 		largeTypes: map[string]large{
-			"internal/paths.Dirs": {67, "one method per folder or file devvm uses: a list (a VM's own files are paths.VM's)"},
-			"internal/ui.UI":      {47, "the one terminal: messages and where they go, as text or names, the logo, errors with the caller's exit code, prompts and their refusals, whether the picker shows, status line, tables, run log and how many are kept, cleanups, signals and what waits for them"},
+			"internal/paths.Dirs": {73, "one method per folder or file devvm uses: a list (a VM's own files are paths.VM's)"},
+			"internal/ui.UI":      {48, "the one terminal: messages and where they go, as text or names, the logo, errors with the caller's exit code, prompts and their refusals, whether the picker shows, status line and a phase's numbered steps, tables, run log and how many are kept, cleanups, signals and what waits for them"},
 		},
 		allowedVars: devvmVars(),
 		// hostgit runs git without fsmonitor, hooks, filters, GIT_* or prompts, ssh only; tests, stubtest.Git (GitEnv).
@@ -141,9 +141,11 @@ func devvmLayers() []layer {
 			to: []string{"internal/backend/backendtest"},
 		},
 		{
-			name: "upgradetest and minisigntest are for tests",
-			from: []string{"..."}, exceptFrom: []string{"internal/upgrade/upgradetest", "internal/minisign/minisigntest"},
-			to: []string{"internal/upgrade/upgradetest", "internal/minisign/minisigntest"},
+			name: "upgradetest, minisigntest, buildtest and ubuntutest are for tests",
+			from: []string{"..."}, exceptFrom: []string{
+				"internal/upgrade/upgradetest", "internal/minisign/minisigntest", "internal/build/buildtest", "internal/ubuntu/ubuntutest",
+			},
+			to: []string{"internal/upgrade/upgradetest", "internal/minisign/minisigntest", "internal/build/buildtest", "internal/ubuntu/ubuntutest"},
 		},
 		{
 			name: "stubtest, leaktest and memnet are for tests",
@@ -373,7 +375,7 @@ func devvmGoroutineSites() map[string]string {
 		"internal/backend/lima/buildproxy.go: buildProxy":   detached + "the build VM's logs' keeper (vmlog.KeepVM), which the build's done or the end of its context stops",
 		"internal/vmlog/rotate.go: Keep":                    "Keep's wg.Wait, each log's look ending with ctx",
 		"internal/backend/lima/packages.go: sendPackages":   "sendPackages, on sent, once the VM's tar has stopped reading and the pipe is closed",
-		"internal/backend/lima/packages.go: takePackages":   "takePackages, on taken, once the VM's tar has ended and the pipe is closed",
+		"internal/backend/lima/packages.go: takeOut":        "takeOut, on taken, once the VM's tar has ended and the pipe is closed",
 		"internal/backend/lima/qemu.go: Connect":            detached + "QEMU's side to the connection, which ends as Connect closes it; devvm _qemu connect exits once Connect returns",
 		"internal/cli/release.go: releaseNotice":            detached + "the release check's refresh, which the run waits for up to releaseWait and then leaves: the run's context and the fetch client's timeout bound it",
 		"internal/daemon/daemon.go: Spawn":                  "the Handle's Done, closed once it has reaped the process, which ends it",

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -61,6 +62,28 @@ func (u *UI) Status(label msg.M) (stop func()) {
 	}
 	s := u.startStatus(u.errStyle.valueParts(label))
 	return s.stop
+}
+
+// StepStatus is Status for a step of ctx's phase (WithSteps) that isn't
+// one logged command, such as reading a stream a command writes: numbered
+// in the phase's count as a logged command's step is, on its status line
+// and in the run log. Beside others' (msg.WithLogTag) it shows no line.
+func (u *UI) StepStatus(ctx context.Context, step msg.M) (stop func()) {
+	shown := u.errStyle.line(step)
+	counted, logLine := count(ctx, shown)
+	tag := msg.LogTagOf(ctx)
+	if logLine != "" {
+		w := logTo(u, u.openLog())
+		if tag != "" {
+			w = &tagged{w: w, tag: logTag(tag)}
+		}
+		flushLog(u, false)
+		_, _ = io.WriteString(w, logLine)
+	}
+	if tag != "" || verbose(u) || !u.stderrTTY || u.Interrupted() {
+		return func() {}
+	}
+	return u.startStatus(append([]part{{text: strings.TrimSuffix(counted, shown)}}, u.errStyle.valueParts(step)...)).stop
 }
 
 // startStatus shows label on a status line over any showing, until its

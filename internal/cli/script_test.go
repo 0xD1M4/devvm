@@ -20,7 +20,10 @@ import (
 
 	"github.com/rogpeppe/go-internal/testscript"
 
+	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/agents"
+	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/build/buildtest"
 	"github.com/devvmhq/devvm/internal/daemon"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/minisign"
@@ -29,6 +32,7 @@ import (
 	"github.com/devvmhq/devvm/internal/ports"
 	"github.com/devvmhq/devvm/internal/stubtest"
 	"github.com/devvmhq/devvm/internal/ubuntu"
+	"github.com/devvmhq/devvm/internal/ubuntu/ubuntutest"
 	"github.com/devvmhq/devvm/internal/upgrade/upgradetest"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
@@ -66,6 +70,7 @@ func scriptCmds() map[string]func(ts *testscript.TestScript, neg bool, args []st
 		"project":        project,
 		"release_server": releaseServer,
 		"renumber":       renumber,
+		"slim_archive":   slimArchive,
 		"stub_calls":     stubCalls,
 		"stub_reset":     stubReset,
 		"vm_name":        vmName,
@@ -265,6 +270,9 @@ func sandbox(env *testscript.Env, bin, stubs string) error {
 		return err
 	}
 	env.Setenv("DEVVM_UBUNTU_URL", "file://"+filepath.Join(root, "ubuntu"))
+	// A slim base's snapshot: a folder that holds none, never the
+	// network, until slim_archive makes one.
+	env.Setenv("DEVVM_SNAPSHOT_URL", "file://"+filepath.Join(root, "snapshot"))
 	if err := ownCloudImage(root); err != nil {
 		return err
 	}
@@ -607,6 +615,36 @@ func stubReset(ts *testscript.TestScript, neg bool, args []string) {
 	ts.Check(os.WriteFile(ts.Getenv("STUB_LOG"), nil, 0o600))
 	ts.Stdout()
 	ts.Stderr()
+}
+
+// slimAt is the time of slim_archive's snapshot.
+const slimAt = "20261128T000000Z"
+
+// slimArchive makes a made-up Ubuntu archive for a slim base's build
+// (buildtest.Slim) in DIR: its key, DIR/archive.gpg, and its snapshot of
+// slimAt under DIR/snapshot, and points the test build at them
+// (DEVVM_ARCHIVE_KEY, DEVVM_SNAPSHOT_URL as a file:// URL, DEVVM_SNAPSHOT).
+// The stubs' build then gives back what a recording of it does,
+// $STUB_DIR/packages-out.tar, and the files build.sh out gives back,
+// $STUB_DIR/slim-out.tar, its template as large as a real one's and
+// sparse.
+func slimArchive(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 1 {
+		ts.Fatalf("usage: slim_archive DIR")
+	}
+	dir := ts.MkAbs(args[0])
+	s := buildtest.Slim{Key: ubuntutest.NewKey(), Arch: runtime.GOARCH, At: slimAt, Assets: assets.FS, TemplateSize: backend.SlimTemplateGiB << 30}
+	_, err := s.Snapshot(filepath.Join(dir, "snapshot"))
+	ts.Check(err)
+	ts.Check(os.WriteFile(filepath.Join(dir, "archive.gpg"), s.Key.Keyring, 0o600))
+	files, err := s.Files()
+	ts.Check(err)
+	stub := ts.Getenv("STUB_DIR")
+	ts.Check(os.WriteFile(filepath.Join(stub, "packages-out.tar"), s.Packages(), 0o600))
+	ts.Check(os.WriteFile(filepath.Join(stub, "slim-out.tar"), s.Out(files), 0o600))
+	ts.Setenv("DEVVM_ARCHIVE_KEY", filepath.Join(dir, "archive.gpg"))
+	ts.Setenv("DEVVM_SNAPSHOT_URL", "file://"+filepath.Join(dir, "snapshot"))
+	ts.Setenv("DEVVM_SNAPSHOT", slimAt)
 }
 
 // catGlob writes the one file a glob matches to stdout, and fails when it

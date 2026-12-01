@@ -9,7 +9,8 @@
 # it keeps Lima's mmap, still warned of, and only devvm mount-cache none
 # changes it. On macOS, app left strict is on after the update, strict's
 # setting out of its .git/config. app stays legacy, and a test build's
-# DEVVM_LAYOUT=slim is refused before it changes. web, a --clone VM, is
+# DEVVM_LAYOUT=slim builds a slim base but is refused the VM, which stays
+# as it was. web, a --clone VM, is
 # refused before anything changes, so its clone's work stays.
 [!darwin] [!linux] skip 'a fixture for macOS and Linux only'
 env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -57,19 +58,6 @@ stub_calls
 exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
 cmp stdout $WORK/chain
 
-# A test build's DEVVM_LAYOUT=slim asks for base in the slim layout, which
-# Lima doesn't build yet: refused, naming it, before the VM changes.
-env DEVVM_LAYOUT=slim
-stub_reset
-! exec devvm update --force
-stderr '^devvm: image_layout_unbuilt backend=lima layout=slim what=base$'
-stub_calls
-! stdout 'limactl (create|stop|rename|clone|delete)'
-exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
-cmp stdout $WORK/chain
-! grep '"layout"' $APP_dir/vm.json
-env DEVVM_LAYOUT=
-
 # --force: made again from today's base by the remake.
 stub_reset
 exec devvm update --force
@@ -109,3 +97,29 @@ stdout '"layout": "legacy"'
 # The launch it ends with gives transparent mode its stand-in address.
 exec tar -xOf $STUB_DIR/sync.tar vm
 stdout '^DEVVM_TRANSPARENT_ADDR=''198\.18\.0\.1''$'
+
+# A test build's DEVVM_LAYOUT=slim asks for base in the slim layout, which
+# Lima builds (from slim_archive's made-up archive) but makes no VM of
+# yet: the remake's new machine is refused, naming the VM, and the old
+# one is put back as it was, still legacy. The cloud image's pin and the
+# legacy base stay as they were.
+exec devvm stop
+exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
+cp stdout $WORK/chain
+cp $DATA/images/ubuntu.json $WORK/ubuntu.json
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=slim
+stub_reset
+! exec devvm update --force
+stdout '^==> image_ready image=base$'
+stderr '^devvm: image_layout_unbuilt backend=lima layout=slim what=devvm-app-[0-9a-f]{14}$'
+stub_calls
+! stdout 'limactl (clone|delete) devvm-app-'
+stdout '^limactl rename --tty=false devvm-[0-9a-f]{14}-old devvm-app-[0-9a-f]{14}$'
+exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
+cmp stdout $WORK/chain
+! grep '"layout"' $APP_dir/vm.json
+cmp $DATA/images/ubuntu.json $WORK/ubuntu.json
+exec devvm images --json
+stdout '"layout": "legacy"'
+stdout '"layout": "slim"'

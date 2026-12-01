@@ -45,6 +45,7 @@ func TestKeyChangesWithEachField(t *testing.T) {
 		"what's missing":    func(in *Input) { in.Missing = "" },
 		"the rebuild":       func(in *Input) { in.Rebuild = "2" },
 		"the slim layout":   func(in *Input) { in.Layout = "slim" },
+		"a step in a root":  func(in *Input) { in.Recipe.Steps[0].Chroot = "/var/lib/devvm-build/root" },
 	} {
 		in := input()
 		change(&in)

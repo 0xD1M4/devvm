@@ -316,6 +316,48 @@ type ImageSpec struct {
 	// Packages is what base's build is given for its packages, and what
 	// it gives back (internal/build's): nil for neither.
 	Packages *Packages
+	// Slim is what a slim base's build gives back (internal/build's): nil
+	// for any other image.
+	Slim *Slim
+}
+
+// SlimBase reports whether s is a slim base from the backend's own
+// Ubuntu, the one slim image a backend builds yet.
+func (s ImageSpec) SlimBase() bool {
+	return s.Layout == state.SlimLayout && s.Parent == "" && s.From == nil
+}
+
+// SlimDir is the folder in a slim base's build VM that its steps work in
+// (assets/slim/build.sh): files/, what they use, root/, the root being
+// built (SlimRoot), and out/, what the build gives back (Slim).
+const SlimDir = "/var/lib/devvm-build"
+
+// SlimRoot is the root a slim base's build makes, in its build VM: the
+// recipe's steps that run in it are chrooted there (image.Step's Chroot).
+const SlimRoot = SlimDir + "/root"
+
+// SlimTemplateGiB is the size of a slim base's template, the VM's own
+// disk as a new VM on base gets it, which the backend grows to the VM's
+// size: the smallest disk a slim VM has.
+const SlimTemplateGiB = 4
+
+// Slim is how a slim base's build gives back its files. Take reads a tar
+// stream of SlimDir/out, which the backend makes as root after the
+// recipe's last step and once Packages' Take has read the packages, which
+// the files' checks rely on, and returns the files it kept, which the
+// image's VM boots. What it reads comes from the build VM, so it checks
+// every byte.
+type Slim struct {
+	Take func(r io.Reader) (SlimFiles, error)
+}
+
+// SlimFiles are a slim base's files on this machine, as its build's Take
+// kept them: the template, its VM's own disk, and its kernel bundle's
+// kernel and initrd, which boot it with the base's key (Key) on the
+// kernel's command line.
+type SlimFiles struct {
+	Template, Kernel, Initrd string
+	Key                      string // base's key, which the root's devvm/base-key holds
 }
 
 // ErrBoot marks a build whose VM didn't boot from what base starts from
@@ -336,6 +378,18 @@ func (e *BootError) Unwrap() []error { return []error{e.Err, ErrBoot} }
 // answered), which the backend reports as build_sources_unreachable, not
 // as the step failing.
 const ExitUnreachable = 75
+
+// ExitSnapshotUnreachable is the exit code of a slim base's own script
+// (SlimBuildScript) when it reached Ubuntu's archive but not Ubuntu's
+// snapshot service (assets/slim/build.sh sources), which the backend
+// reports as build_snapshot_unreachable. Any other step that exits with
+// it, a layer's or a feature's, has failed as a script fails.
+const ExitSnapshotUnreachable = 76
+
+// SlimBuildScript is the name of a slim base's own script's steps
+// (assets/slim/build.sh), which no layer's or feature's can be, as their
+// names have no slash.
+const SlimBuildScript = "slim/build.sh"
 
 // PackagesDir is the folder in a build VM that Packages fills and empties:
 // assets/layers/apt.sh reads in/ and writes out/.

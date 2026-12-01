@@ -177,6 +177,10 @@ func (k keyHash) step(tag string, s Step) {
 		k.field("arg", a)
 	}
 	k.field("root", strconv.FormatBool(s.Root))
+	// Only a slim base's steps have one: every other key stays as it was.
+	if s.Chroot != "" {
+		k.field("chroot", s.Chroot)
+	}
 }
 
 // keyLen is how many hex digits an image's or a tool image's key has.

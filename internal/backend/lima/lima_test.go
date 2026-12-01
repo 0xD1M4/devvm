@@ -59,6 +59,9 @@ type fakeRunner struct {
 	// output, and exit the code one that starts with a key exits with.
 	stdout map[string]string
 	exit   map[string]int
+	// labelled counts the commands Run was given with a step, which a
+	// phase's count numbers.
+	labelled int
 }
 
 func (f *fakeRunner) record(cmd *exec.Cmd) error {
@@ -92,7 +95,14 @@ func (f *fakeRunner) record(cmd *exec.Cmd) error {
 	return nil
 }
 
-func (f *fakeRunner) Run(_ context.Context, _ msg.M, cmd *exec.Cmd) error { return f.record(cmd) }
+func (f *fakeRunner) Run(_ context.Context, step msg.M, cmd *exec.Cmd) error {
+	if step.ID() != "" {
+		f.mu.Lock()
+		f.labelled++
+		f.mu.Unlock()
+	}
+	return f.record(cmd)
+}
 
 func (f *fakeRunner) Output(cmd *exec.Cmd) ([]byte, error) {
 	if err := f.record(cmd); err != nil {

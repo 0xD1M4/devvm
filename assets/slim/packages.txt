@@ -1,0 +1,89 @@
+# The slim base's packages, which mmdebstrap installs on top of minbase (Priority: required and apt),
+# each named, so what the root holds doesn't depend on what something recommends. One package per
+# line; # starts a comment. base.sh and the features then install what they install, as on a legacy
+# base, most of it already here.
+
+# --- booting without cloud-init: systemd as init (/sbin/init), logind for Lima's user session, the
+# network from networkd and resolved, sshd for every connection ---
+apt
+systemd
+systemd-sysv
+systemd-resolved
+udev
+dbus
+libpam-systemd
+openssh-server
+openssh-client
+sudo
+# the shim's e2fsck, resize2fs and tune2fs, and blkid's and mount's util-linux; Lima's time zone
+e2fsprogs
+util-linux
+tzdata
+kmod
+iproute2
+iputils-ping
+ca-certificates
+# `sudo apt update` in a VM checks Ubuntu's archive with its keyring
+ubuntu-keyring
+gpg
+
+# --- base.sh's apt-get install ---
+git
+curl
+wget
+build-essential
+unzip
+jq
+ripgrep
+erofs-utils
+sqlite3
+fd-find
+dnsmasq-base
+socat
+nftables
+# base.sh picks the newest libicuN the lists have
+libicu78
+# readelf, for the shared tools' builds in a clone of this base
+binutils
+
+# --- base.sh's keep list: the everyday tools Ubuntu's server image brings ---
+bc
+file
+htop
+lsof
+nano
+rsync
+screen
+strace
+tcpdump
+time
+tmux
+mtr-tiny
+pciutils
+usbutils
+inetutils-telnet
+dmidecode
+lshw
+
+# --- what the server image has that layers and users lean on: nix.sh unpacks a .tar.xz, the docker
+# layer uses iptables ---
+xz-utils
+zstd
+bzip2
+iptables
+less
+bash-completion
+netcat-openbsd
+bind9-dnsutils
+psmisc
+procps
+lsb-release
+vim-tiny
+python3
+
+# --- the features' packages: cli-tools (bat, zoxide, btop, tree) and fzf ---
+bat
+zoxide
+btop
+tree
+fzf

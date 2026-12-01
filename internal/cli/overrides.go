@@ -2,12 +2,15 @@ package cli
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"strconv"
 
 	"github.com/devvmhq/devvm/internal/backend/registry"
 	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/testbuild"
+	"github.com/devvmhq/devvm/internal/ubuntu"
 )
 
 // Overrides are the stand-ins the tests put in a test build's
@@ -49,9 +52,17 @@ type Overrides struct {
 	// lookup fail.
 	Volume string
 	// Layout (DEVVM_LAYOUT) is the layout new images and VMs get
-	// (vm.Env.Layout), in place of legacy: slim, which no backend makes
-	// yet, so each refuses it.
+	// (vm.Env.Layout), in place of legacy: slim, of which Lima builds
+	// only base yet, refusing a slim layer or VM.
 	Layout state.ImageLayout
+	// Snapshot (DEVVM_SNAPSHOT) is the time a slim base's snapshot of
+	// Ubuntu's archive is pinned at, and SnapshotURL (DEVVM_SNAPSHOT_URL)
+	// the snapshot service's archive (vm.Env's), in place of the hour
+	// before now and Ubuntu's; ArchiveKey (DEVVM_ARCHIVE_KEY) is a keyring
+	// file in place of devvm's copy of Ubuntu's archive key, which the
+	// snapshot's and the packages' InRelease files are checked against
+	// (archiveKeyFS), so a test signs its own.
+	Snapshot, SnapshotURL, ArchiveKey string
 	// LockOrder, in every test build, checks the order the state's
 	// locks are taken in (state.CheckLockOrder), and that every lock's
 	// wait shows (platform.CheckWaiting).
@@ -79,6 +90,31 @@ type ReleaseOverrides struct {
 	CA string
 	// Version (DEVVM_TEST_VERSION) is the version this devvm says it is.
 	Version string
+}
+
+// archiveKeyFS is own, devvm's files, with Ubuntu's archive key
+// (ubuntu.ArchiveKeyring) read from the keyring file at key in its place,
+// a test build's DEVVM_ARCHIVE_KEY; own as it is for "".
+func archiveKeyFS(own fs.FS, key string) fs.FS {
+	if key == "" {
+		return own
+	}
+	return keyOverlay{FS: own, key: key}
+}
+
+// keyOverlay is archiveKeyFS's: Open of the archive key opens key.
+type keyOverlay struct {
+	fs.FS
+	key string // an absolute path
+}
+
+// Open opens the keyring file in place of the archive key, and any other
+// name in devvm's files.
+func (o keyOverlay) Open(name string) (fs.File, error) {
+	if name == ubuntu.ArchiveKeyring {
+		return os.Open(o.key)
+	}
+	return o.FS.Open(name)
 }
 
 // readOverrides reads a test build's overrides with getenv; a release's
@@ -138,11 +174,14 @@ func readOverrides(getenv func(string) string) (Overrides, error) {
 			URL: getenv("DEVVM_REPO_URL"), Key: getenv("DEVVM_RELEASE_KEY"), Keys: getenv("DEVVM_RELEASE_KEYS"),
 			CA: getenv("DEVVM_RELEASE_CA"), Version: getenv("DEVVM_TEST_VERSION"),
 		},
-		HistoryMax: historyMax,
-		Volume:     getenv("DEVVM_VOLUME"),
-		ClipTools:  getenv("DEVVM_CLIP_TOOLS"),
-		PasteWait:  pasteWait,
-		Layout:     layout,
-		LockOrder:  true,
+		HistoryMax:  historyMax,
+		Volume:      getenv("DEVVM_VOLUME"),
+		ClipTools:   getenv("DEVVM_CLIP_TOOLS"),
+		PasteWait:   pasteWait,
+		Layout:      layout,
+		Snapshot:    getenv("DEVVM_SNAPSHOT"),
+		SnapshotURL: getenv("DEVVM_SNAPSHOT_URL"),
+		ArchiveKey:  getenv("DEVVM_ARCHIVE_KEY"),
+		LockOrder:   true,
 	}, nil
 }

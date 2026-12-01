@@ -42,11 +42,13 @@ type Reporter interface {
 	// LogNote says where the run log is, once a run; LogWriter is the run
 	// log, for lines that aren't messages; LoggedCmd runs a command into
 	// it; WithSteps numbers the logged commands of a phase of so many
-	// steps.
+	// steps, and StepStatus shows a step of one that isn't one logged
+	// command, numbered with them, until stop.
 	LogNote()
 	LogWriter() io.Writer
 	LoggedCmd(ctx context.Context, step M, cmd *exec.Cmd) error
 	WithSteps(ctx context.Context, total int) context.Context
+	StepStatus(ctx context.Context, step M) (stop func())
 	// Stdout is where data output goes, Stderr output on stderr that
 	// isn't a message.
 	Stdout() io.Writer
@@ -101,6 +103,8 @@ type Fake struct {
 	// the one shown meanwhile, so a test can check that slow work ran
 	// under its line.
 	OnStatus func(M)
+	// OnSteps is given each phase's total as WithSteps starts it.
+	OnSteps func(total int)
 	// Terminal is whether questions are asked: without it each is
 	// refused. Picks is CanPick.
 	Terminal, Picks bool
@@ -219,8 +223,16 @@ func (f *Fake) LoggedCmd(ctx context.Context, step M, cmd *exec.Cmd) error {
 	return cmd.Run()
 }
 
-// WithSteps returns ctx.
-func (f *Fake) WithSteps(ctx context.Context, _ int) context.Context { return ctx }
+// WithSteps gives total to OnSteps, and returns ctx.
+func (f *Fake) WithSteps(ctx context.Context, total int) context.Context {
+	if f.OnSteps != nil {
+		f.OnSteps(total)
+	}
+	return ctx
+}
+
+// StepStatus is Status: a Fake numbers no steps.
+func (f *Fake) StepStatus(_ context.Context, step M) (stop func()) { return f.Status(step) }
 
 // Stdout is Out, or nowhere.
 func (f *Fake) Stdout() io.Writer { return cmp.Or(f.Out, io.Discard) }
