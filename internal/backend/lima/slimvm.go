@@ -17,6 +17,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/safefile"
 	"github.com/devvmhq/devvm/internal/state"
@@ -171,18 +172,21 @@ func slimNamed(in instance) []string {
 	return names
 }
 
-// slimVM is a slim VM's disks as its start makes them: each Lima disk's
-// name and the file on this machine it's made from.
+// slimVM is a slim VM's disks as its start makes them, each Lima disk's
+// name and the file on this machine it's made from, and the kernel and
+// initrd its start puts in its Lima folder, which Lima boots.
 type slimVM struct {
 	names, sources []string
+	kernel, initrd string
 }
 
 // of reads a VM's disks from its config (in), and whether it's slim: it
 // names devvm's disks. A slim VM must name its own two disks and no
 // other, unformatted and unmounted, and boot a slim base whose files are
 // in devvm's images folder: the root of the base its command line names,
-// and the modules of the kernel bundle its kernel came from.
-func (d slimDisks) of(in instance) (slimVM, bool, error) {
+// and the kernel, initrd and modules of the kernel bundle k names, with
+// its module set, or else of the bundle its kernel came from, the subset.
+func (d slimDisks) of(in instance, k backend.Kernel) (slimVM, bool, error) {
 	if len(slimNamed(in)) == 0 {
 		return slimVM{}, false, nil
 	}
@@ -215,7 +219,18 @@ func (d slimDisks) of(in instance) (slimVM, bool, error) {
 	if !image.IsKey(bundle) || kdir != d.Dirs.Kernel(bundle) {
 		return bad("its kernel isn't a kernel bundle's in " + d.Dirs.Kernels())
 	}
-	s.sources[0], s.sources[1] = d.Dirs.SlimRoot(key), d.Dirs.KernelModules(bundle)
+	mods := paths.KernelModulesFile
+	if k.Bundle != "" {
+		if !image.IsKey(k.Bundle) {
+			return slimVM{}, true, fmt.Errorf("lima: %q isn't a kernel bundle's key", k.Bundle)
+		}
+		bundle = k.Bundle
+		if k.Full {
+			mods = paths.KernelFullFile
+		}
+	}
+	s.sources[0], s.sources[1] = d.Dirs.SlimRoot(key), d.Dirs.KernelFile(bundle, mods)
+	s.kernel, s.initrd = d.Dirs.KernelFile(bundle, paths.KernelImageFile), d.Dirs.KernelFile(bundle, paths.KernelInitrdFile)
 	return s, true, nil
 }
 
@@ -229,15 +244,17 @@ func (d slimDisks) dir(name string) string { return filepath.Join(disksDir(d.Dir
 func (d slimDisks) file(name string) string { return filepath.Join(d.dir(name), "datadisk") }
 
 // remake makes a slim VM's root and modules disks again, as in, stopped,
-// has them: nothing for any other VM. Only once it's stopped, as Lima
-// has them in use otherwise. On macOS it checks the VM's main disk first
-// (checkHead) and zeroes the first bytes of the copies the VM wrote, so
-// Lima reads nothing the VM put there, then deletes both in one call and
-// imports each from its file, checked (checkSource). A start cut short
-// between the delete and the imports finds them gone, and the next start
-// makes them.
-func (d slimDisks) remake(ctx context.Context, in instance, stopped bool) error {
-	s, ok, err := d.of(in)
+// has them, from the kernel bundle k names (of): nothing for any other
+// VM. Only once it's stopped, as Lima has them in use otherwise. On macOS
+// it checks the VM's main disk first (checkHead). It puts the bundle's
+// kernel and initrd, checked, in the VM's Lima folder (placeKernel), so
+// a VM moves to another kernel with no edit, then on macOS zeroes the
+// first bytes of the copies the VM wrote, so Lima reads nothing the VM
+// put there, then deletes both in one call and imports each from its
+// file, checked (checkSource). A start cut short between the delete and
+// the imports finds them gone, and the next start makes them.
+func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k backend.Kernel) error {
+	s, ok, err := d.of(in, k)
 	if err != nil || !ok {
 		return err
 	}
@@ -253,16 +270,47 @@ func (d slimDisks) remake(ctx context.Context, in instance, stopped bool) error 
 			d.Warn(msg.SlimDisksCopied(d.Dirs.Lima, d.Dirs.Images(), vm))
 		}
 	}
+	for src, check := range map[string]func(string) error{
+		s.kernel: func(p string) error { return backend.CheckKernel(p, d.Arch) },
+		s.initrd: backend.CheckInitrd,
+	} {
+		if err := check(src); err != nil {
+			return msg.SlimDiskSourceRefused(src, vm, err.Error()).Because(err)
+		}
+	}
 	if d.OS == "darwin" {
 		if err := d.checkHead(vm); err != nil {
 			return err
 		}
+	}
+	if err := d.placeKernel(vm, s); err != nil {
+		return err
 	}
 	if err := d.drop(ctx, vm, s.names); err != nil {
 		return err
 	}
 	for i, name := range s.names {
 		if err := d.importDisk(ctx, vm, name, s.sources[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// placeKernel puts s's kernel and initrd in vm's Lima folder, which Lima
+// boots (Lima's kernel and initrd, as its create copied them in): each a
+// clone of its bundle's on a file system that makes one, renamed into
+// place, so a start cut short leaves either the old one or the new one.
+func (d slimDisks) placeKernel(vm vmname.VM, s slimVM) error {
+	dir := d.Dirs.LimaVM(vm)
+	for name, src := range map[string]string{paths.KernelImageFile: s.kernel, paths.KernelInitrdFile: s.initrd} {
+		tmp := filepath.Join(dir, "."+name+".devvm-"+rand.Text())
+		if err := platform.CloneFile(src, tmp, 0o644); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+			_ = os.Remove(tmp)
 			return err
 		}
 	}

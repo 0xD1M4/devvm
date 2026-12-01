@@ -551,7 +551,37 @@ type Want struct {
 	// AgentForwarding is whether the VM forwards an ssh-agent; changing
 	// it once the VM is made needs FeatureAgentToggle.
 	AgentForwarding bool
+	// Kernel is the kernel a slim VM boots from this start, which a
+	// backend puts where it boots it while the VM is stopped; zero keeps
+	// the one it has, and a VM of another layout has none.
+	Kernel Kernel
 }
+
+// Kernel is a kernel bundle a slim VM boots (paths.Dirs' Kernel), by its
+// key, with its module set: the subset of its modules, or the full set
+// (paths.KernelFullFile). Rebuild says that the VM builds its DKMS modules
+// for it as it boots, which the start's status line says, as it takes
+// minutes.
+type Kernel struct {
+	Bundle  string
+	Full    bool
+	Rebuild bool
+}
+
+// ErrNoBoot marks a start whose VM didn't boot (NoBootError): a slim VM
+// that powered itself off, as its initrd and shim do on any failure, or
+// that didn't answer over ssh, and was stopped. A start that moved it to
+// another kernel can fall back to the one it had.
+var ErrNoBoot = errors.New("the VM didn't boot")
+
+// NoBootError is a start whose VM didn't boot, with why: errors.Is finds
+// ErrNoBoot, and errors.As the error it wraps (a LoggedError).
+type NoBootError struct{ Err error }
+
+func (e *NoBootError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the error and ErrNoBoot.
+func (e *NoBootError) Unwrap() []error { return []error{e.Err, ErrNoBoot} }
 
 // The project folder mount's cache modes (Want.ProjectCache), as a 9p
 // mount's cache option names them: none reads and writes through to the

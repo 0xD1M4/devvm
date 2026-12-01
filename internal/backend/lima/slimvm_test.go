@@ -2,6 +2,7 @@ package lima
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/safefile"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/stubtest"
@@ -40,15 +42,10 @@ func qcow2Head() []byte { return append([]byte("QFI\xfb\x00\x00\x00\x03"), []byt
 func slimImage(t *testing.T, l *Lima) {
 	t.Helper()
 	zero := make([]byte, 8192)
-	for _, f := range []string{
-		l.Dirs.SlimTemplate(slimKey), l.Dirs.SlimRoot(slimKey), l.Dirs.KernelModules(bundleKey),
-		filepath.Join(l.Dirs.Kernel(bundleKey), "kernel"), filepath.Join(l.Dirs.Kernel(bundleKey), "initrd"),
-	} {
-		writeTestFile(t, f, string(zero))
-		if err := os.Chmod(f, 0o444); err != nil { //nolint:gosec // read-only, as the build keeps them
-			t.Fatal(err)
-		}
+	for _, f := range []string{l.Dirs.SlimTemplate(slimKey), l.Dirs.SlimRoot(slimKey)} {
+		writeReadOnly(t, f, zero)
 	}
+	slimBundle(t, l, bundleKey)
 	files := backend.SlimFiles{
 		Template: l.Dirs.SlimTemplate(slimKey), Key: slimKey,
 		Kernel: filepath.Join(l.Dirs.Kernel(bundleKey), "kernel"), Initrd: filepath.Join(l.Dirs.Kernel(bundleKey), "initrd"),
@@ -61,6 +58,55 @@ func slimImage(t *testing.T, l *Lima) {
 	if err := l.create(t.Context(), msg.M{}, inst, yaml, createArgs(inst, slimImages(l.OS, l.Arch, files), backend.Size{CPUs: 2, MemoryGiB: 2, DiskGiB: backend.SlimTemplateGiB})); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// writeReadOnly writes path, read-only, as a build keeps its files.
+func writeReadOnly(t *testing.T, path string, data []byte) {
+	t.Helper()
+	writeTestFile(t, path, string(data))
+	if err := os.Chmod(path, 0o444); err != nil { //nolint:gosec // read-only, as the build keeps them
+		t.Fatal(err)
+	}
+}
+
+// testKernel is the start of a kernel Lima boots on arch, arm64's Image
+// or amd64's bzImage, with key after its header, so each bundle's
+// differs.
+func testKernel(arch, key string) []byte {
+	b := make([]byte, 0x240)
+	copy(b, "MZ")
+	if arch == "arm64" {
+		copy(b[0x38:], "ARMd")
+	} else {
+		b[0x1fe], b[0x1ff] = 0x55, 0xaa
+		copy(b[0x202:], "HdrS")
+	}
+	return append(b, key...)
+}
+
+// testInitrd is an initrd, a gzip stream holding key.
+func testInitrd(t *testing.T, key string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := gzip.NewWriter(&b)
+	if _, err := zw.Write([]byte(key)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// slimBundle makes the kernel bundle with key in l's images: its kernel,
+// initrd and both modules images, the full set's with key at the end of
+// its zero head's 8 KiB, as a build keeps them.
+func slimBundle(t *testing.T, l *Lima, key string) {
+	t.Helper()
+	writeReadOnly(t, l.Dirs.KernelFile(key, paths.KernelImageFile), testKernel(l.Arch, key))
+	writeReadOnly(t, l.Dirs.KernelFile(key, paths.KernelInitrdFile), testInitrd(t, key))
+	writeReadOnly(t, l.Dirs.KernelFile(key, paths.KernelModulesFile), make([]byte, 8192))
+	writeReadOnly(t, l.Dirs.KernelFile(key, paths.KernelFullFile), append(make([]byte, 8192), key...))
 }
 
 // slimStub is the backend on the limactl stub, on host goos, with a slim
@@ -299,7 +345,8 @@ func wedged(t *testing.T, c wedgeCase) {
 		err = l.Delete(ctx, slimVMName)
 	case "start":
 		err = l.Start(ctx, slimVMName, backend.Want{}, backend.Confinement{})
-		if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.ID() != "start_no_ssh" {
+		// Stopped once it didn't answer: a move can fall back.
+		if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.ID() != "start_no_ssh" || !errors.Is(err, backend.ErrNoBoot) {
 			t.Errorf("start: %v", err)
 		}
 	}
@@ -405,7 +452,7 @@ func TestSlimStartRemakesDisks(t *testing.T) {
 		want := []string{
 			"limactl disk delete --tty=false --force " + names[0] + " " + names[1],
 			"limactl disk import --tty=false " + names[0] + " " + l.Dirs.SlimRoot(slimKey),
-			"limactl disk import --tty=false " + names[1] + " " + l.Dirs.KernelModules(bundleKey),
+			"limactl disk import --tty=false " + names[1] + " " + l.Dirs.KernelFile(bundleKey, paths.KernelModulesFile),
 		}
 		got := stubCalls(t, stubs)
 		if len(got) < 4 || !slices.Equal(got[:3], want) || !slices.Contains(got[3:], "limactl start --tty=false "+slimVMName.String()) {
@@ -453,6 +500,124 @@ func TestSlimStartRemakesDisks(t *testing.T) {
 	}
 	if got := stubCalls(t, stubs); slices.ContainsFunc(got, func(c string) bool { return strings.Contains(c, "limactl disk") }) {
 		t.Errorf("a legacy VM's disks: %q", got)
+	}
+}
+
+// A start boots the kernel its Want names: the bundle's kernel and initrd
+// go in the VM's Lima folder before Lima reads them, and its modules disk
+// is made from that bundle's subset, or its full set, with no edit for
+// the move. A start that names none boots the one its config came with,
+// and back again is a move too.
+func TestSlimStartMovesKernel(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		l, stubs := slimStub(t, goos)
+		ctx := t.Context()
+		if err := l.CreateVM(ctx, slimKey, slimVMSpec(slimVMName)); err != nil {
+			t.Fatal(err)
+		}
+		const moved = "cccccccccccc"
+		slimBundle(t, l, moved)
+		dir := l.Dirs.LimaVM(slimVMName)
+		steps := &stepsOf{ExecRunner: stubtest.ExecRunner{}}
+		l.Runner = steps
+		for i, c := range []struct {
+			k            backend.Kernel
+			bundle, mods string
+		}{
+			{backend.Kernel{}, bundleKey, paths.KernelModulesFile},
+			{backend.Kernel{Bundle: moved}, moved, paths.KernelModulesFile},
+			{backend.Kernel{Bundle: moved, Full: true, Rebuild: true}, moved, paths.KernelFullFile},
+			{backend.Kernel{Bundle: bundleKey}, bundleKey, paths.KernelModulesFile},
+		} {
+			stubs.Reset(t)
+			steps.started = msg.M{}
+			if err := l.Start(ctx, slimVMName, backend.Want{Kernel: c.k}, backend.Confinement{}); err != nil {
+				t.Fatal(err)
+			}
+			// Its start's status line says why it takes long when it builds
+			// its DKMS modules.
+			if want := map[bool]string{false: "starting", true: "starting_dkms"}[c.k.Rebuild]; steps.started.ID() != want {
+				t.Errorf("%s, start %d: its step %s, want %s", goos, i, steps.started.Names(), want)
+			}
+			for name, want := range map[string][]byte{paths.KernelImageFile: testKernel(l.Arch, c.bundle), paths.KernelInitrdFile: testInitrd(t, c.bundle)} {
+				got, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the test's own Lima home
+				if err != nil || !bytes.Equal(got, want) {
+					t.Errorf("%s, start %d: its %s isn't %s's: %v", goos, i, name, c.bundle, err)
+				}
+			}
+			calls := stubCalls(t, stubs)
+			mods := l.Dirs.KernelFile(c.bundle, c.mods)
+			if !slices.ContainsFunc(calls, func(s string) bool { return strings.Contains(s, " -b "+mods+" ") || strings.HasSuffix(s, " "+mods) }) {
+				t.Errorf("%s, start %d: no modules disk of %s: %q", goos, i, mods, calls)
+			}
+			if slices.ContainsFunc(calls, func(s string) bool { return strings.HasPrefix(s, "limactl edit") }) {
+				t.Errorf("%s, start %d: an edit: %q", goos, i, calls)
+			}
+			if err := l.Stop(ctx, slimVMName); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Nothing left over of the copies.
+		if left, _ := filepath.Glob(filepath.Join(dir, ".*.devvm-*")); len(left) > 0 {
+			t.Errorf("%s: left %q", goos, left)
+		}
+	}
+}
+
+// stepsOf is the stub's runner, keeping the step limactl start ran as.
+type stepsOf struct {
+	stubtest.ExecRunner
+	started msg.M
+}
+
+func (r *stepsOf) Run(ctx context.Context, step msg.M, cmd *exec.Cmd) error {
+	if len(cmd.Args) > 1 && cmd.Args[1] == "start" {
+		r.started = step
+	}
+	return r.ExecRunner.Run(ctx, step, cmd)
+}
+
+// A bundle whose kernel or initrd isn't what Lima boots, or isn't there,
+// is refused before anything changes: not the VM's own, nor its disks.
+func TestSlimKernelRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		file string
+		data []byte // nil: deleted
+	}{
+		"a compressed kernel": {paths.KernelImageFile, append([]byte{0x1f, 0x8b}, testKernel("arm64", "x")...)},
+		"no kernel's header":  {paths.KernelImageFile, make([]byte, 0x240)},
+		"no kernel":           {paths.KernelImageFile, nil},
+		"an initrd not gzip":  {paths.KernelInitrdFile, []byte("070701")},
+		"no initrd":           {paths.KernelInitrdFile, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, stubs := slimStub(t, "darwin")
+			ctx := t.Context()
+			if err := l.CreateVM(ctx, slimKey, slimVMSpec(slimVMName)); err != nil {
+				t.Fatal(err)
+			}
+			const moved = "cccccccccccc"
+			slimBundle(t, l, moved)
+			src := l.Dirs.KernelFile(moved, c.file)
+			if err := os.Remove(src); err != nil {
+				t.Fatal(err)
+			}
+			if c.data != nil {
+				writeTestFile(t, src, string(c.data))
+			}
+			before, _ := os.ReadFile(filepath.Join(l.Dirs.LimaVM(slimVMName), c.file))
+			stubs.Reset(t)
+			err := l.Start(ctx, slimVMName, backend.Want{Kernel: backend.Kernel{Bundle: moved}}, backend.Confinement{})
+			if m, ok := errors.AsType[msg.M](err); !ok || m.ID() != "slim_disk_source_refused" || !strings.Contains(m.Names(), "file="+src) {
+				t.Errorf("got %v", err)
+			}
+			if got := stubCalls(t, stubs); len(got) != 0 {
+				t.Errorf("ran %q", got)
+			}
+			if after, _ := os.ReadFile(filepath.Join(l.Dirs.LimaVM(slimVMName), c.file)); !bytes.Equal(after, before) {
+				t.Error("the VM's own changed")
+			}
+		})
 	}
 }
 
@@ -625,7 +790,7 @@ func TestSlimSourceRefused(t *testing.T) {
 			if err := l.CreateVM(t.Context(), slimKey, slimVMSpec(slimVMName)); err != nil {
 				t.Fatal(err)
 			}
-			src := l.Dirs.KernelModules(bundleKey)
+			src := l.Dirs.KernelFile(bundleKey, paths.KernelModulesFile)
 			if err := os.Chmod(src, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -661,12 +826,25 @@ func TestSlimOf(t *testing.T) {
 			Images:          []limaImage{{Location: "/t", Kernel: &limaKernel{Location: k, Cmdline: "quiet devvm.base=" + slimKey}}},
 		}}
 	}
-	s, ok, err := slimDisks{l}.of(in(kernel, root, mods))
+	s, ok, err := slimDisks{l}.of(in(kernel, root, mods), backend.Kernel{})
 	if err != nil || !ok || !slices.Equal(s.names, []string{root.Name, mods.Name}) ||
-		!slices.Equal(s.sources, []string{l.Dirs.SlimRoot(slimKey), l.Dirs.KernelModules(bundleKey)}) {
+		!slices.Equal(s.sources, []string{l.Dirs.SlimRoot(slimKey), l.Dirs.KernelFile(bundleKey, paths.KernelModulesFile)}) ||
+		s.kernel != kernel || s.initrd != l.Dirs.KernelFile(bundleKey, paths.KernelInitrdFile) {
 		t.Errorf("slimOf = %+v, %v, %v", s, ok, err)
 	}
-	if _, ok, err := (slimDisks{l}).of(in(kernel)); ok || err != nil {
+	// The kernel its state names, the full set of its modules or not.
+	moved := "cccccccccccc"
+	for full, file := range map[bool]string{false: paths.KernelModulesFile, true: paths.KernelFullFile} {
+		s, ok, err = slimDisks{l}.of(in(kernel, root, mods), backend.Kernel{Bundle: moved, Full: full})
+		if err != nil || !ok || s.sources[1] != l.Dirs.KernelFile(moved, file) ||
+			s.kernel != l.Dirs.KernelFile(moved, paths.KernelImageFile) || s.initrd != l.Dirs.KernelFile(moved, paths.KernelInitrdFile) {
+			t.Errorf("slimOf with %s, full %v = %+v, %v, %v", moved, full, s, ok, err)
+		}
+	}
+	if _, _, err := (slimDisks{l}).of(in(kernel, root, mods), backend.Kernel{Bundle: "../x"}); err == nil {
+		t.Error("took a bundle that isn't a key")
+	}
+	if _, ok, err := (slimDisks{l}).of(in(kernel), backend.Kernel{}); ok || err != nil {
 		t.Errorf("no disks: %v, %v", ok, err)
 	}
 	other := mods
@@ -684,7 +862,7 @@ func TestSlimOf(t *testing.T) {
 		"two images":           {Name: slimVMName, Config: &config{AdditionalDisks: []limaDisk{root, mods}, Images: []limaImage{{}, {}}}},
 		"only its root of two": in(kernel, root),
 	} {
-		if _, ok, err := (slimDisks{l}).of(c); !ok || msg.IDOf(err) != "slim_vm_config_refused" {
+		if _, ok, err := (slimDisks{l}).of(c, backend.Kernel{}); !ok || msg.IDOf(err) != "slim_vm_config_refused" {
 			t.Errorf("%s: %v, %v", name, ok, err)
 		}
 	}
@@ -713,11 +891,15 @@ func TestSlimBootFailed(t *testing.T) {
 		if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.Names() != want {
 			t.Errorf("%s: %v, want %s", goos, err, want)
 		}
+		// It didn't boot, and it's stopped: a move can fall back.
+		if !errors.Is(err, backend.ErrNoBoot) {
+			t.Errorf("%s: not ErrNoBoot: %v", goos, err)
+		}
 		// A start that left this boot's log empty has nothing in it to
 		// read: start_failed.
 		l.Runner = stopAfterStart{stubtest.ExecRunner{}, stubs, t, path, ""}
 		err = l.Start(t.Context(), slimVMName, backend.Want{}, backend.Confinement{})
-		if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.Names() != "start_failed vm="+slimVMName.String() {
+		if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.Names() != "start_failed vm="+slimVMName.String() || !errors.Is(err, backend.ErrNoBoot) {
 			t.Errorf("%s, an empty log: %v", goos, err)
 		}
 		// A start that failed before the guest booted left the last
@@ -822,7 +1004,7 @@ func TestSlimOverlays(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := stubCalls(t, stubs)
-	for i, src := range []string{l.Dirs.SlimRoot(slimKey), l.Dirs.KernelModules(bundleKey)} {
+	for i, src := range []string{l.Dirs.SlimRoot(slimKey), l.Dirs.KernelFile(bundleKey, paths.KernelModulesFile)} {
 		over := regexp.MustCompile(`^qemu-img create -q -f qcow2 -b ` + regexp.QuoteMeta(src) + ` -F raw (\S+/disk\.qcow2)$`)
 		j := slices.IndexFunc(got, over.MatchString)
 		if j < 0 || j+1 >= len(got) || got[j+1] != "limactl disk import --tty=false "+names[i]+" "+over.FindStringSubmatch(got[j])[1] {

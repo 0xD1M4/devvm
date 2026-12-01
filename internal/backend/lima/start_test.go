@@ -989,6 +989,10 @@ func TestDegradedStart(t *testing.T) {
 	if !ok || le.Msg.Names() != "start_no_ssh console="+filepath.Join(l.Dirs.LimaVM(vm), "serial*.log")+" vm="+vm {
 		t.Errorf("no ssh: %v", err)
 	}
+	// Only a slim VM's start falls back to another kernel.
+	if errors.Is(err, backend.ErrNoBoot) {
+		t.Errorf("a legacy VM's is ErrNoBoot: %v", err)
+	}
 	if !slices.Contains(stubs.Calls(t), "limactl stop --force "+vm) {
 		t.Errorf("not stopped: %q", stubs.Calls(t))
 	}
@@ -996,7 +1000,7 @@ func TestDegradedStart(t *testing.T) {
 	f := &fakeRunner{out: map[string]string{"limactl list --json": `{"name":"v","status":"Stopped"}`}, fail: []string{"limactl start"}}
 	l.Runner = f
 	err = l.start(t.Context(), "v", nil, backend.Confinement{})
-	if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.ID() != "start_failed" {
+	if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.ID() != "start_failed" || errors.Is(err, backend.ErrNoBoot) {
 		t.Errorf("a failed start: %v", err)
 	}
 }

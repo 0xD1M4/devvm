@@ -3,7 +3,6 @@ package build
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/build/buildtest"
 	"github.com/devvmhq/devvm/internal/msg"
 )
@@ -39,8 +39,8 @@ func TestSlimChecksRefuseOtherKinds(t *testing.T) {
 		for name, check := range map[string]func(string) error{
 			"erofs":  func(p string) error { return checkErofs(p, "devvm-root") },
 			"ext4":   func(p string) error { return checkExt4(p, "devvm-disk", 4096) },
-			"kernel": func(p string) error { return checkKernel(p, "arm64") },
-			"initrd": checkInitrd,
+			"kernel": func(p string) error { return backend.CheckKernel(p, "arm64") },
+			"initrd": backend.CheckInitrd,
 		} {
 			done := make(chan error, 1)
 			go func() { done <- check(p) }()
@@ -144,50 +144,6 @@ func TestSlimDiskChecks(t *testing.T) {
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("ext4, %s: %v, want %q", name, err, c.want)
 		}
-	}
-}
-
-// A kernel is one Lima boots for the architecture, uncompressed; an
-// initrd is gzip.
-func TestSlimKernelChecks(t *testing.T) {
-	dir := t.TempDir()
-	at := func(name string, b []byte) string {
-		p := filepath.Join(dir, name)
-		write(t, p, string(b))
-		return p
-	}
-	for name, c := range map[string]struct {
-		data []byte
-		arch string
-		ok   bool
-	}{
-		"arm64":           {buildtest.Kernel("arm64"), "arm64", true},
-		"amd64":           {buildtest.Kernel("amd64"), "amd64", true},
-		"arm64 on amd64":  {buildtest.Kernel("arm64"), "amd64", false},
-		"amd64 on arm64":  {buildtest.Kernel("amd64"), "arm64", false},
-		"zstd":            {append([]byte{0x28, 0xb5, 0x2f, 0xfd}, buildtest.Kernel("arm64")...), "arm64", false},
-		"xz":              {append([]byte("\xfd7zXZ\x00"), buildtest.Kernel("arm64")...), "arm64", false},
-		"bzip2":           {append([]byte("BZh9"), buildtest.Kernel("amd64")...), "amd64", false},
-		"short":           {[]byte("MZ"), "arm64", false},
-		"an architecture": {buildtest.Kernel("arm64"), "riscv64", false},
-	} {
-		if err := checkKernel(at(strings.ReplaceAll(name, " ", "-"), c.data), c.arch); (err == nil) != c.ok {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	var gz bytes.Buffer
-	zw := gzip.NewWriter(&gz)
-	if _, err := zw.Write([]byte("x")); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkInitrd(at("initrd", gz.Bytes())); err != nil {
-		t.Errorf("a gzip initrd: %v", err)
-	}
-	if err := checkInitrd(at("cpio", []byte("070701"))); err == nil {
-		t.Error("took a cpio initrd")
 	}
 }
 

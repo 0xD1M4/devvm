@@ -5,7 +5,8 @@
 #   kernel         arm64: the uncompressed Image cut out of the package's EFI zboot vmlinuz; amd64: its bzImage
 #   initrd         mkinitrd.sh's, of initrd-init, busybox and the modules EROFS and overlayfs need
 #   modules.erofs  the subset's modules (subset.txt), decompressed and depmod'ed, as an lz4hc EROFS
-#                  image labelled devvm-mods, with devvm/release, devvm/package-version and devvm/key
+#                  image labelled devvm-mods, with devvm/release, devvm/package-version, devvm/key
+#                  and devvm/snapshot
 #   config         the kernel's config
 #   modules.map    "CONFIG_X module" for each option the headers' Kbuild files build a module of
 #   bundle.txt     its key, the kernel's package version and release, the architecture, the snapshot,
@@ -159,6 +160,8 @@ mkdir -p "$sub/devvm"
 echo "$ver" > "$sub/devvm/package-version"
 echo "$rel" > "$sub/devvm/release"
 echo "$key-subset" > "$sub/devvm/key"
+# devvm-kmod installs the kernel's headers from the snapshot it came from.
+echo "$at" > "$sub/devvm/snapshot"
 mkfs.erofs --quiet -T"$SOURCE_DATE_EPOCH" -U"$(uuid "devvm-mods $key subset")" -L devvm-mods --all-root -x -1 \
   -zlz4hc,12 -C65536 "$out/modules.erofs" "$sub"
 echo "devvm: the subset has $(wc -l < "$w/sel") of $(find "$full" -name '*.ko' | wc -l) modules" >&2

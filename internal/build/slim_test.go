@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -305,12 +306,32 @@ func TestBuildSlim(t *testing.T) {
 	if set, err := state.ReadPackageSet(st.b.Dirs, key); err != nil || len(set.Packages) != 7 {
 		t.Errorf("the package set: %+v, %v", set, err)
 	}
+	// The first slim base's bundle is current.
+	if pin, err := state.ReadKernelPin(st.b.Dirs); err != nil || pin.Current != bundle.Key() || pin.Made.IsZero() {
+		t.Errorf("the current kernel: %+v, %v", pin, err)
+	}
 	// Built: nothing more is pinned or built.
 	n := len(st.f.Calls())
 	if err := st.build(t); err != nil || len(st.snaps.pins) != 1 || slices.ContainsFunc(st.f.Calls()[n:], func(c backendtest.Call) bool {
 		return c.Method == "BuildImage"
 	}) {
 		t.Errorf("built again: %v, pinned %v", err, st.snaps.pins)
+	}
+}
+
+// A slim base's build makes its bundle current only when none is: a
+// newer kernel is devvm update's to make current, and a base built since
+// doesn't take its VMs back to its own.
+func TestBuildSlimKeepsCurrentKernel(t *testing.T) {
+	st := newSlimTest(t)
+	if err := state.WriteKernelPin(st.b.Dirs, state.KernelPin{Current: "cccccccccccc"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.build(t); err != nil {
+		t.Fatal(err)
+	}
+	if pin, err := state.ReadKernelPin(st.b.Dirs); err != nil || pin.Current != "cccccccccccc" {
+		t.Errorf("the current kernel: %+v, %v", pin, err)
 	}
 }
 
@@ -419,7 +440,8 @@ func TestSlimSnapshotPins(t *testing.T) {
 // when a file is missing, twice, another kind or over its cap; when a
 // disk has a header in its first 1024 bytes, another label, no room for its
 // superblock or doesn't fit its file; when the kernel is compressed or not one; when the initrd
-// isn't gzip; and when the bundle's record names another key, snapshot or
+// isn't gzip; and when the bundle's record names another key (one that
+// isn't a key, or one devvm's recipe doesn't give), snapshot or
 // architecture, or a .deb that base's packages don't hold.
 func TestSlimRefused(t *testing.T) {
 	qcow2 := func(b []byte) []byte { b = slices.Clone(b); copy(b, "QFI\xfb\x00\x00\x00\x03"); return b }
@@ -454,6 +476,9 @@ func TestSlimRefused(t *testing.T) {
 		{"an initrd that isn't gzip", func(o map[string][]byte) { o["initrd"] = []byte("cpio") }, "gzip"},
 		{"an oversized config", func(o map[string][]byte) { o["config"] = make([]byte, 4<<20+1) }, "over"},
 		{"another key", rec("key ", "key 0"), "key"},
+		{"a key the recipe doesn't give", func(o map[string][]byte) {
+			o["bundle.txt"] = regexp.MustCompile(`(?m)^key [0-9a-f]{12}$`).ReplaceAll(o["bundle.txt"], []byte("key 0123456789ab"))
+		}, "the bundle's key is 0123456789ab, not "},
 		{"another snapshot", rec("snapshot "+"20261128T000000Z", "snapshot 20261129T000000Z"), "snapshot"},
 		{"another architecture", rec("arch "+runtime.GOARCH, "arch "+other), "for " + other},
 		{"a .deb base doesn't hold", rec("deb busybox-static "+buildtest.Busybox+" ", "deb busybox-static "+buildtest.Busybox+" 0"), "isn't one of base's packages"},

@@ -2703,6 +2703,56 @@ func Kept(vm vmname.VM) M {
 	return M{id: "kept", vals: []val{{"vm", string(vm)}}}
 }
 
+// KernelDkmsFailed is [kernel_dkms_failed]: "{{.vm}}'s DKMS modules {{.modules}} aren't built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
+func KernelDkmsFailed(modules string, version string, vm vmname.VM) M {
+	return M{id: "kernel_dkms_failed", vals: []val{{"modules", modules}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelDkmsFailedUnnamed is [kernel_dkms_failed_unnamed]: "{{.vm}}'s DKMS modules aren't all built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
+func KernelDkmsFailedUnnamed(version string, vm vmname.VM) M {
+	return M{id: "kernel_dkms_failed_unnamed", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelFellBack is [kernel_fell_back]: "{{.vm}} didn't boot kernel {{.version}}, so devvm starts it on kernel {{.from}} again. Its next start asks before it tries {{.version}} again."
+func KernelFellBack(from string, version string, vm vmname.VM) M {
+	return M{id: "kernel_fell_back", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelKept is [kernel_kept]: "{{.vm}} stays on kernel {{.from}}, without the fixes in kernel {{.version}}. Run devvm in a terminal and answer yes to move it."
+func KernelKept(from string, version string, vm vmname.VM) M {
+	return M{id: "kernel_kept", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelModulesMove is [kernel_modules_move]: "{{.vm}} has DKMS modules, which are built again for another set of kernel {{.version}}'s modules as it starts, and may fail to build. Move it now?"
+func KernelModulesMove(version string, vm vmname.VM) M {
+	return M{id: "kernel_modules_move", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelModulesMoving is [kernel_modules_moving]: "Moving {{.vm}} to another set of kernel {{.version}}'s modules."
+func KernelModulesMoving(version string, vm vmname.VM) M {
+	return M{id: "kernel_modules_moving", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelMove is [kernel_move]: "{{.vm}} has DKMS modules, which are built again for kernel {{.version}} as it starts, and may fail to build. Move it from kernel {{.from}} to {{.version}} now?"
+func KernelMove(from string, version string, vm vmname.VM) M {
+	return M{id: "kernel_move", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelMoveRefused is [kernel_move_refused]: "{{.vm}} stays on its kernel, because devvm asks before it moves it to kernel {{.version}}, and asks only in a terminal. Run devvm in one."
+func KernelMoveRefused(version string, vm vmname.VM) M {
+	return M{id: "kernel_move_refused", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelMoving is [kernel_moving]: "Moving {{.vm}} to kernel {{.version}}."
+func KernelMoving(version string, vm vmname.VM) M {
+	return M{id: "kernel_moving", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelRetry is [kernel_retry]: "{{.vm}} didn't boot kernel {{.version}} at an earlier start, and booted kernel {{.from}} instead. Try {{.version}} again?"
+func KernelRetry(from string, version string, vm vmname.VM) M {
+	return M{id: "kernel_retry", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
 // KeyLoaded is [key_loaded]: "The key is loaded. To load it automatically after a reboot, add this to ~/.ssh/config:\n      Host *\n        AddKeysToAgent yes"
 func KeyLoaded() M {
 	return M{id: "key_loaded"}
@@ -5158,6 +5208,11 @@ func Starting(what string) M {
 	return M{id: "starting", vals: []val{{"what", what}}}
 }
 
+// StartingDkms is [starting_dkms]: "starting {{.what}} and building its DKMS modules for its new kernel"
+func StartingDkms(what string) M {
+	return M{id: "starting_dkms", vals: []val{{"what", what}}}
+}
+
 // StopFailed is [stop_failed]: "{{.vm}} didn't stop."
 func StopFailed(vm vmname.VM) M {
 	return M{id: "stop_failed", vals: []val{{"vm", string(vm)}}}
@@ -6479,6 +6534,16 @@ var specs = map[string]spec{
 	"interrupted_vm":                  {fields: []string{"vm"}},
 	"json_shows_only":                 {fields: []string{"command"}},
 	"kept":                            {fields: []string{"vm"}},
+	"kernel_dkms_failed":              {fields: []string{"modules", "version", "vm"}},
+	"kernel_dkms_failed_unnamed":      {fields: []string{"version", "vm"}},
+	"kernel_fell_back":                {fields: []string{"from", "version", "vm"}},
+	"kernel_kept":                     {fields: []string{"from", "version", "vm"}},
+	"kernel_modules_move":             {fields: []string{"version", "vm"}},
+	"kernel_modules_moving":           {fields: []string{"version", "vm"}},
+	"kernel_move":                     {fields: []string{"from", "version", "vm"}},
+	"kernel_move_refused":             {fields: []string{"version", "vm"}},
+	"kernel_moving":                   {fields: []string{"version", "vm"}},
+	"kernel_retry":                    {fields: []string{"from", "version", "vm"}},
 	"key_loaded":                      {},
 	"key_loaded_keychain":             {},
 	"keychain_save_failed":            {fields: []string{"secret"}},
@@ -6970,6 +7035,7 @@ var specs = map[string]spec{
 	"start_no_ssh":                    {fields: []string{"console", "vm"}},
 	"started_with_warnings":           {fields: []string{"vm"}},
 	"starting":                        {fields: []string{"what"}},
+	"starting_dkms":                   {fields: []string{"what"}},
 	"stop_failed":                     {fields: []string{"vm"}},
 	"stop_vm_failed":                  {fields: []string{"reason"}},
 	"stopped":                         {fields: []string{"vm"}},

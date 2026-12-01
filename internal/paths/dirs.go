@@ -151,15 +151,35 @@ func (d Dirs) Kernels() string { return filepath.Join(d.Images(), "kernels") }
 // Kernel is the kernel bundle with this key, in Kernels.
 func (d Dirs) Kernel(key string) string { return filepath.Join(d.Kernels(), key) }
 
-// KernelModulesFile is the name of a kernel bundle's modules image, in
-// its folder and in what its build gives back.
-const KernelModulesFile = "modules.erofs"
+// The files of a kernel bundle, in its folder (Kernel) and in what its
+// build gives back: the kernel and initrd Lima boots, its modules' images,
+// the subset every slim VM mounts unless it asks for the full set, which
+// is built only on request, its config, the map from each option to its
+// module, and the record of what it was made of.
+const (
+	KernelImageFile   = "kernel"
+	KernelInitrdFile  = "initrd"
+	KernelModulesFile = "modules.erofs"
+	KernelFullFile    = "modules-full.erofs"
+	KernelConfigFile  = "config"
+	KernelMapFile     = "modules.map"
+	KernelRecordFile  = "bundle.txt"
+)
 
-// KernelModules is the kernel bundle's modules image, the subset of its
-// modules every slim VM on it mounts, in Kernel.
-func (d Dirs) KernelModules(key string) string {
-	return filepath.Join(d.Kernel(key), KernelModulesFile)
+// KernelFile is the file name (KernelImageFile…) of the kernel bundle
+// with key, in Kernel.
+func (d Dirs) KernelFile(key, name string) string {
+	return filepath.Join(d.Kernel(key), name)
 }
+
+// KernelPin is the kernel bundle every slim VM on this machine moves to,
+// the current one, which devvm update makes current: no image's key
+// hashes it, as a new kernel builds no image again.
+func (d Dirs) KernelPin() string { return filepath.Join(d.Images(), "kernel.json") }
+
+// KernelCheck is the daily check's record of the newest kernel Ubuntu's
+// archive has for slim VMs.
+func (d Dirs) KernelCheck() string { return filepath.Join(d.Images(), "kernel-check.json") }
 
 // SlimRoot is a slim base's root, an EROFS image every VM on it boots, in
 // its image's folder.

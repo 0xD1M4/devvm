@@ -65,6 +65,11 @@ func (s starter) bringUp(ctx context.Context, t *target, o upOpts) (backend.Conf
 	if err != nil {
 		return backend.Confinement{}, err
 	}
+	// The kernel a stopped slim VM boots, which may ask: never under a
+	// status line.
+	if err := kernels(s).move(t); err != nil {
+		return backend.Confinement{}, err
+	}
 	running := t.in.Status == backend.StatusRunning
 	// The user's agent's ssh-add, and devvm's own agent's, may ask for a
 	// key's passphrase on the terminal: never under a status line.
@@ -168,7 +173,10 @@ func (s starter) goOn(ctx context.Context, t *target, mode string, mountsLater b
 	}
 	s.nextStart(t.st, t.in, conf, mountsLater)
 	s.checkRunningPins(ctx, t)
-	return conf, s.checkMounted(ctx, t, conf.AgentSocket)
+	if err := s.checkMounted(ctx, t, conf.AgentSocket); err != nil {
+		return conf, err
+	}
+	return conf, kernels(s).after(ctx, t, conf.AgentSocket)
 }
 
 // pinHostKeys pins the running VM's host keys for its current start
@@ -676,6 +684,19 @@ func (s starter) reloadAgent(ctx context.Context, mode string) error {
 // folder with that mode, which that start checks (Want.CheckCache).
 func (s starter) start(ctx context.Context, t *target, conf backend.Confinement) (backend.Confinement, error) {
 	got, err := s.startOnce(ctx, t, conf, false)
+	// A slim VM that didn't boot the kernel it moved to starts again on
+	// the one it had.
+	if errors.Is(err, backend.ErrNoBoot) {
+		var why msg.M
+		if le, ok := errors.AsType[*backend.LoggedError](err); ok {
+			why = le.Msg
+		}
+		if again, ferr := kernels(s).fallBack(ctx, t, why); ferr != nil {
+			return got, ferr
+		} else if again {
+			got, err = s.startOnce(ctx, t, conf, false)
+		}
+	}
 	if _, ok := errors.AsType[*backend.RemountError](err); !ok || ctx.Err() != nil {
 		return got, err
 	}
@@ -737,7 +758,7 @@ func (s starter) startOnce(ctx context.Context, t *target, conf backend.Confinem
 	agentDirs, _ := agentMounts(s.Dirs, tools.Names(st))
 	want := backend.Want{
 		Size: size, Project: projectMount(st), ProjectCache: cacheOf(st), CheckCache: checkCache,
-		AgentDirs: agentDirs, AgentForwarding: sshagent.Forwards(mode),
+		AgentDirs: agentDirs, AgentForwarding: sshagent.Forwards(mode), Kernel: kernelWant(t),
 	}
 	if want.Project != "" {
 		want.ProjectID = st.Folder()
@@ -767,6 +788,9 @@ func (s starter) startOnce(ctx context.Context, t *target, conf backend.Confinem
 		return conf, msg.ProjectFolderChangedStopped(st.Dir, vm)
 	}
 	t.started(want)
+	if err := kernels(s).booted(ctx, t); err != nil {
+		return conf, err
+	}
 	// A slim VM's own init mounts its project folder, and boots on
 	// without a mount that failed: checked as soon as it runs, and
 	// stopped again without it, as its self-check hasn't run.
@@ -778,6 +802,9 @@ func (s starter) startOnce(ctx context.Context, t *target, conf backend.Confinem
 			s.Proxy.Stop(vm)
 			return conf, err
 		}
+	}
+	if err := kernels(s).after(ctx, t, conf.AgentSocket); err != nil {
+		return conf, err
 	}
 	// Its ports, once it runs: its state's, through devvm's forwarder.
 	s.forwards().Start(ctx, b, st)

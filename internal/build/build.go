@@ -555,6 +555,9 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	if err := state.WriteImage(b.Dirs, key, rec); err != nil {
 		return err
 	}
+	if err := firstKernel(b.Dirs, bundle); err != nil {
+		return err
+	}
 	b.sayFitted(out.Fitted)
 	b.Info(msg.ImageReady(name.String()))
 	return nil
@@ -600,6 +603,21 @@ func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name imag
 		return out, "", err
 	}
 	return out, bundle, pk.taken.commit(ctx, spec.Key, b.LogWriter(), b.Status)
+}
+
+// firstKernel makes bundle, a slim base's new kernel bundle, the current
+// one (state.KernelPin) when none is: a newer one is devvm update's to
+// make current, so a base built since doesn't take VMs back to its own.
+// Nothing for no bundle.
+func firstKernel(d paths.Dirs, bundle string) error {
+	if bundle == "" {
+		return nil
+	}
+	_, err := state.ReadKernelPin(d)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return state.WriteKernelPin(d, state.KernelPin{Current: bundle, Made: time.Now().UTC().Truncate(time.Second)})
 }
 
 // sayFitted says what base got when the backend fitted it to the host

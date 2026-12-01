@@ -18,6 +18,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/backendtest"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/platform"
@@ -384,6 +385,12 @@ func TestRemakeLayoutUndone(t *testing.T) {
 		cleanups = append(cleanups, c)
 		return func() { cleanups[i] = nil }
 	}
+	// The old machine's kernel, which its new one doesn't have: its DKMS
+	// modules are on the old one's disk.
+	old := kernel.InVM{Boot: kernel.Boot{Bundle: "aaaaaaaaaaaa"}, DKMS: true}
+	if err := st.Update(t.Context(), func(st *state.VM) error { return kernel.Set(st, old) }); err != nil {
+		t.Fatal(err)
+	}
 	f.Errs = map[string]error{"Start": errors.New("no boot")}
 	err := (Lifecycle{e}).AddLayers(t.Context(), "devvm layer add docker", []string{"docker"}, RemakeOptions{Force: true})
 	if err == nil || err.Error() != "no boot" {
@@ -391,6 +398,9 @@ func TestRemakeLayoutUndone(t *testing.T) {
 	}
 	if got := readState(t, e.Dirs, vm).Layout; got != state.SlimLayout {
 		t.Errorf("its new machine, made: %q", got)
+	}
+	if k, err := kernel.Of(readState(t, e.Dirs, vm)); err != nil || k != (kernel.InVM{}) {
+		t.Errorf("its new machine's kernel: %+v, %v", k, err)
 	}
 	f.Errs = nil
 	for _, c := range slices.Backward(cleanups) {
@@ -401,6 +411,9 @@ func TestRemakeLayoutUndone(t *testing.T) {
 	after := readState(t, e.Dirs, vm)
 	if after.Layout != state.LegacyLayout || remakePending(after) {
 		t.Errorf("put back: %q, pending %v", after.Layout, remakePending(after))
+	}
+	if k, err := kernel.Of(after); err != nil || k != old {
+		t.Errorf("put back, its kernel: %+v, %v", k, err)
 	}
 }
 

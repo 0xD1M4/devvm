@@ -105,8 +105,12 @@ func (l *machines) start(ctx context.Context, vm vmname.VM, w *backend.Want, c b
 		stopped = true
 	}
 	// A slim VM's root and modules disks, made again from their files
-	// before anything of Lima's reads them.
-	if err := (slimDisks{l.Lima}).remake(ctx, in, stopped); err != nil {
+	// before anything of Lima's reads them, and the kernel it boots.
+	var k backend.Kernel
+	if w != nil {
+		k = w.Kernel
+	}
+	if err := (slimDisks{l.Lima}).remake(ctx, in, stopped, k); err != nil {
 		return err
 	}
 	sshPort := c.SSHPort
@@ -159,8 +163,14 @@ func (l *machines) start(ctx context.Context, vm vmname.VM, w *backend.Want, c b
 	}
 	cmd.Env = setEnv(cmd.Env, env...)
 	defer l.redactLog(vm)
+	// A VM that builds its DKMS modules for a new kernel as it boots takes
+	// minutes, and the status line says why.
+	step := msg.Starting(shown(ctx, vm))
+	if k.Rebuild {
+		step = msg.StartingDkms(shown(ctx, vm))
+	}
 	started := time.Now()
-	if err := l.Runner.Run(ctx, msg.Starting(shown(ctx, vm)), cmd); err != nil {
+	if err := l.Runner.Run(ctx, step, cmd); err != nil {
 		if err := l.degraded(ctx, in, c.AgentSocket, started); err != nil {
 			return err
 		}
@@ -202,19 +212,31 @@ func (l *machines) redactLog(vm vmname.VM) {
 // running powered itself off, as its initrd and shim do on any failure,
 // with why on its console, which the error names when this start, begun
 // at started, wrote it: one that failed before the guest booted left the
-// last boot's.
+// last boot's. A slim VM that didn't boot, stopped either way, is a
+// backend.NoBootError, so a start that moved it to another kernel can
+// fall back to the one it had.
 func (l *machines) degraded(ctx context.Context, was instance, agent string, started time.Time) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	vm := was.Name
+	slim := len(slimNamed(was)) > 0
+	noBoot := func(m msg.M) error {
+		if slim {
+			return &backend.NoBootError{Err: backend.Logged(m)}
+		}
+		return backend.Logged(m)
+	}
 	in, err := l.inspect(ctx, vm)
 	if err != nil || backend.Status(in.Status) != backend.StatusRunning {
 		console := slimDisks{l.Lima}.console(was)
-		if fi, err := os.Stat(console); err == nil && len(slimNamed(was)) > 0 && fi.Size() > 0 && !fi.ModTime().Before(started) {
-			return backend.Logged(msg.SlimBootFailed(console, vm))
+		if fi, err := os.Stat(console); err == nil && slim && fi.Size() > 0 && !fi.ModTime().Before(started) {
+			return noBoot(msg.SlimBootFailed(console, vm))
 		}
-		return backend.Logged(msg.StartFailed(vm))
+		if err != nil || backend.Status(in.Status) != backend.StatusStopped {
+			return backend.Logged(msg.StartFailed(vm))
+		}
+		return noBoot(msg.StartFailed(vm))
 	}
 	sctx, cancel := context.WithTimeout(ctx, l.SSHTimeout)
 	defer cancel()
@@ -222,12 +244,17 @@ func (l *machines) degraded(ctx context.Context, was instance, agent string, sta
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if l.OS == "darwin" && len(slimNamed(was)) > 0 {
-			_ = slimDisks{l.Lima}.stopVM(ctx, was, true)
+		if l.OS == "darwin" && slim {
+			err = slimDisks{l.Lima}.stopVM(ctx, was, true)
 		} else {
-			_ = l.Runner.Run(ctx, msg.Stopping(vm), l.limactl(ctx, "stop", "--force", vm.String()))
+			err = l.Runner.Run(ctx, msg.Stopping(vm), l.limactl(ctx, "stop", "--force", vm.String()))
 		}
-		return backend.Logged(msg.StartNoSSH(filepath.Join(l.Dirs.LimaVM(vm), "serial*.log"), vm))
+		m := msg.StartNoSSH(filepath.Join(l.Dirs.LimaVM(vm), "serial*.log"), vm)
+		if err != nil {
+			// Not stopped, so not one a start can boot on another kernel.
+			return backend.Logged(m)
+		}
+		return noBoot(m)
 	}
 	l.Warn(msg.StartedWithWarnings(vm))
 	return nil

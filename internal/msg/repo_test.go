@@ -188,6 +188,18 @@ func internalDocLinks() map[string]string {
 		"slim_disk_head_refused":   "for contributors",
 		"slim_disk_head_kept":      "for contributors",
 		"slim_boot_failed":         "for contributors",
+		// And their kernels.
+		"starting_dkms":              "for contributors",
+		"kernel_moving":              "for contributors",
+		"kernel_modules_moving":      "for contributors",
+		"kernel_move":                "for contributors",
+		"kernel_modules_move":        "for contributors",
+		"kernel_retry":               "for contributors",
+		"kernel_move_refused":        "for contributors",
+		"kernel_kept":                "for contributors",
+		"kernel_fell_back":           "for contributors",
+		"kernel_dkms_failed":         "for contributors",
+		"kernel_dkms_failed_unnamed": "for contributors",
 		// Lima's QEMU arguments changed shape: devvm's own failure, nothing the
 		// user can do but report it.
 		"qemu_refused": "internal failure",

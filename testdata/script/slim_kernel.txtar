@@ -1,0 +1,91 @@
+# A slim VM boots the current kernel bundle: base's own until another is
+# current, which a stopped VM moves to at its next launch, its kernel and
+# initrd in its Lima folder and its modules disk from the new bundle,
+# with no edit. A VM with DKMS modules is asked first: without a terminal
+# it's refused and keeps its kernel, no keeps it too, and yes moves it,
+# naming the modules its new kernel's build left out. A legacy VM's
+# kernel is never moved.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=slim
+mkdir $HOME/src/app
+cd $HOME/src/app
+
+exec devvm --network open
+! stderr 'kernel_'
+vm_name APP app
+exec sh -c 'sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$IMAGES/kernel.json"'
+stdout '^[0-9a-f]{12}$'
+exec sh -c 'grep -q "\"bundle\": \"$(sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$IMAGES/kernel.json")\"" "$1/vm.json"' sh $APP_dir
+exec sh -c 'cmp "$DEVVM_LIMA_HOME/$1/kernel" "$IMAGES/kernels/$(ls "$IMAGES/kernels")/kernel"' sh $APP
+
+# Another bundle, current: a stopped VM moves to it, saying so.
+exec sh -c 'b=$(ls "$IMAGES/kernels"); cp -R "$IMAGES/kernels/$b" "$IMAGES/kernels/cccccccccccc" && chmod u+w "$IMAGES/kernels/cccccccccccc" "$IMAGES/kernels/cccccccccccc/bundle.txt" "$IMAGES/kernels/cccccccccccc/kernel" && sed -i.old "s/^key .*/key cccccccccccc/; s/^package-version .*/package-version 7.0.0-45.45/; s/^release .*/release 7.0.0-45-generic/" "$IMAGES/kernels/cccccccccccc/bundle.txt" && rm "$IMAGES/kernels/cccccccccccc/bundle.txt.old" && printf "x" >> "$IMAGES/kernels/cccccccccccc/kernel"'
+cp $WORK/kernel.json $IMAGES/kernel.json
+exec devvm
+! stdout 'kernel_moving'
+exec devvm stop
+stub_reset
+exec devvm
+stdout '^==> kernel_moving version=7\.0\.0-45\.45 vm=devvm-app-[0-9a-f]{14}$'
+exec sh -c 'cmp "$DEVVM_LIMA_HOME/$1/kernel" "$IMAGES/kernels/cccccccccccc/kernel"' sh $APP
+stub_calls
+stdout 'limactl disk import --tty=false \S+-mods \S+/images/kernels/cccccccccccc/modules\.erofs|qemu-img create -q -f qcow2 -b \S+/images/kernels/cccccccccccc/modules\.erofs '
+! stdout 'limactl edit'
+grep '"bundle": "cccccccccccc"' $APP_dir/vm.json
+
+# Back to base's bundle, with DKMS modules: refused without a terminal,
+# the VM on the kernel it has.
+exec touch $STUB_DIR/guest-dkms
+exec devvm
+grep '"dkms": true' $APP_dir/vm.json
+exec sh -c 'printf "{\"current\": \"%s\"}\n" "$(ls "$IMAGES/kernels" | grep -v cccccccccccc)" > "$IMAGES/kernel.json"'
+exec devvm stop
+exec devvm
+stderr '^devvm: kernel_move_refused version=7\.0\.0-[0-9]+\.[0-9]+ vm=devvm-app-[0-9a-f]{14}$'
+exec sh -c 'cmp "$DEVVM_LIMA_HOME/$1/kernel" "$IMAGES/kernels/cccccccccccc/kernel"' sh $APP
+
+# No keeps it, saying so.
+exec devvm stop
+ttyin -stdin $WORK/no
+exec devvm
+stderr 'kernel_move from=7\.0\.0-45\.45 version=7\.0\.0-[0-9]+\.[0-9]+ vm=devvm-app-[0-9a-f]{14} \[y/N\] '
+stderr 'kernel_kept from=7\.0\.0-45\.45 '
+exec sh -c 'cmp "$DEVVM_LIMA_HOME/$1/kernel" "$IMAGES/kernels/cccccccccccc/kernel"' sh $APP
+
+# Yes moves it, building its modules as it starts, and names the ones
+# that weren't built.
+cp $WORK/failed $STUB_DIR/guest-dkms
+exec devvm stop
+ttyin -stdin $WORK/yes
+exec devvm
+stderr 'kernel_move from=7\.0\.0-45\.45 '
+stdout '^==> kernel_moving '
+stderr 'kernel_dkms_failed modules=zfs/2\.3\.4 version=7\.0\.0-[0-9]+\.[0-9]+ vm=devvm-app-[0-9a-f]{14}$'
+exec sh -c '! cmp -s "$DEVVM_LIMA_HOME/$1/kernel" "$IMAGES/kernels/cccccccccccc/kernel"' sh $APP
+grep '"previous": \{\n\s+"bundle": "cccccccccccc"' $APP_dir/vm.json
+
+# A legacy VM: no kernel of devvm's, whatever is current.
+env DEVVM_LAYOUT=
+mkdir $HOME/src/old
+cd $HOME/src/old
+exec devvm --network open
+vm_name OLD old
+! grep '"kernel"' $OLD_dir/vm.json
+exec devvm stop
+exec devvm
+! stdout 'kernel_'
+! stderr 'kernel_'
+
+-- kernel.json --
+{"current": "cccccccccccc"}
+-- no --
+n
+exit
+-- yes --
+y
+exit
+-- failed --
+zfs/2.3.4, 7.0.0-44-generic, aarch64: added
+devvm-kmod: dkms autoinstall failed for 7.0.0-44-generic

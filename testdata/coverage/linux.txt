@@ -22,6 +22,7 @@ internal/hostgit 100.0
 internal/hostsafety 95.9
 internal/image 99.3
 internal/jsonc 97.1
+internal/kernel 91.4
 internal/landlock 46.3
 internal/leaktest 87.0
 internal/memnet 96.8

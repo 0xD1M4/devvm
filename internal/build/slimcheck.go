@@ -2,14 +2,11 @@ package build
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/binary"
 	"errors"
-	"os"
 	"strconv"
 
 	"github.com/devvmhq/devvm/internal/backend"
-	"github.com/devvmhq/devvm/internal/safefile"
 )
 
 // The checks of each file a slim base's build gives back, before devvm
@@ -19,17 +16,6 @@ import (
 // (design.md's "The disks Lima attaches"). Each check opens the file by
 // devvm's own path, in a folder of its own, refusing anything but a
 // regular file.
-
-// openRegular opens name, refusing anything but a regular file
-// (safefile.ErrNotRegular): a link isn't followed, and a FIFO doesn't
-// block.
-func openRegular(name string) (*os.File, os.FileInfo, error) {
-	f, err := safefile.Open(name, safefile.Opts{})
-	if err != nil {
-		return nil, nil, err
-	}
-	return f.File, f.Info, nil
-}
 
 // checkErofs checks that name is a raw EROFS image labelled label, its
 // first backend.DiskHeadLen bytes zero and its block count within the file.
@@ -91,58 +77,6 @@ func checkExt4(name, label string, size int64) error {
 	}
 	if l := string(bytes.TrimRight(sb[0x78:0x88], "\x00")); l != label {
 		return errors.New("its ext4 label is " + strconv.Quote(l) + ", not " + strconv.Quote(label))
-	}
-	return nil
-}
-
-// compressed is each compressor's magic that Lima decompresses a kernel
-// it finds it at the start of, on this machine, when it makes the VM.
-func compressed() [][]byte {
-	return [][]byte{
-		{0x1f, 0x8b},                     // gzip
-		{0x28, 0xb5, 0x2f, 0xfd},         // zstd
-		{0xfd, '7', 'z', 'X', 'Z', 0x00}, // xz
-		[]byte("BZh"),                    // bzip2
-		{0x04, 0x22, 0x4d, 0x18},         // lz4
-		{0x5d, 0x00, 0x00},               // lzma
-	}
-}
-
-// checkKernel checks that name is a kernel Lima boots as it is for arch:
-// arm64's uncompressed Image (MZ, and ARMd at 0x38) or amd64's bzImage
-// (MZ, 0x55AA at 0x1fe and HdrS at 0x202), and not compressed.
-func checkKernel(name, arch string) error {
-	head, _, err := backend.ReadHead(name, 0x240)
-	if err != nil {
-		return err
-	}
-	for _, m := range compressed() {
-		if bytes.HasPrefix(head, m) {
-			return errors.New("the kernel is compressed")
-		}
-	}
-	ok := false
-	switch arch {
-	case "arm64":
-		ok = len(head) >= 0x3c && string(head[:2]) == "MZ" && string(head[0x38:0x3c]) == "ARMd"
-	case "amd64":
-		ok = len(head) >= 0x206 && string(head[:2]) == "MZ" && head[0x1fe] == 0x55 && head[0x1ff] == 0xaa && string(head[0x202:0x206]) == "HdrS"
-	}
-	if !ok {
-		return errors.New("not a kernel " + arch + " boots")
-	}
-	return nil
-}
-
-// checkInitrd checks that name is a gzip stream, as the initrd is.
-func checkInitrd(name string) error {
-	f, _, err := openRegular(name)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := gzip.NewReader(f); err != nil {
-		return errors.New("the initrd isn't gzip")
 	}
 	return nil
 }

@@ -129,6 +129,11 @@ exec diff -r $WORK/before/config $CFG
 grep '\A1\n\z' $DATA/version
 grep '\A1\n\z' $CFG/version
 
+# A slim kernel bundle is current on this machine from here on: 0.1.0's
+# VMs are legacy, which boot their own kernels, so none is asked about,
+# moved or given a kernel section.
+cp $WORK/kernel.json $DATA/images/kernel.json
+
 # A launch: app starts as it is, its Lima config unchanged (an edit
 # would give it new host keys), its .git locked again on macOS. What an upgrade
 # says: base and the tools are newer than the VM's, Codex's login has a
@@ -145,7 +150,8 @@ stderr '^devvm: newer_tools tools='
 stderr '^devvm: login_fields_withheld agent=Codex file=auth\.json keys=extra_field$'
 ! stderr 'login_fields_withheld agent=Claude'
 stderr '^devvm: link_target_stopped target=devvm-db-[0-9a-f]{14} vm=devvm-app-[0-9a-f]{14}$'
-! stderr 'unreadable|corrupt|layout_|moved|replaced|refused|failed'
+! stderr 'unreadable|corrupt|layout_|moved|replaced|refused|failed|kernel_'
+! stdout 'kernel_'
 # The github secret 0.1.0 saved is found, and the bindings file it wrote
 # is written again byte for byte: the placeholder the VM has is the same.
 ! stderr no_github_token
@@ -178,8 +184,9 @@ stdout '^limactl shell --start=false --workdir \S*/home/src/app devvm-app-[0-9a-
 # The launch kept every field 0.1.0 wrote, but the start it records and
 # its ssh port, now one of the sandbox's list.
 json_superset -changes .agent.made.started -changes .ports.host.ssh $WORK/app-before.json $APP_dir/vm.json
-# It's legacy, and its state still names no layout.
+# It's legacy, and its state still names no layout, nor a kernel.
 ! grep '"layout"' $APP_dir/vm.json
+! grep '"kernel"' $APP_dir/vm.json
 exec sh -c 'p=$(sed -n "s/.*\"ssh\": \([0-9]*\).*/\1/p" "$APP_dir/vm.json") && case ",$DEVVM_SSH_PORTS," in *",$p,"*) ;; *) exit 1 ;; esac'
 vm_state $APP_dir/vm.json
 stdout '^agent\.made\.started=off_[0-9a-f]{32}$'
@@ -197,7 +204,7 @@ stub_reset
 exec devvm
 stdout '^==> starting what=devvm-scratch-[0-9a-f]{14}$'
 stderr '^devvm: vm_outdated changed=base$'
-! stderr 'unreadable|corrupt|layout_|moved|replaced|refused|failed'
+! stderr 'unreadable|corrupt|layout_|moved|replaced|refused|failed|kernel_'
 ! stderr 'git_nested|no_github_token'
 [linux] stderr '^devvm: mount_cache_unchosen mode=mmap vm=devvm-scratch-[0-9a-f]{14}$'
 stub_calls
@@ -210,16 +217,16 @@ stub_reset
 exec devvm
 stdout '^==> starting what=devvm-web-[0-9a-f]{14}$'
 stderr '^devvm: vm_outdated changed=base$'
-! stderr 'unreadable|corrupt|layout_|moved|replaced|refused|failed'
+! stderr 'unreadable|corrupt|layout_|moved|replaced|refused|failed|kernel_'
 ! stderr 'git_nested|no_github_token'
 ! stderr mount_cache_unchosen
 stub_calls
 stdout '^limactl edit --tty=false devvm-web-[0-9a-f]{14} --set \.ssh\.localPort=[0-9]+$'
 ! stdout '(?s)limactl edit .*limactl edit'
 ! stdout 'limactl (create|clone|delete|disk)'
-# Both stay legacy, their states naming no layout.
-! grep '"layout"' $SCRATCH_dir/vm.json
-! grep '"layout"' $WEB_dir/vm.json
+# Both stay legacy, their states naming no layout or kernel.
+! grep '"layout"|"kernel"' $SCRATCH_dir/vm.json
+! grep '"layout"|"kernel"' $WEB_dir/vm.json
 
 # devvm agent save reads web's Claude Code settings, which are 0.1.0's
 # store's.
@@ -294,3 +301,5 @@ stdout '^limactl delete -f devvm-app-[0-9a-f]{14}$'
 
 -- stripe.token --
 sk_test_fixturefakev010
+-- kernel.json --
+{"current": "cccccccccccc"}

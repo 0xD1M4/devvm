@@ -56,6 +56,8 @@ import (
 //	                    Alpine guest's mount of a share it just unmounted does, and leaves
 //	                    the folder unmounted until the VM's next start, which mounts it:
 //	                    the stubs mark it with unmounted-<vm>, which start removes
+//	guest-dkms          a slim VM has DKMS modules: devvm's read of them says so, then, when
+//	                    it asks, this file, what devvm-kmod wrote of the ones it didn't build
 //	paste-count         what paste.sh count and rm print, the number of pasted files (else 0)
 //	paste-in            where paste.sh put's stdin goes, with its folder and name in paste-put
 type guest struct {
@@ -336,6 +338,16 @@ func (g *guest) answer() int {
 			g.print("devvm-not-mounted\n")
 		} else {
 			g.print("devvm-mounted\n")
+		}
+		return 0
+	case strings.Contains(all, "dkms status"):
+		if !g.on("guest-dkms") {
+			g.print("devvm-no-dkms\n")
+			return 0
+		}
+		g.print("devvm-dkms\n")
+		if strings.Contains(all, "kmod-failed") {
+			g.print(string(g.raw("guest-dkms", "")))
 		}
 		return 0
 	case g.on("shell-fails"), g.mentions("shell-fails-on"):

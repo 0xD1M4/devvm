@@ -14,6 +14,7 @@ import (
 	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/gitprotect"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/ports"
@@ -103,6 +104,10 @@ type rereadInVM struct {
 	// made, which madeWith gives the new one's and putBack gives back: a
 	// start reads it (a slim VM's project mount is checked).
 	Layout state.ImageLayout `json:"layout,omitempty"`
+	// Kernel is, in Was alone, the old machine's kernel section, which
+	// madeWith empties for the new one, whose disk has no DKMS modules,
+	// and putBack gives back.
+	Kernel kernel.InVM `json:"kernel,omitzero"`
 }
 
 // fromOf is the from p makes t's VM again from: Reread's, else the VM's.
@@ -731,12 +736,18 @@ func madeWith(st *state.VM, p remakeInVM, layout state.ImageLayout) error {
 			return err
 		}
 		was.Layout = st.Layout
+		if was.Kernel, err = kernel.Of(st); err != nil {
+			return err
+		}
 		r.Made, r.Was = true, &was
 		if err := state.SetSection(st, remakeSection, r); err != nil {
 			return err
 		}
 	}
 	st.Layout = layout
+	if err := kernel.Set(st, kernel.InVM{}); err != nil {
+		return err
+	}
 	if p.Reread != nil {
 		return setReread(st, *p.Reread)
 	}
@@ -852,6 +863,9 @@ func (e remaking) putBack(ctx context.Context, t *target) error {
 				return err
 			}
 			st.Layout = r.Was.Layout
+			if err := kernel.Set(st, r.Was.Kernel); err != nil {
+				return err
+			}
 		}
 		return edit(st, remakeSection, func(r *remakeInVM) error { r.Made, r.Was = false, nil; return nil })
 	})

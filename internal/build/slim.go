@@ -2,7 +2,6 @@ package build
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -10,14 +9,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/state"
@@ -185,26 +183,11 @@ func writeSparse(name string, r io.Reader, limit int64) error {
 	return f.Close()
 }
 
-// bundleRecord is what a bundle's bundle.txt says.
-type bundleRecord struct {
-	image.Bundle
-	key, release string
-	debs         []bundleDeb
-}
-
-// bundleDeb is one of the .deb files a bundle was made of.
-type bundleDeb struct{ name, version, sum string }
-
-var (
-	kernelRelease = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-generic$`)
-	bundleWord    = regexp.MustCompile(`^[A-Za-z0-9.+:~_-]+$`)
-)
-
 // check checks each file in dir: the root and the modules as EROFS
 // images, the template as ext4 of SlimTemplateGiB, each with a zero head,
 // the kernel and the initrd as Lima boots them, and the bundle's record
 // (checkBundle).
-func (s *slimTake) check(dir string) (bundleRecord, error) {
+func (s *slimTake) check(dir string) (kernel.Record, error) {
 	at := func(name string) string { return filepath.Join(dir, name) }
 	for _, c := range []struct {
 		name  string
@@ -213,107 +196,69 @@ func (s *slimTake) check(dir string) (bundleRecord, error) {
 		{slimRootFile, func() error { return checkErofs(at(slimRootFile), "devvm-root") }},
 		{slimModules, func() error { return checkErofs(at(slimModules), "devvm-mods") }},
 		{slimTemplateFile, func() error { return checkExt4(at(slimTemplateFile), "devvm-disk", s.templateSize) }},
-		{slimKernel, func() error { return checkKernel(at(slimKernel), s.arch) }},
-		{slimInitrd, func() error { return checkInitrd(at(slimInitrd)) }},
+		{slimKernel, func() error { return backend.CheckKernel(at(slimKernel), s.arch) }},
+		{slimInitrd, func() error { return backend.CheckInitrd(at(slimInitrd)) }},
 	} {
 		if err := c.check(); err != nil {
-			return bundleRecord{}, slimRefused(c.name + ": " + err.Error())
+			return kernel.Record{}, slimRefused(c.name + ": " + err.Error())
 		}
 	}
 	data, err := os.ReadFile(at(slimBundle))
 	if err != nil {
-		return bundleRecord{}, err
+		return kernel.Record{}, err
 	}
 	return s.checkBundle(data)
 }
 
-// checkBundle reads a bundle's record and checks it: made from the
-// snapshot pinned, for the build VM's architecture, with the key devvm
-// works out from its own copies of the recipe's files, and of .deb files
-// that base's packages hold, the kernel's image, modules and headers at
-// its package version and busybox-static at its version among them.
-func (s *slimTake) checkBundle(data []byte) (bundleRecord, error) {
-	var rec bundleRecord
-	seen := map[string]bool{}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) < 2 {
-			return bundleRecord{}, slimRefused("a line of bundle.txt that isn't one: " + strconv.Quote(sc.Text()))
-		}
-		for _, w := range f[1:] {
-			if !bundleWord.MatchString(w) {
-				return bundleRecord{}, slimRefused("bundle.txt has " + strconv.Quote(w))
-			}
-		}
-		if f[0] != "deb" && seen[f[0]] {
-			return bundleRecord{}, slimRefused("bundle.txt has two " + f[0] + " lines")
-		}
-		seen[f[0]] = true
-		switch {
-		case f[0] == "deb" && len(f) == 4:
-			rec.debs = append(rec.debs, bundleDeb{f[1], f[2], f[3]})
-		case len(f) != 2:
-			return bundleRecord{}, slimRefused("a line of bundle.txt that isn't one: " + strconv.Quote(sc.Text()))
-		case f[0] == "key":
-			rec.key = f[1]
-		case f[0] == "package-version":
-			rec.PackageVersion = f[1]
-		case f[0] == "release":
-			rec.release = f[1]
-		case f[0] == "arch":
-			rec.Arch = f[1]
-		case f[0] == "snapshot":
-			rec.Snapshot = f[1]
-		case f[0] == "busybox-static":
-			rec.Busybox = f[1]
-		default:
-			return bundleRecord{}, slimRefused("bundle.txt has " + strconv.Quote(f[0]))
-		}
+// checkBundle reads a bundle's record (kernel.ParseRecord) and checks it:
+// made from the snapshot pinned, for the build VM's architecture, with the
+// key devvm works out from its own copies of the recipe's files, and of
+// .deb files that base's packages hold, the kernel's image, modules and
+// headers at its package version and busybox-static at its version among
+// them.
+func (s *slimTake) checkBundle(data []byte) (kernel.Record, error) {
+	rec, err := kernel.ParseRecord(data)
+	if re, ok := errors.AsType[*kernel.RecordError](err); ok {
+		return kernel.Record{}, slimRefused("bundle.txt: " + re.Why)
+	} else if err != nil {
+		return kernel.Record{}, err
 	}
-	if err := sc.Err(); err != nil {
-		return bundleRecord{}, slimRefused("bundle.txt: " + err.Error())
-	}
-	m := kernelRelease.FindStringSubmatch(rec.release)
 	switch {
-	case m == nil:
-		return bundleRecord{}, slimRefused("the bundle's release isn't a kernel's: " + strconv.Quote(rec.release))
-	case !strings.HasPrefix(rec.PackageVersion, m[1]+"."):
-		return bundleRecord{}, slimRefused("the kernel's package version " + rec.PackageVersion + " isn't release " + rec.release + "'s")
 	case rec.Arch != s.arch:
-		return bundleRecord{}, slimRefused("the bundle is for " + rec.Arch + ", not " + s.arch)
+		return kernel.Record{}, slimRefused("the bundle is for " + rec.Arch + ", not " + s.arch)
 	case rec.Snapshot != s.snapshot:
-		return bundleRecord{}, slimRefused("the bundle is from the snapshot " + rec.Snapshot + ", not " + s.snapshot)
+		return kernel.Record{}, slimRefused("the bundle is from the snapshot " + rec.Snapshot + ", not " + s.snapshot)
 	}
 	b, err := image.NewBundle(s.assets, rec.PackageVersion, rec.Arch, rec.Snapshot, rec.Busybox)
 	if err != nil {
-		return bundleRecord{}, err
+		return kernel.Record{}, err
+	}
+	if b.Key() != rec.Key {
+		return kernel.Record{}, slimRefused("the bundle's key is " + rec.Key + ", not " + b.Key())
 	}
 	rec.Bundle = b
-	if b.Key() != rec.key {
-		return bundleRecord{}, slimRefused("the bundle's key is " + rec.key + ", not " + b.Key())
-	}
-	return rec, s.checkDebs(rec, m[1])
+	return rec, s.checkDebs(rec)
 }
 
 // checkDebs checks that each of rec's .deb files is one of base's
 // packages, by name, version and SHA-256, and that the kernel's are there
-// at its package version, abi's headers too, and busybox-static at its.
-func (s *slimTake) checkDebs(rec bundleRecord, abi string) error {
+// at its package version, its ABI's headers too, and busybox-static at
+// its.
+func (s *slimTake) checkDebs(rec kernel.Record) error {
 	set := s.packages()
-	for _, d := range rec.debs {
+	for _, d := range rec.Debs {
 		if !slices.ContainsFunc(set.Packages, func(p state.Package) bool {
-			return p.Name == d.name && p.Version == d.version && p.SHA256 == d.sum
+			return p.Name == d.Name && p.Version == d.Version && p.SHA256 == d.Sum
 		}) {
-			return slimRefused("the bundle's " + d.name + " " + d.version + " isn't one of base's packages")
+			return slimRefused("the bundle's " + d.Name + " " + d.Version + " isn't one of base's packages")
 		}
 	}
 	for name, version := range map[string]string{
-		"linux-image-unsigned-" + rec.release: rec.PackageVersion, "linux-modules-" + rec.release: rec.PackageVersion,
-		"linux-headers-" + rec.release: rec.PackageVersion, "linux-headers-" + abi: rec.PackageVersion,
+		"linux-image-unsigned-" + rec.Release: rec.PackageVersion, "linux-modules-" + rec.Release: rec.PackageVersion,
+		"linux-headers-" + rec.Release: rec.PackageVersion, "linux-headers-" + rec.ABI(): rec.PackageVersion,
 		"busybox-static": rec.Busybox,
 	} {
-		if !slices.ContainsFunc(rec.debs, func(d bundleDeb) bool { return d.name == name && d.version == version }) {
+		if !slices.ContainsFunc(rec.Debs, func(d kernel.Deb) bool { return d.Name == name && d.Version == version }) {
 			return slimRefused("the bundle wasn't made of " + name + " " + version)
 		}
 	}
@@ -323,7 +268,7 @@ func (s *slimTake) checkDebs(rec bundleRecord, abi string) error {
 // keep moves the checked files from dir into place, each read-only: the
 // root and the template into the image's folder, and the bundle, unless
 // it's kept already, into its own.
-func (s *slimTake) keep(dir string, rec bundleRecord) (backend.SlimFiles, error) {
+func (s *slimTake) keep(dir string, rec kernel.Record) (backend.SlimFiles, error) {
 	bdir := filepath.Join(dir, "bundle")
 	if err := os.Mkdir(bdir, 0o700); err != nil {
 		return backend.SlimFiles{}, err
@@ -336,7 +281,7 @@ func (s *slimTake) keep(dir string, rec bundleRecord) (backend.SlimFiles, error)
 	if err := os.MkdirAll(s.dirs.Kernels(), 0o700); err != nil {
 		return backend.SlimFiles{}, err
 	}
-	kept := s.dirs.Kernel(rec.Key())
+	kept := s.dirs.Kernel(rec.Key)
 	// One kept already, whole, as its folder is renamed into place, stays
 	// when it's this build's bytes: the same key must be the same bundle,
 	// and one that isn't, or that lacks a file, is refused rather than
@@ -367,7 +312,7 @@ func (s *slimTake) keep(dir string, rec bundleRecord) (backend.SlimFiles, error)
 			return backend.SlimFiles{}, err
 		}
 	}
-	s.bundle = rec.Key()
+	s.bundle = rec.Key
 	return files, nil
 }
 

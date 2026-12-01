@@ -852,6 +852,50 @@ other = "{{.vm}} didn't start, because the first 1024 bytes of its disk aren't z
 description = "console is the VM's console log, where its boot says why it stopped"
 other = "{{.vm}} didn't boot. Its console log, {{.console}}, says why."
 
+[starting_dkms]
+description = "what is a VM's name"
+other = "starting {{.what}} and building its DKMS modules for its new kernel"
+
+[kernel_moving]
+description = "version is the kernel's package version, or its bundle's key"
+other = "Moving {{.vm}} to kernel {{.version}}."
+
+[kernel_modules_moving]
+description = "version is the kernel's package version, or its bundle's key"
+other = "Moving {{.vm}} to another set of kernel {{.version}}'s modules."
+
+[kernel_move]
+description = "from and version are the kernels' package versions, or their bundles' keys"
+other = "{{.vm}} has DKMS modules, which are built again for kernel {{.version}} as it starts, and may fail to build. Move it from kernel {{.from}} to {{.version}} now?"
+
+[kernel_modules_move]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}} has DKMS modules, which are built again for another set of kernel {{.version}}'s modules as it starts, and may fail to build. Move it now?"
+
+[kernel_retry]
+description = "from and version are the kernels' package versions, or their bundles' keys"
+other = "{{.vm}} didn't boot kernel {{.version}} at an earlier start, and booted kernel {{.from}} instead. Try {{.version}} again?"
+
+[kernel_move_refused]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}} stays on its kernel, because devvm asks before it moves it to kernel {{.version}}, and asks only in a terminal. Run devvm in one."
+
+[kernel_kept]
+description = "from and version are the kernels' package versions, or their bundles' keys"
+other = "{{.vm}} stays on kernel {{.from}}, without the fixes in kernel {{.version}}. Run devvm in a terminal and answer yes to move it."
+
+[kernel_fell_back]
+description = "from and version are the kernels' package versions, or their bundles' keys"
+other = "{{.vm}} didn't boot kernel {{.version}}, so devvm starts it on kernel {{.from}} again. Its next start asks before it tries {{.version}} again."
+
+[kernel_dkms_failed]
+description = "modules are the DKMS modules that weren't built, by name and version; version is the kernel's package version, or its bundle's key"
+other = "{{.vm}}'s DKMS modules {{.modules}} aren't built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
+
+[kernel_dkms_failed_unnamed]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}}'s DKMS modules aren't all built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
+
 [interrupted_image]
 other = "interrupted: deleting the unfinished image {{.vm}}"
 

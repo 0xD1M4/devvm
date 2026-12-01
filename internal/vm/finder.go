@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/project"
@@ -55,6 +56,9 @@ type target struct {
 	// (Env.agentSocket): the one it runs with, which a start sets
 	// (starter.bringUp); "" for none.
 	agent string
+	// kernel is the kernel a slim VM's start boots, which its launch
+	// chose (kernels.move); zero for any other start.
+	kernel kernel.Move
 }
 
 // need is what a command needs of the VM it acts on. The zero need is
