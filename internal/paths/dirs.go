@@ -177,6 +177,10 @@ func (d Dirs) KernelFile(key, name string) string {
 // hashes it, as a new kernel builds no image again.
 func (d Dirs) KernelPin() string { return filepath.Join(d.Images(), "kernel.json") }
 
+// KernelPinLock is held by the devvm changing the current kernel, which
+// reads KernelPin again under it before it writes it whole.
+func (d Dirs) KernelPinLock() string { return filepath.Join(d.ImageLocks(), "kernel") }
+
 // KernelCheck is the daily check's record of the newest kernel Ubuntu's
 // archive has for slim VMs.
 func (d Dirs) KernelCheck() string { return filepath.Join(d.Images(), "kernel-check.json") }

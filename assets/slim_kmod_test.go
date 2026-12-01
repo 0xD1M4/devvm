@@ -15,12 +15,14 @@ import (
 func kmodHarness(t *testing.T) *slimHarness {
 	t.Helper()
 	h := newSlimHarness(t)
-	h.lend(t, "rm", "mv", "mkdir", "mktemp")
+	h.lend(t, "rm", "mv", "mkdir", "mktemp", "chmod")
 	rel := modsRelease
 	h.fake(t, "uname", "echo "+rel)
 	h.fake(t, "dkms", `case $1 in
-status) [ ! -f "$T/dkms.status.rc" ] || { echo "dkms: broken" >&2; exit 1; }; [ ! -f "$T/dkms.status" ] || /bin/cat "$T/dkms.status" ;;
-autoinstall) [ ! -f "$T/dkms.rc" ] || exit "$(/bin/cat "$T/dkms.rc")" ;;
+status) [ ! -f "$T/dkms.status.rc" ] || { echo "dkms: broken" >&2; exit 1; }
+  [ ! -f "$T/dkms.status.after" ] || [ ! -f "$T/autoinstalled" ] || exit 1
+  [ ! -f "$T/dkms.status" ] || /bin/cat "$T/dkms.status" ;;
+autoinstall) : > "$T/autoinstalled"; [ ! -f "$T/dkms.rc" ] || exit "$(/bin/cat "$T/dkms.rc")" ;;
 esac`)
 	h.fake(t, "apt-get", `echo "http_proxy=$http_proxy" > "$T/apt.env"
 for a; do case $a in Dir::Etc::SourceList=*) /bin/cp "${a#*=}" "$T/sources" ;; esac; done
@@ -34,6 +36,7 @@ case " $* " in *" install "*) /bin/mkdir -p "$R/usr/src/linux-headers-`+rel+`" &
 	mods := "usr/lib/modules/" + rel
 	h.put(t, mods+"/.devvm-kmod-new", "")
 	h.put(t, mods+"/devvm/snapshot", "20261128T000000Z\n")
+	h.put(t, mods+"/devvm/key", modsKey+"-full\n")
 	must(t, os.Symlink(filepath.Join(h.root, "usr/src/linux-headers-"+rel), filepath.Join(h.root, mods, "build")))
 	h.put(t, "etc/os-release", "NAME=\"Ubuntu\"\nVERSION_CODENAME=resolute\nID=ubuntu\n")
 	h.put(t, "mnt/lima-cidata/etc_environment", "#LIMA-START\nhttp_proxy=http://devvm:pw@192.168.5.2:3128\nEVIL=1\n#LIMA-END\n")
@@ -65,6 +68,9 @@ func TestDevvmKmod(t *testing.T) {
 	} {
 		h := kmodHarness(t)
 		tc.change(h)
+		// An earlier kernel's report, which a build that runs replaces and
+		// a folder with no DKMS modules takes out.
+		h.put(t, "var/lib/devvm/kmod-failed", "old/1.0, 6.0.0-1-generic, aarch64: added\n")
 		out, ok := h.run(t, slimBash(t), "devvm-kmod")
 		calls := strings.Join(h.calls(t), "\n")
 		installed := strings.Contains(calls, " install ")
@@ -79,8 +85,10 @@ func TestDevvmKmod(t *testing.T) {
 				t.Errorf("%s: apt's sources:\n%s\nits proxy: %s", name, b, env)
 			}
 		}
-		if h.read(t, mods+"/.devvm-kmod-new") != "" || fileExists(filepath.Join(h.root, mods, ".devvm-kmod-new")) || h.read(t, "var/lib/devvm/kmod-failed") != "" {
-			t.Errorf("%s: the mark stayed, or a failure was recorded:\n%s", name, out)
+		// With no new folder, devvm-kmod leaves everything as it was.
+		wantFailed := map[bool]string{true: "", false: "old/1.0, 6.0.0-1-generic, aarch64: added\n"}[name != "no new modules folder"]
+		if h.read(t, mods+"/.devvm-kmod-new") != "" || fileExists(filepath.Join(h.root, mods, ".devvm-kmod-new")) || h.read(t, "var/lib/devvm/kmod-failed") != wantFailed {
+			t.Errorf("%s: the mark stayed, or the report is %q:\n%s", name, h.read(t, "var/lib/devvm/kmod-failed"), out)
 		}
 	}
 }
@@ -98,13 +106,33 @@ func TestDevvmKmodFailures(t *testing.T) {
 			h.put(t, "../dkms.rc", "1")
 			must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status"), []byte("hello/1.0, "+modsRelease+", aarch64: installed\nzfs/2.3, "+modsRelease+", aarch64: built\nzfs/2.3, 6.0.0-1-generic, aarch64: installed\n"), 0o600))
 		}, []string{"zfs/2.3, " + modsRelease + ", aarch64: built", "dkms autoinstall failed"}},
+		// A build that failed leaves no line for this kernel at all.
+		"a build that left no line": {func(h *slimHarness) {
+			h.put(t, "../dkms.rc", "11")
+			must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status"), []byte("hello/1.0, "+modsRelease+", aarch64: installed\nonce/1.0, 6.0.0-1-generic, aarch64: installed\nonce/1.0, 6.0.0-2-generic, aarch64: installed\n"), 0o600))
+		}, []string{"once/1.0, " + modsRelease + ": not built\n", "dkms autoinstall failed"}},
+		// dkms autoinstall that ends well with a module it didn't build.
+		"a module missing after a build that ended well": {func(h *slimHarness) {
+			must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status"), []byte("hello/1.0, "+modsRelease+", aarch64: installed\nonce/1.0: added\n"), 0o600))
+		}, []string{"once/1.0, " + modsRelease + ": not built\n"}},
 		"no archive":          {func(h *slimHarness) { h.put(t, "../apt.rc", "100") }, []string{"can't install linux-headers-" + modsRelease}},
 		"DKMS's list failing": {func(h *slimHarness) { h.put(t, "../dkms.status.rc", "1") }, []string{"dkms status failed: dkms: broken"}},
+		// A build that ended well, then a list that fails: what's installed
+		// is unknown, so it isn't taken as everything.
+		"DKMS's list failing after the build": {func(h *slimHarness) { h.put(t, "../dkms.status.after", "") }, []string{"dkms status failed after the build"}},
 	} {
 		h := kmodHarness(t)
 		tc.change(h)
 		out, ok := h.run(t, slimBash(t), "devvm-kmod")
 		failed := h.read(t, "var/lib/devvm/kmod-failed")
+		// devvm reads it as the VM's user, not root.
+		if fi, err := os.Stat(filepath.Join(h.root, "var/lib/devvm/kmod-failed")); err != nil || fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: kmod-failed's mode: %v, %v", name, fi, err)
+		}
+		// The modules image it's for, first, as devvm names only that one's.
+		if !strings.HasPrefix(failed, "devvm-kmod: for "+modsKey+"-full\n") {
+			t.Errorf("%s: kmod-failed doesn't start with its image's key:\n%s", name, failed)
+		}
 		for _, s := range tc.says {
 			if !ok || !strings.Contains(failed, s) || strings.Contains(failed, "6.0.0-1") || strings.Contains(failed, "hello") {
 				t.Errorf("%s: ok %v, kmod-failed lacks %q:\n%s\n%s", name, ok, s, failed, out)

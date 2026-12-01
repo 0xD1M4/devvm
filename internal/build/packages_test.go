@@ -157,6 +157,145 @@ func givenEntries(t *testing.T, debs ...deb) []tarEntry {
 // cache under its SHA-256, the set under base's key, the mirror from
 // config.toml sent first. A later build of the same key replays the set:
 // the files from the cache, apt's entries naming them, nothing taken back.
+// An archive's list gives each wanted package's signed entry and each
+// package's newest version, and is refused when it isn't there or a line
+// runs over the cap; a package file is kept only with the SHA-256 asked
+// for.
+func TestReadArchiveListAndKeep(t *testing.T) {
+	dir := t.TempDir()
+	sum := strings.Repeat("a", 64)
+	list := filepath.Join(dir, "Packages")
+	write(t, list, "Package: a\nVersion: 1.0\nSHA256: "+sum+"\n\nPackage: a\nVersion: 1.2\n\nPackage: a\nVersion: 1.1\n")
+	l, err := readArchiveList(list, map[string]int64{sum: 1})
+	if err != nil || l.entries[sum] == "" || l.newest["a"] != "1.2" {
+		t.Errorf("the list: %+v, %v", l, err)
+	}
+	if _, err := readArchiveList(filepath.Join(dir, "none"), nil); err == nil {
+		t.Error("a list that isn't there")
+	}
+	write(t, list, "Package: a\n"+strings.Repeat("x", maxArchiveLine+1)+"\n")
+	if _, err := readArchiveList(list, nil); err == nil {
+		t.Error("a line over the cap")
+	}
+	// A package file whose content has another SHA-256 is refused.
+	tk := &taken{dir: dir}
+	if _, err := tk.keep(strings.NewReader("deb"), sum); err == nil {
+		t.Error("a package of another SHA-256")
+	}
+	body := sha256.Sum256([]byte("deb"))
+	if n, err := tk.keep(strings.NewReader("deb"), hex.EncodeToString(body[:])); err != nil || n != 3 {
+		t.Errorf("a package: %d, %v", n, err)
+	}
+}
+
+// realPackages is three entries of Ubuntu's own lists, as they are: hello
+// and zstd from resolute's main for arm64, and pikchr-cli from noble's
+// universe for amd64, whose X-Cargo-Built-Using is an empty field and a
+// continuation line.
+const realPackages = `Package: hello
+Priority: optional
+Section: devel
+Installed-Size: 144
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: arm64
+Version: 2.10-5build1
+Replaces: hello-debhelper (<< 2.9), hello-traditional
+Depends: libc6 (>= 2.38)
+Conflicts: hello-traditional
+Breaks: hello-debhelper (<< 2.9)
+Filename: pool/main/h/hello/hello_2.10-5build1_arm64.deb
+Size: 25642
+MD5sum: 5276dae3e036e157ee255991777013e1
+SHA1: fe49cfda19fd8ba8eafa6656d51465b4581da8f6
+SHA256: 8ab9e5cf329e88413dd502edd5e0907550132470ecb926d500d0d23a30c735d8
+SHA512: 2a2f73154daa2cf5f6e39e4665dc47122b9a6f7c0c70181b3ca6674485b40a0f43c2aed3fd2b620b964e4b119163ec3279f9f5399a8ebce24f644e5a3caac20a
+Homepage: https://www.gnu.org/software/hello/
+Description: example package based on GNU hello
+Description-md5: c4a4aec43084cfb4a44c959b27e3a6d6
+Original-Maintainer: Santiago Vila <sanvila@debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: zstd
+Source: libzstd
+Priority: optional
+Section: utils
+Installed-Size: 1728
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: arm64
+Version: 1.5.7+dfsg-3
+Depends: libc6 (>= 2.38), libgcc-s1 (>= 3.3.1), liblz4-1 (>= 1.8.0), liblzma5 (>= 5.1.1alpha+20120614), libstdc++6 (>= 14), zlib1g (>= 1:1.1.4)
+Filename: pool/main/libz/libzstd/zstd_1.5.7+dfsg-3_arm64.deb
+Size: 596442
+MD5sum: e84c9c283da072313b34b3b7b59d79d9
+SHA1: f0bac0b2f0227c274efeb0d533f5a7a4e2a54046
+SHA256: 6b52d6d48ca352454b70178c21e0d3fb3c2f5c35c7e404aa4efff1914dfb361a
+SHA512: fd1d4dd1c04e33c4777f21a7389ce8733b6c143e6263c071d690416aecba0e059ae5126b3c3b6ba1a1cac11a0d153babcf62e95a72b2c1b060da5ec48040904c
+Homepage: https://github.com/facebook/zstd
+Description: fast lossless compression algorithm -- CLI tool
+Description-md5: d2e4d40bb07cc70b5a32d3b4a9b5f53d
+Original-Maintainer: RPM packaging team <team+pkg-rpm@tracker.debian.org>
+Multi-Arch: foreign
+Commands: zstd
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: pikchr-cli
+Architecture: amd64
+Version: 0.1.2+0.1.3-4
+Built-Using: rustc (= 1.75.0+dfsg0ubuntu1-0ubuntu1)
+Multi-Arch: allowed
+Priority: optional
+Section: universe/graphics
+Source: rust-pikchr (0.1.3-4)
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Original-Maintainer: Jonas Smedegaard <dr@jones.dk>
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Installed-Size: 972
+Depends: libc6 (>= 2.38), libgcc-s1 (>= 4.2)
+Filename: pool/universe/r/rust-pikchr/pikchr-cli_0.1.2+0.1.3-4_amd64.deb
+Size: 359642
+MD5sum: d1a980c113c39d6c3b2408e0b6d44eda
+SHA1: 8a50147f8ad4c6789022763a90c2eca301f41b63
+SHA256: ce9be539931f757eb3c14667ead38f12fe9b4c18cfe20f16e974b063033d4516
+SHA512: dec66c52b034fdcac7e86ccc9bf5254096a573d423d47eb3e5650a3621e87d94ac892d6b7d38855f5da6f29672f53fdfb699f32f66fcefc1e70335b554f48af0
+Homepage: https://github.com/kinnison/pikchr
+Description: PIC-like diagramming language to SVG converter - CLI tool
+X-Cargo-Built-Using:
+ rust-libc (= 0.2.152-1), rustc (= 1.75.0+dfsg0ubuntu1-0ubuntu1),
+Description-md5: 64f808ea15aa332e67c6592ba935dd53
+
+`
+
+// Ubuntu's own lists read as they are, for legacy base's recording as
+// much as a slim base's: each entry whole, its continuation lines
+// included, and each package's version, whether a blank line or two ends
+// an entry. (The shared reader went over every entry of resolute's and
+// resolute-updates' main for arm64 and noble's main for arm64 and
+// universe for amd64, some 82,000 of them, and refused none.)
+func TestReadArchiveListReal(t *testing.T) {
+	list := filepath.Join(t.TempDir(), "Packages")
+	write(t, list, strings.Replace(realPackages, "\n\nPackage: zstd", "\n\n\nPackage: zstd", 1))
+	const hello, zstd, pikchr = "8ab9e5cf329e88413dd502edd5e0907550132470ecb926d500d0d23a30c735d8",
+		"6b52d6d48ca352454b70178c21e0d3fb3c2f5c35c7e404aa4efff1914dfb361a", "ce9be539931f757eb3c14667ead38f12fe9b4c18cfe20f16e974b063033d4516"
+	l, err := readArchiveList(list, map[string]int64{hello: 25642, zstd: 596442, pikchr: 359642})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pkg, v := range map[string]string{"hello": "2.10-5build1", "zstd": "1.5.7+dfsg-3", "pikchr-cli": "0.1.2+0.1.3-4"} {
+		if l.newest[pkg] != v {
+			t.Errorf("%s: %q, want %q", pkg, l.newest[pkg], v)
+		}
+	}
+	if e := l.entries[pikchr]; !strings.HasPrefix(e, "Package: pikchr-cli\n") || !strings.Contains(e, "\n rust-libc (= 0.2.152-1), rustc") || !strings.HasSuffix(e, "Description-md5: 64f808ea15aa332e67c6592ba935dd53\n") {
+		t.Errorf("pikchr-cli's entry:\n%s", e)
+	}
+	if !strings.HasPrefix(l.entries[hello], "Package: hello\n") || !strings.HasPrefix(l.entries[zstd], "Package: zstd\n") {
+		t.Errorf("the entries: %q", l.entries)
+	}
+}
+
 func TestBasePackagesRecordThenReplay(t *testing.T) {
 	b, f := testEnv(t)
 	write(t, b.Dirs.ConfigFile(), "ubuntu-mirror = \"https://mirror.example/ubuntu\"\n")
@@ -509,14 +648,6 @@ func TestCheckNewest(t *testing.T) {
 		set := state.PackageSet{Packages: []state.Package{{Name: "git", Version: version, SHA256: "a"}, {Name: "vim", Version: "1.0", SHA256: "a"}}}
 		if got := msg.NamesOf(s.checkNewest(set)); got != want {
 			t.Errorf("%s: got %q, want %q", version, got, want)
-		}
-	}
-	for _, c := range []struct {
-		a, b string
-		want bool
-	}{{"1.0", "", true}, {"1.0_1", "", false}, {"1.1", "1.0", true}, {"1.0", "1.0", false}, {"1.0_1", "1.0", false}} {
-		if got := newer(c.a, c.b); got != c.want {
-			t.Errorf("newer(%q, %q) = %v", c.a, c.b, got)
 		}
 	}
 }

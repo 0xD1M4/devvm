@@ -35,6 +35,13 @@ cmp $IMAGES/kernel-check.json $WORK/check-before.json
 stub_calls
 ! stdout 'slim/build\.sh'
 
+# A check that hasn't read the archive for over a week says so.
+cp $WORK/stale.json $IMAGES/kernel-check.json
+ttyin -stdin $WORK/exit
+exec devvm
+stderr '^devvm: kernel_check_stale date=2026-01-01$'
+cp $WORK/check-before.json $IMAGES/kernel-check.json
+
 # devvm update builds the kernel of a newer snapshot, on its own, and
 # makes it current.
 cp $STUB_DIR/packages-20261201T000000Z.tar $STUB_DIR/packages-out.tar
@@ -74,3 +81,5 @@ exec devvm
 
 -- exit --
 exit
+-- stale.json --
+{"newest": "7.0.0-45.45", "checked": "2026-01-01T00:00:00Z", "tried": "2026-02-01T00:00:00Z"}

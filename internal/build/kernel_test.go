@@ -115,6 +115,115 @@ func TestKernelBuild(t *testing.T) {
 	}
 }
 
+// FullSet builds a kept bundle's full set from the bundle's own snapshot
+// when it lacks one, and only then: a full set kept already is checked,
+// not built again, and one whose disk head isn't zeroes is refused. A
+// bundle with no record has nothing to build it from.
+func TestFullSet(t *testing.T) {
+	st := newSlimTest(t)
+	files, err := st.s.Bundle(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.f.SlimOut = buildtest.BundleOut(files)
+	key, err := Builds{st.b}.Kernel(t.Context(), st.s.At, false)
+	if err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if err := (Builds{st.b}).FullSet(t.Context(), "0123456789ab"); err == nil {
+		t.Error("a bundle with no record")
+	}
+	full, err := st.s.Bundle(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.f.SlimOut = buildtest.BundleOut(full)
+	if err := (Builds{st.b}).FullSet(t.Context(), key); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if n := len(bundleSpecs(st.f)); n != 2 {
+		t.Errorf("%d bundle builds, want 2", n)
+	}
+	if err := (Builds{st.b}).FullSet(t.Context(), key); err != nil || len(bundleSpecs(st.f)) != 2 {
+		t.Errorf("a kept full set: %v, %d builds", msg.NamesOf(err), len(bundleSpecs(st.f)))
+	}
+	path := st.b.Dirs.KernelFile(key, paths.KernelFullFile)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0) //nolint:gosec // G304: the test's own data folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("not zero"), 0); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	// Damaged: named, for the user to delete, and devvm update's check
+	// finds it too. Deleted: built again.
+	if err := (Builds{st.b}).FullSet(t.Context(), key); msg.IDOf(err) != "kernel_full_set_damaged" || !strings.Contains(msg.NamesOf(err), "file="+path+" ") {
+		t.Errorf("a full set whose head isn't zeroes: %v", msg.NamesOf(err))
+	}
+	if err := kernel.Sound(st.b.Dirs, key, runtime.GOARCH); err == nil {
+		t.Error("Sound passed a damaged full set")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Builds{st.b}).FullSet(t.Context(), key); err != nil || len(bundleSpecs(st.f)) != 3 {
+		t.Errorf("a deleted full set: %v, %d builds", msg.NamesOf(err), len(bundleSpecs(st.f)))
+	}
+	if err := kernel.Sound(st.b.Dirs, key, runtime.GOARCH); err != nil {
+		t.Errorf("the full set built again isn't sound: %v", err)
+	}
+}
+
+// A bundle whose key this devvm's recipe no longer gives, as an upgrade
+// changed a bundle file, gets no full set: its build would give another
+// bundle, so FullSet says so before it builds anything.
+func TestFullSetUnbuildable(t *testing.T) {
+	st := newSlimTest(t)
+	files, err := st.s.Bundle(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.f.SlimOut = buildtest.BundleOut(files)
+	key, err := Builds{st.b}.Kernel(t.Context(), st.s.At, false)
+	if err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	// The bundle as an older devvm kept it: under another key.
+	const old = "0123456789ab"
+	if err := os.Rename(st.b.Dirs.Kernel(key), st.b.Dirs.Kernel(old)); err != nil {
+		t.Fatal(err)
+	}
+	rec := st.b.Dirs.KernelFile(old, paths.KernelRecordFile)
+	data, err := os.ReadFile(rec) //nolint:gosec // G304: the test's own data folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(rec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rec, []byte(strings.Replace(string(data), "key "+key, "key "+old, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := len(bundleSpecs(st.f))
+	if ok, err := (Builds{st.b}).FullSetBuildable(old); ok || err != nil {
+		t.Errorf("FullSetBuildable: %v, %v", ok, err)
+	}
+	if ok, err := (Builds{st.b}).FullSetBuildable(key + "x"); ok || err == nil {
+		t.Errorf("FullSetBuildable of a bundle with no record: %v, %v", ok, err)
+	}
+	err = (Builds{st.b}).FullSet(t.Context(), old)
+	if msg.IDOf(err) != "kernel_full_set_unbuildable" {
+		t.Errorf("got %v", msg.NamesOf(err))
+	}
+	if got := len(bundleSpecs(st.f)); got != n {
+		t.Errorf("built %d bundles", got-n)
+	}
+}
+
 // A bundle's build alone stops before anything is built when the
 // snapshot doesn't pin, or the build fails, keeping no bundle and no
 // packages; one whose build VM a build that didn't finish left is

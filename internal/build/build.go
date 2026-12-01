@@ -593,7 +593,7 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 		return err
 	}
 	if bundle != "" {
-		if err := firstKernel(b.Dirs, bundle, in.snapshot); err != nil {
+		if err := b.firstKernel(ctx, bundle, in.snapshot); err != nil {
 			return err
 		}
 	}
@@ -647,13 +647,30 @@ func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name imag
 // firstKernel makes bundle, a slim base's new kernel bundle from the
 // snapshot at snapshot, the current one (state.KernelPin) when none is: a
 // newer one is devvm update's to make current, so a base built since
-// doesn't take VMs back to its own.
-func firstKernel(d paths.Dirs, bundle, snapshot string) error {
-	_, err := state.ReadKernelPin(d)
+// doesn't take VMs back to its own. It reads the pin under its lock, as
+// devvm update writes it.
+func (b Builds) firstKernel(ctx context.Context, bundle, snapshot string) error {
+	unlock, err := b.LockKernelPin(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = state.ReadKernelPin(b.Dirs)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return state.WriteKernelPin(d, state.KernelPin{Current: bundle, Snapshot: snapshot, Made: time.Now().UTC().Truncate(time.Second)})
+	return state.WriteKernelPin(b.Dirs, state.KernelPin{Current: bundle, Snapshot: snapshot, Made: time.Now().UTC().Truncate(time.Second)})
+}
+
+// LockKernelPin holds the lock of the current kernel (state.KernelPin),
+// under which a devvm reads it again before it changes it, so two devvms
+// never make an older kernel current over a newer one. Nothing else is
+// locked under it.
+func (b Builds) LockKernelPin(ctx context.Context) (unlock func(), err error) {
+	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
+		return nil, err
+	}
+	return platform.LockFile(ctx, b.Dirs.KernelPinLock(), msg.Waiting(b.Status, msg.KernelPinWaiting()))
 }
 
 // sayFitted says what base got when the backend fitted it to the host

@@ -64,7 +64,7 @@ func liveArchive(t *testing.T, dir string, k ubuntutest.Key, date time.Time, lis
 // key.
 func kernelFinder(t *testing.T, k ubuntutest.Key) *Finder {
 	t.Helper()
-	return &Finder{Arch: "arm64", Assets: keyFS(k.Keyring), Client: NewClient(), Now: time.Now}
+	return &Finder{Arch: "arm64", Assets: keyFS(k.Keyring), Client: NewClient(), Now: func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) }}
 }
 
 // The daily check finds the newest kernel linux-image-generic depends on

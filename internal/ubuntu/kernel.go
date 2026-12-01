@@ -1,7 +1,6 @@
 package ubuntu
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -42,6 +41,10 @@ const (
 	listMax   = 512 << 20
 )
 
+// staleAfter is how old a pocket with updates may be before the check
+// refuses it: Ubuntu signs them at least daily.
+const staleAfter = 7 * 24 * time.Hour
+
 // ErrNoKernel is an archive whose lists name no kernel linux-image-generic
 // depends on.
 var ErrNoKernel = errors.New("the archive names no kernel for linux-image-generic")
@@ -54,10 +57,12 @@ var dependsKernel = regexp.MustCompile(`^linux-image-([0-9]+\.[0-9]+\.[0-9]+-[0-
 // archive ("" for ArchiveURL's), as its pockets with updates have it: the
 // package version of the kernel that linux-image-generic depends on
 // (linux-image-unsigned-<abi>-generic's, as a kernel bundle records it).
-// A pocket whose InRelease is dated before notBefore, such as a mirror
-// that stopped updating, is skipped, so it can't take the check back to
-// an older kernel. An InRelease that isn't Ubuntu's, or a list whose
-// SHA-256 isn't the one it gives, fails it.
+// A pocket whose InRelease is dated before notBefore is skipped, so it
+// can't take the check back to an older kernel, and one dated over a week
+// ago (staleAfter), such as a mirror that stopped updating or a network
+// replaying an old file, which Ubuntu's InRelease files have no
+// Valid-Until against, fails it. An InRelease that isn't Ubuntu's, or a
+// list whose SHA-256 isn't the one it gives, fails it too.
 func (f *Finder) Kernel(ctx context.Context, archive string, notBefore time.Time) (string, error) {
 	base := strings.TrimRight(archive, "/")
 	if base == "" {
@@ -71,9 +76,7 @@ func (f *Finder) Kernel(ctx context.Context, archive string, notBefore time.Time
 		} else if err != nil {
 			return "", err
 		}
-		if newest == "" {
-			newest = v
-		} else if c, err := CompareVersions(v, newest); err == nil && c > 0 {
+		if Newer(v, newest) {
 			newest = v
 		}
 	}
@@ -97,6 +100,11 @@ func (f *Finder) suiteKernel(ctx context.Context, base, suite string, notBefore 
 		return "", err
 	case r.Suite != suite:
 		return "", errors.New(u + " is " + r.Suite + "'s InRelease")
+	case r.Date.Before(f.Now().Add(-staleAfter)):
+		// Ubuntu signs these pockets at least daily: an older one is a
+		// mirror or a network holding updates back, which fails the check
+		// rather than finding nothing newer.
+		return "", errors.New(u + " is dated " + r.Date.Format(time.DateOnly) + ", over a week ago")
 	case r.Date.Before(notBefore):
 		return "", ErrNoKernel
 	}
@@ -142,38 +150,20 @@ func newestKernel(gz []byte) (string, error) {
 	}
 	versions := map[string]string{} // package: its newest version
 	var generic, depends string
-	pkg, ver, dep := "", "", ""
-	end := func() {
-		if pkg == "" {
-			return
+	err = Entries(io.LimitReader(zr, listMax), 1<<20, 4<<20, func(_ string, f map[string]string) error {
+		pkg, ver := f["Package"], f["Version"]
+		if pkg == "" || !Newer(ver, versions[pkg]) {
+			return nil
 		}
-		if old, ok := versions[pkg]; !ok || newer(ver, old) {
-			versions[pkg] = ver
-			if pkg == "linux-image-generic" {
-				generic, depends = ver, dep
-			}
+		versions[pkg] = ver
+		if pkg == "linux-image-generic" {
+			generic, depends = ver, f["Depends"]
 		}
-		pkg, ver, dep = "", "", ""
-	}
-	sc := bufio.NewScanner(io.LimitReader(zr, listMax))
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		line := sc.Text()
-		switch {
-		case line == "":
-			end()
-		case strings.HasPrefix(line, "Package: "):
-			pkg = strings.TrimSpace(strings.TrimPrefix(line, "Package: "))
-		case strings.HasPrefix(line, "Version: "):
-			ver = strings.TrimSpace(strings.TrimPrefix(line, "Version: "))
-		case strings.HasPrefix(line, "Depends: ") && pkg == "linux-image-generic":
-			dep = strings.TrimPrefix(line, "Depends: ")
-		}
-	}
-	if err := sc.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return "", err
 	}
-	end()
 	if generic == "" {
 		return "", ErrNoKernel
 	}
@@ -189,11 +179,4 @@ func newestKernel(gz []byte) (string, error) {
 		}
 	}
 	return "", ErrNoKernel
-}
-
-// newer reports whether version a is newer than b, as dpkg orders them; a
-// version that can't be read isn't.
-func newer(a, b string) bool {
-	c, err := CompareVersions(a, b)
-	return err == nil && c > 0
 }

@@ -21,7 +21,8 @@ import (
 // built again from the old kernel's snapshot as it boots, and a module
 // that fails to build named; a VM without DKMS moved with no network; one
 // whose new kernel doesn't boot started on the one it had, and asked at
-// its next start; a switch to the full set of modules and back.
+// its next start; a move to a full set that can't be built kept on the
+// kernel it has; a switch to the full set of modules and back.
 
 // oldSnapshot is a snapshot of Ubuntu's archive a month or so before the
 // run's own, whose kernel is older than the live archive's.
@@ -116,6 +117,11 @@ func (sv kernelRun) layerKernel() {
 			}
 		}()
 		full := filepath.Join(s.Paths.Images, "kernels", sv.pin().Current, "modules-full.erofs")
+		// The image cache outlives a run, and with it the full set an
+		// earlier run built: this check builds its own.
+		if r, err := s.Run(Cmd{Args: []string{"rm", "-f", full}}); err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
 		res, err := sv.devvm(s.sb.work, "build", "e2ewg")
 		if err == nil || strings.Contains(res.Out, "layer_kernel") || !strings.Contains(res.Out, "image_layout_unbuilt") || Exists(full) {
 			return fmt.Errorf("WireGuard: %w\n%s", err, lastLines(res.Out, 10))
@@ -227,7 +233,8 @@ sudo modprobe e2ehello && sudo modprobe e2eonce`
 			return fmt.Errorf("its module doesn't load: %w: %s", err, r.Out)
 		}
 		if oldRel != newRel && !strings.Contains(res.Out, "kernel_dkms_failed modules=e2eonce/1.0") {
-			return fmt.Errorf("the module that doesn't build wasn't named\n%s", lastLines(res.Out, 20))
+			r, _ := s.InVM(vm, "echo '== kmod-failed'; sudo cat /var/lib/devvm/kmod-failed; echo '== dkms status'; time dkms status; echo '== devvm-kmod'; sudo journalctl -b -u devvm-kmod --no-pager | tail -30")
+			return fmt.Errorf("the module that doesn't build wasn't named\n%s\nin the VM:\n%s", lastLines(res.Out, 20), r.Out)
 		}
 		s.Note(fmt.Sprintf("slim: a move with a DKMS module, its rebuild included, in %s", took.Round(time.Second)))
 		return nil
@@ -310,18 +317,54 @@ func (sv kernelRun) fallBack(bigDir, big string) {
 			return errors.New("it didn't start on the kernel it had, or its failure wasn't recorded")
 		}
 		res, err = sv.relaunchStopped(bigDir)
-		if err != nil || !Matches(res.Out, `^devvm: kernel_move_refused version=`+broken+` vm=`) {
+		// The broken bundle is a copy, so it names the same kernel version.
+		if err != nil {
 			return fmt.Errorf("its next start: %w\n%s", err, lastLines(res.Out, 10))
+		}
+		if !Matches(res.Out, `^devvm: kernel_move_refused version=\S+ vm=`+regexp.QuoteMeta(big)+`$`) ||
+			!strings.Contains(readText(filepath.Join(s.Paths.VMDir(big), "vm.json")), `"failed": {`) {
+			return errors.New("its next start didn't refuse the kernel that failed:\n" + lastLines(res.Out, 10))
 		}
 		return nil
 	})
 }
 
-// fullSet: kernel-modules = "full" in config.toml moves big to its
+// fullSet: kernel-modules = "full" in config.toml, with the full set gone
+// and the snapshot service unreachable, keeps big on its subset with a
+// warning that says why, as offline; with it reachable, big moves to its
 // kernel's full set at its next start, where a module outside the subset
 // loads; "subset" moves it back.
 func (sv kernelRun) fullSet(bigDir, big string) {
 	s := sv.s
+	s.Check("slim: a move to a full set that can't be built keeps the VM on its kernel", func() error {
+		if big == "" || sv.bundle == "" {
+			return errNo
+		}
+		config := filepath.Join(filepath.Dir(s.Paths.Layers), "config.toml")
+		saved, _ := os.ReadFile(config)
+		defer func() { _ = os.WriteFile(config, saved, 0o600) }()
+		if err := os.WriteFile(config, append(append([]byte{}, saved...), []byte("\nkernel-modules = \"full\"\n")...), 0o600); err != nil {
+			return err
+		}
+		full := filepath.Join(s.Paths.Images, "kernels", sv.bundle, "modules-full.erofs")
+		if r, err := s.Run(Cmd{Args: []string{"rm", "-f", full}}); err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		if _, err := s.Devvm(bigDir, "stop"); err != nil {
+			return err
+		}
+		// Nothing listens on the discard port: the snapshot service is
+		// out of reach, as offline.
+		env := append(append([]string{}, sv.env...), "DEVVM_SNAPSHOT_URL=http://127.0.0.1:9")
+		res, err := s.Run(Cmd{Args: []string{s.sb.devvm}, Dir: bigDir, Stdin: "exit\n", Env: env})
+		if err != nil || !strings.Contains(res.Out, "kernel_full_set_failed_kept ") || s.Status(big) != "Running" {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		if r, _ := s.InVM(big, `cat "/usr/lib/modules/$(uname -r)/devvm/key"`); !strings.HasSuffix(strings.TrimSpace(r.Stdout), "-subset") {
+			return fmt.Errorf("on %q", r.Stdout)
+		}
+		return nil
+	})
 	s.Check("slim: kernel-modules = \"full\" moves a VM to the full set, and back", func() error {
 		if big == "" || sv.bundle == "" {
 			return errNo

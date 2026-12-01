@@ -51,13 +51,26 @@ func (k Known) Due(now time.Time) bool {
 	return k.Tried.IsZero() || now.Sub(k.Tried) >= CheckEvery || k.Tried.After(now)
 }
 
+// StaleAfter is how long the check can go without reading the archive
+// before a launch says so: a mirror or a network that holds the archive
+// back would otherwise hide every newer kernel without a word.
+const StaleAfter = 7 * 24 * time.Hour
+
+// Stale reports whether the check has tried, and failed, to read the
+// archive for over StaleAfter since it last did, or, when it never has,
+// since made, when the current bundle became current.
+func (k Known) Stale(made time.Time) bool {
+	from := k.Checked
+	if from.IsZero() {
+		from = made
+	}
+	return !from.IsZero() && !k.Tried.IsZero() && k.Tried.Sub(from) > StaleAfter
+}
+
 // Newer is the kernel k knows of that's newer than the current bundle's,
 // rec: "" for none.
 func (k Known) Newer(rec Record) string {
-	if k.Newest == "" {
-		return ""
-	}
-	if c, err := ubuntu.CompareVersions(k.Newest, rec.PackageVersion); err != nil || c <= 0 {
+	if k.Newest == "" || !ubuntu.Newer(k.Newest, rec.PackageVersion) {
 		return ""
 	}
 	return k.Newest
@@ -86,9 +99,11 @@ type Checker struct {
 
 // Refresh checks the archive, within checkTimeout, and records what it
 // found, with now as the try's time. A pocket older than the current
-// bundle's snapshot is passed over, so a stale mirror can't make a newer
-// kernel look older. A failed check, such as offline, keeps what was
-// known and returns its error. Nothing without a current bundle.
+// bundle's snapshot is passed over, so it can't make a newer kernel look
+// older, and when every one is, nothing was checked; one over a week old
+// fails the check (ubuntu.Finder.Kernel). A failed check, such as offline,
+// keeps what was known and returns its error. Nothing without a current
+// bundle.
 func (c Checker) Refresh(ctx context.Context, now time.Time) error {
 	rec, ok := Current(c.Dirs)
 	if !ok {
@@ -98,13 +113,16 @@ func (c Checker) Refresh(ctx context.Context, now time.Time) error {
 	defer cancel()
 	k := ReadKnown(c.Dirs)
 	k.Tried = now
-	since, _ := ubuntu.ParseSnapshotTime(rec.Snapshot)
+	since, err := ubuntu.ParseSnapshotTime(rec.Snapshot)
+	if err != nil {
+		return err
+	}
 	v, err := c.Finder.Kernel(ctx, c.Archive, since.Add(-24*time.Hour))
 	switch {
 	case err == nil:
 		k.Newest, k.Checked = v, now
 	case errors.Is(err, ubuntu.ErrNoKernel):
-		k.Checked = now
+		// Nothing read is no check: Checked stays as it was.
 		err = nil
 	}
 	data, merr := json.Marshal(k)

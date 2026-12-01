@@ -28,10 +28,46 @@ func TTYRun(s *S, dir, input string, args ...string) (Res, error) {
 // Python's pty on Linux, where script isn't always installed.
 func OnTTY(args ...string) []string {
 	if runtime.GOOS != "darwin" {
-		return append([]string{"python3", "-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))"}, args...)
+		return append([]string{"python3", "-c", ptyRun}, args...)
 	}
 	return append([]string{"script", "-q", "/dev/null"}, args...)
 }
+
+// ptyRun runs its arguments on a pty of their own and ends when they do,
+// with what they printed by then. pty.spawn would wait for the terminal's
+// end instead, which never comes after a start: Lima's hostagent stays in
+// the command's session with the terminal open as its /dev/tty.
+const ptyRun = `import os, pty, select, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+fds, st = [fd, 0], None
+while True:
+    if st is None:
+        done, s = os.waitpid(pid, os.WNOHANG)
+        if done:
+            st = s
+    r = select.select(fds, [], [], 0.1)[0]
+    if fd in r:
+        try:
+            b = os.read(fd, 65536)
+        except OSError:
+            b = b""
+        if not b:
+            break
+        os.write(1, b)
+    elif st is not None:
+        break
+    if 0 in r:
+        b = os.read(0, 65536)
+        if b:
+            os.write(fd, b)
+        else:
+            fds.remove(0)
+if st is None:
+    st = os.waitpid(pid, 0)[1]
+sys.exit(os.waitstatus_to_exitcode(st))
+`
 
 // typist is a terminal's input: its answer once the check's log, past
 // at, shows a question, then nothing for 3 s, then its end.

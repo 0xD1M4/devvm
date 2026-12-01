@@ -2,7 +2,6 @@ package build
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -510,7 +509,7 @@ func (s *signed) add(l archiveList, arch string, r ubuntu.Release) {
 		s.newest[arch] = map[string]newest{}
 	}
 	for name, v := range l.newest {
-		if newer(v, s.newest[arch][name].version) {
+		if ubuntu.Newer(v, s.newest[arch][name].version) {
 			s.newest[arch][name] = newest{v, r.Suite}
 		}
 	}
@@ -578,17 +577,6 @@ func (s *signed) checkNewest(set state.PackageSet) error {
 	return nil
 }
 
-// newer reports whether version a is newer than b, "" for none; never for
-// an a that isn't a version.
-func newer(a, b string) bool {
-	if b == "" {
-		_, err := ubuntu.CompareVersions(a, a)
-		return err == nil
-	}
-	c, err := ubuntu.CompareVersions(a, b)
-	return err == nil && c > 0
-}
-
 // stale is the refusal of r, an InRelease older than the cloud image
 // release: naming the mirror that served it, or Ubuntu's archive when
 // none is set.
@@ -616,46 +604,21 @@ func readArchiveList(name string, want map[string]int64) (archiveList, error) {
 		return archiveList{}, err
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, maxArchiveLine)
 	l := archiveList{entries: map[string]string{}, newest: map[string]string{}}
-	var entry strings.Builder
-	var match, pkg, version string
-	end := func() {
-		if match != "" && l.entries[match] == "" {
-			l.entries[match] = entry.String()
-		}
-		if pkg != "" && newer(version, l.newest[pkg]) {
-			l.newest[pkg] = version
-		}
-		entry.Reset()
-		match, pkg, version = "", "", ""
-	}
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.TrimSpace(line) == "" {
-			end()
-			continue
-		}
-		k, v, _ := strings.Cut(line, ": ")
-		switch v = strings.TrimSpace(v); k {
-		case "SHA256":
-			if _, ok := want[v]; ok {
-				match = v
+	err = ubuntu.Entries(f, maxArchiveLine, maxArchiveEntry, func(text string, fields map[string]string) error {
+		if sum := fields["SHA256"]; sum != "" && l.entries[sum] == "" {
+			if _, ok := want[sum]; ok {
+				l.entries[sum] = text
 			}
-		case "Package":
-			pkg = v
-		case "Version":
-			version = v
 		}
-		if entry.WriteString(line + "\n"); entry.Len() > maxArchiveEntry {
-			return archiveList{}, refused(filepath.Base(name) + " has an entry over " + strconv.Itoa(maxArchiveEntry>>20) + " MiB")
+		if pkg := fields["Package"]; pkg != "" && ubuntu.Newer(fields["Version"], l.newest[pkg]) {
+			l.newest[pkg] = fields["Version"]
 		}
-	}
-	if err := sc.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return archiveList{}, refused(filepath.Base(name) + ": " + err.Error())
 	}
-	end()
 	return l, nil
 }
 
@@ -736,20 +699,11 @@ func archiveEntry(p state.Package, signed map[string]string) (state.Package, err
 // its own ("Field: value") or a continuation (" value").
 func packageOf(entry string) (state.Package, error) {
 	p := state.Package{Entry: entry}
-	sc := bufio.NewScanner(strings.NewReader(entry))
-	sc.Buffer(nil, maxPackagesList)
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			continue
-		}
-		k, v, ok := strings.Cut(line, ": ")
-		if !ok {
-			k, ok = strings.CutSuffix(line, ":")
-		}
-		if !ok {
-			return state.Package{}, refused("not an entry's line: " + strconv.Quote(line))
-		}
+	fields, err := ubuntu.Fields(entry)
+	if err != nil {
+		return state.Package{}, refused(err.Error())
+	}
+	for k, v := range fields {
 		switch k {
 		case "Package":
 			p.Name = v

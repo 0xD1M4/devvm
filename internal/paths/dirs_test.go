@@ -104,6 +104,7 @@ func TestFiles(t *testing.T) {
 		{d.UbuntuImages(), "/d/images/ubuntu"},
 		{d.UbuntuImage("ab12"), "/d/images/ubuntu/ab12.img"},
 		{d.UbuntuImageLock(), "/d/images/locks/ubuntu-image"},
+		{d.KernelPinLock(), "/d/images/locks/kernel"},
 		{d.Packages(), "/d/packages"},
 		{d.PackageFile("ab12"), "/d/packages/ab12.deb"},
 		{d.PackageSets(), "/d/packages/sets"},

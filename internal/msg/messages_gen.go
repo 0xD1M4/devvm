@@ -748,6 +748,11 @@ func BuildSourcesUnreachable(script string, vm vmname.VM) M {
 	return M{id: "build_sources_unreachable", vals: []val{{"script", script}, {"vm", string(vm)}}}
 }
 
+// BuildingFullSet is [building_full_set]: "building the full set of kernel {{.version}}'s modules"
+func BuildingFullSet(version string) M {
+	return M{id: "building_full_set", vals: []val{{"version", version}}}
+}
+
 // BuildingImage is [building_image]: "building image {{.image}} ({{.key}})"
 func BuildingImage(image string, key string) M {
 	return M{id: "building_image", vals: []val{{"image", image}, {"key", key}}}
@@ -2708,14 +2713,39 @@ func Kept(vm vmname.VM) M {
 	return M{id: "kept", vals: []val{{"vm", string(vm)}}}
 }
 
-// KernelBuilding is [kernel_building]: "Building the kernel slim VMs boot, from Ubuntu's archive as it was at {{.time}}"
+// KernelBuildFailed is [kernel_build_failed]: "devvm couldn't build the kernel slim VMs move to: {{.reason}}. Each keeps the kernel it has. Run devvm update again once that's fixed."
+func KernelBuildFailed(reason string) M {
+	return M{id: "kernel_build_failed", vals: []val{{"reason", reason}}}
+}
+
+// KernelBuilding is [kernel_building]: "building the kernel slim VMs boot, from Ubuntu's archive as it was at {{.time}}"
 func KernelBuilding(time string) M {
 	return M{id: "kernel_building", vals: []val{{"time", time}}}
 }
 
-// KernelCurrent is [kernel_current]: "Kernel {{.version}} is current now: each slim VM on this machine moves to it at its next start, and one with DKMS modules asks first."
+// KernelBundleDamaged is [kernel_bundle_damaged]: "The current kernel bundle in {{.folder}} is damaged: {{.why}}. Delete the folder, then run devvm update again, which builds it again."
+func KernelBundleDamaged(folder string, why string) M {
+	return M{id: "kernel_bundle_damaged", vals: []val{{"folder", folder}, {"why", why}}}
+}
+
+// KernelCheckStale is [kernel_check_stale]: "devvm hasn't read Ubuntu's archive for a newer kernel since {{.date}}, so slim VMs may lack a newer kernel's fixes. Check this machine's network, and the ubuntu-mirror in config.toml if you set one."
+func KernelCheckStale(date string) M {
+	return M{id: "kernel_check_stale", vals: []val{{"date", date}}}
+}
+
+// KernelChecksFailed is [kernel_checks_failed]: "{{.vm}} booted kernel {{.version}} but failed devvm's checks on it, so once it's stopped, its next start boots kernel {{.from}} again, and asks before it tries {{.version}} again."
+func KernelChecksFailed(from string, version string, vm vmname.VM) M {
+	return M{id: "kernel_checks_failed", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelCurrent is [kernel_current]: "Every slim VM on this machine moves to kernel {{.version}} at its next start, and devvm asks first for one with DKMS modules."
 func KernelCurrent(version string) M {
 	return M{id: "kernel_current", vals: []val{{"version", version}}}
+}
+
+// KernelDamagedKept is [kernel_damaged_kept]: "{{.vm}} stays on kernel {{.from}}, because the bundle of kernel {{.version}} in {{.folder}} is damaged: {{.why}}. Delete the folder, then run devvm update, which builds it again."
+func KernelDamagedKept(folder string, from string, version string, vm vmname.VM, why string) M {
+	return M{id: "kernel_damaged_kept", vals: []val{{"folder", folder}, {"from", from}, {"version", version}, {"vm", string(vm)}, {"why", why}}}
 }
 
 // KernelDkmsFailed is [kernel_dkms_failed]: "{{.vm}}'s DKMS modules {{.modules}} aren't built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
@@ -2728,14 +2758,64 @@ func KernelDkmsFailedUnnamed(version string, vm vmname.VM) M {
 	return M{id: "kernel_dkms_failed_unnamed", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelFellBack is [kernel_fell_back]: "{{.vm}} didn't boot kernel {{.version}}, so devvm starts it on kernel {{.from}} again. Its next start asks before it tries {{.version}} again."
+// KernelFellBack is [kernel_fell_back]: "{{.vm}} didn't start on kernel {{.version}}, so devvm starts it on kernel {{.from}} again. Its next start asks before it tries {{.version}} again."
 func KernelFellBack(from string, version string, vm vmname.VM) M {
 	return M{id: "kernel_fell_back", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelKept is [kernel_kept]: "{{.vm}} stays on kernel {{.from}}, without the fixes in kernel {{.version}}. Run devvm in a terminal and answer yes to move it."
+// KernelFullSetDamaged is [kernel_full_set_damaged]: "The full set of kernel {{.version}}'s modules, {{.file}}, is damaged: {{.why}}. Delete the file, and devvm builds it again when it's next needed, or says why it can't."
+func KernelFullSetDamaged(file string, version string, why string) M {
+	return M{id: "kernel_full_set_damaged", vals: []val{{"file", file}, {"version", version}, {"why", why}}}
+}
+
+// KernelFullSetDamagedKept is [kernel_full_set_damaged_kept]: "{{.vm}} keeps the kernel it has, because the full set of kernel {{.version}}'s modules, {{.file}}, is damaged: {{.why}}. Delete the file, and {{.vm}}'s next start builds it again, or says why it can't."
+func KernelFullSetDamagedKept(file string, version string, vm vmname.VM, why string) M {
+	return M{id: "kernel_full_set_damaged_kept", vals: []val{{"file", file}, {"version", version}, {"vm", string(vm)}, {"why", why}}}
+}
+
+// KernelFullSetFailedKept is [kernel_full_set_failed_kept]: "{{.vm}} keeps the kernel it has, because devvm couldn't build the full set of kernel {{.version}}'s modules: {{.reason}}. Its next start, or devvm update, builds it once that's fixed."
+func KernelFullSetFailedKept(reason string, version string, vm vmname.VM) M {
+	return M{id: "kernel_full_set_failed_kept", vals: []val{{"reason", reason}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelFullSetFailedSubset is [kernel_full_set_failed_subset]: "{{.vm}} starts with kernel {{.version}}'s subset of modules, because devvm couldn't build that kernel's full set: {{.reason}}. Its next start, or devvm update, builds it once that's fixed."
+func KernelFullSetFailedSubset(reason string, version string, vm vmname.VM) M {
+	return M{id: "kernel_full_set_failed_subset", vals: []val{{"reason", reason}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelFullSetNoRecord is [kernel_full_set_no_record]: "devvm can't build the full set of the modules of the kernel bundle in {{.folder}}, because its record can't be read: {{.why}}. Delete the folder if it's still there, then run devvm update, which builds the current kernel again."
+func KernelFullSetNoRecord(folder string, why string) M {
+	return M{id: "kernel_full_set_no_record", vals: []val{{"folder", folder}, {"why", why}}}
+}
+
+// KernelFullSetSubset is [kernel_full_set_subset]: "{{.vm}} starts with kernel {{.version}}'s subset of modules, because this devvm can't build that kernel's full set. Run devvm update, which builds the kernel again, and {{.vm}} moves to its full set at its next start."
+func KernelFullSetSubset(version string, vm vmname.VM) M {
+	return M{id: "kernel_full_set_subset", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelFullSetUnbuildable is [kernel_full_set_unbuildable]: "This devvm can't build the full set of kernel {{.version}}'s modules, because it builds that kernel's bundle in {{.folder}} differently than the devvm that built it. Run devvm update, which builds the kernel again."
+func KernelFullSetUnbuildable(folder string, version string) M {
+	return M{id: "kernel_full_set_unbuildable", vals: []val{{"folder", folder}, {"version", version}}}
+}
+
+// KernelGoneKept is [kernel_gone_kept]: "{{.vm}} stays on kernel {{.from}}, because the bundle of kernel {{.version}} is gone from this machine. Run devvm update, which builds it again."
+func KernelGoneKept(from string, version string, vm vmname.VM) M {
+	return M{id: "kernel_gone_kept", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelKept is [kernel_kept]: "{{.vm}} stays on kernel {{.from}}, without the fixes in kernel {{.version}}. Run devvm again and answer yes to move it."
 func KernelKept(from string, version string, vm vmname.VM) M {
 	return M{id: "kernel_kept", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelModulesFellBack is [kernel_modules_fell_back]: "{{.vm}} didn't start with another set of kernel {{.version}}'s modules, so devvm starts it with the set it had again. Its next start asks before it tries the other set again."
+func KernelModulesFellBack(version string, vm vmname.VM) M {
+	return M{id: "kernel_modules_fell_back", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelModulesKept is [kernel_modules_kept]: "{{.vm}} keeps its set of kernel {{.version}}'s modules. Run devvm again and answer yes to move it to the other set."
+func KernelModulesKept(version string, vm vmname.VM) M {
+	return M{id: "kernel_modules_kept", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
 // KernelModulesMove is [kernel_modules_move]: "{{.vm}} has DKMS modules, which are built again for another set of kernel {{.version}}'s modules as it starts, and may fail to build. Move it now?"
@@ -2743,9 +2823,19 @@ func KernelModulesMove(version string, vm vmname.VM) M {
 	return M{id: "kernel_modules_move", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
+// KernelModulesMoveRefused is [kernel_modules_move_refused]: "{{.vm}} keeps its set of kernel {{.version}}'s modules, because devvm asks before it moves it to the other set, and asks only in a terminal. Run devvm in one."
+func KernelModulesMoveRefused(version string, vm vmname.VM) M {
+	return M{id: "kernel_modules_move_refused", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
 // KernelModulesMoving is [kernel_modules_moving]: "Moving {{.vm}} to another set of kernel {{.version}}'s modules."
 func KernelModulesMoving(version string, vm vmname.VM) M {
 	return M{id: "kernel_modules_moving", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelModulesRetry is [kernel_modules_retry]: "{{.vm}} didn't start with another set of kernel {{.version}}'s modules at an earlier start, so it kept the set it had. Try the other set again?"
+func KernelModulesRetry(version string, vm vmname.VM) M {
+	return M{id: "kernel_modules_retry", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
 // KernelMove is [kernel_move]: "{{.vm}} has DKMS modules, which are built again for kernel {{.version}} as it starts, and may fail to build. Move it from kernel {{.from}} to {{.version}} now?"
@@ -2768,9 +2858,29 @@ func KernelNewer(version string) M {
 	return M{id: "kernel_newer", vals: []val{{"version", version}}}
 }
 
-// KernelRetry is [kernel_retry]: "{{.vm}} didn't boot kernel {{.version}} at an earlier start, and booted kernel {{.from}} instead. Try {{.version}} again?"
+// KernelNotNewer is [kernel_not_newer]: "Ubuntu's archive at {{.time}} has kernel {{.version}}, which isn't newer than the current kernel {{.current}}, so each slim VM keeps the kernel it has. Run devvm update again in an hour, once the archive's snapshots have the newer one."
+func KernelNotNewer(current string, time string, version string) M {
+	return M{id: "kernel_not_newer", vals: []val{{"current", current}, {"time", time}, {"version", version}}}
+}
+
+// KernelOwnDamaged is [kernel_own_damaged]: "{{.vm}} can't stay on kernel {{.from}}, as its bundle is damaged or gone: {{.why}}. devvm moves it to kernel {{.version}} without asking, and builds any DKMS modules it has again for that kernel."
+func KernelOwnDamaged(from string, version string, vm vmname.VM, why string) M {
+	return M{id: "kernel_own_damaged", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}, {"why", why}}}
+}
+
+// KernelPinWaiting is [kernel_pin_waiting]: "waiting for another devvm to finish changing the current kernel"
+func KernelPinWaiting() M {
+	return M{id: "kernel_pin_waiting"}
+}
+
+// KernelRetry is [kernel_retry]: "{{.vm}} didn't start on kernel {{.version}} at an earlier start, so it kept kernel {{.from}}. Try {{.version}} again?"
 func KernelRetry(from string, version string, vm vmname.VM) M {
 	return M{id: "kernel_retry", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelSnapshotBeforeCurrent is [kernel_snapshot_before_current]: "devvm would build the newer kernel from Ubuntu's archive as it was at {{.time}}, before the current kernel's at {{.current}}, so each slim VM keeps the kernel it has. Check this machine's clock, then run devvm update again."
+func KernelSnapshotBeforeCurrent(current string, time string) M {
+	return M{id: "kernel_snapshot_before_current", vals: []val{{"current", current}, {"time", time}}}
 }
 
 // KeyLoaded is [key_loaded]: "The key is loaded. To load it automatically after a reboot, add this to ~/.ssh/config:\n      Host *\n        AddKeysToAgent yes"
@@ -2808,7 +2918,7 @@ func LayerExists(file string) M {
 	return M{id: "layer_exists", vals: []val{{"file", file}}}
 }
 
-// LayerKernelDeclarationBad is [layer_kernel_declaration_bad]: "Line {{.line}} of the layer {{.layer}}, {{.text}}, isn't a devvm-kernel line devvm reads. Write # devvm-kernel: then the kernel options the layer needs, such as CONFIG_WIREGUARD, at most 64."
+// LayerKernelDeclarationBad is [layer_kernel_declaration_bad]: "Line {{.line}} of the layer {{.layer}}, {{.text}}, isn't a devvm-kernel line devvm reads. Write # devvm-kernel: then the kernel options the layer needs, such as CONFIG_WIREGUARD, at most 64 in all."
 func LayerKernelDeclarationBad(layer string, line string, text string) M {
 	return M{id: "layer_kernel_declaration_bad", vals: []val{{"layer", layer}, {"line", line}, {"text", text}}}
 }
@@ -5068,7 +5178,7 @@ func SlimBootFailed(console string, vm vmname.VM) M {
 	return M{id: "slim_boot_failed", vals: []val{{"console", console}, {"vm", string(vm)}}}
 }
 
-// SlimBundleDamaged is [slim_bundle_damaged]: "{{.file}} can't boot {{.vm}}: {{.why}}. Delete {{.folder}}, then run devvm update, which builds the current kernel again."
+// SlimBundleDamaged is [slim_bundle_damaged]: "{{.file}} can't boot {{.vm}}: {{.why}}. Delete {{.folder}}, then run devvm update, which builds the current kernel again if that's the one, and {{.vm}} starts on the current kernel."
 func SlimBundleDamaged(file string, folder string, vm vmname.VM, why string) M {
 	return M{id: "slim_bundle_damaged", vals: []val{{"file", file}, {"folder", folder}, {"vm", string(vm)}, {"why", why}}}
 }
@@ -5248,7 +5358,7 @@ func Starting(what string) M {
 	return M{id: "starting", vals: []val{{"what", what}}}
 }
 
-// StartingDkms is [starting_dkms]: "starting {{.what}} and building its DKMS modules for its new kernel"
+// StartingDkms is [starting_dkms]: "starting {{.what}} and building its DKMS modules again"
 func StartingDkms(what string) M {
 	return M{id: "starting_dkms", vals: []val{{"what", what}}}
 }
@@ -6183,6 +6293,7 @@ var specs = map[string]spec{
 	"build_failed":                    {fields: []string{"image", "reason"}},
 	"build_snapshot_unreachable":      {fields: []string{"script", "vm"}},
 	"build_sources_unreachable":       {fields: []string{"script", "vm"}},
+	"building_full_set":               {fields: []string{"version"}},
 	"building_image":                  {fields: []string{"image", "key"}},
 	"building_image_from":             {fields: []string{"from", "image", "key"}},
 	"building_tool":                   {fields: []string{"tool"}},
@@ -6575,19 +6686,40 @@ var specs = map[string]spec{
 	"interrupted_vm":                  {fields: []string{"vm"}},
 	"json_shows_only":                 {fields: []string{"command"}},
 	"kept":                            {fields: []string{"vm"}},
+	"kernel_build_failed":             {fields: []string{"reason"}},
 	"kernel_building":                 {fields: []string{"time"}},
+	"kernel_bundle_damaged":           {fields: []string{"folder", "why"}},
+	"kernel_check_stale":              {fields: []string{"date"}},
+	"kernel_checks_failed":            {fields: []string{"from", "version", "vm"}},
 	"kernel_current":                  {fields: []string{"version"}},
+	"kernel_damaged_kept":             {fields: []string{"folder", "from", "version", "vm", "why"}},
 	"kernel_dkms_failed":              {fields: []string{"modules", "version", "vm"}},
 	"kernel_dkms_failed_unnamed":      {fields: []string{"version", "vm"}},
 	"kernel_fell_back":                {fields: []string{"from", "version", "vm"}},
+	"kernel_full_set_damaged":         {fields: []string{"file", "version", "why"}},
+	"kernel_full_set_damaged_kept":    {fields: []string{"file", "version", "vm", "why"}},
+	"kernel_full_set_failed_kept":     {fields: []string{"reason", "version", "vm"}},
+	"kernel_full_set_failed_subset":   {fields: []string{"reason", "version", "vm"}},
+	"kernel_full_set_no_record":       {fields: []string{"folder", "why"}},
+	"kernel_full_set_subset":          {fields: []string{"version", "vm"}},
+	"kernel_full_set_unbuildable":     {fields: []string{"folder", "version"}},
+	"kernel_gone_kept":                {fields: []string{"from", "version", "vm"}},
 	"kernel_kept":                     {fields: []string{"from", "version", "vm"}},
+	"kernel_modules_fell_back":        {fields: []string{"version", "vm"}},
+	"kernel_modules_kept":             {fields: []string{"version", "vm"}},
 	"kernel_modules_move":             {fields: []string{"version", "vm"}},
+	"kernel_modules_move_refused":     {fields: []string{"version", "vm"}},
 	"kernel_modules_moving":           {fields: []string{"version", "vm"}},
+	"kernel_modules_retry":            {fields: []string{"version", "vm"}},
 	"kernel_move":                     {fields: []string{"from", "version", "vm"}},
 	"kernel_move_refused":             {fields: []string{"version", "vm"}},
 	"kernel_moving":                   {fields: []string{"version", "vm"}},
 	"kernel_newer":                    {fields: []string{"version"}},
+	"kernel_not_newer":                {fields: []string{"current", "time", "version"}},
+	"kernel_own_damaged":              {fields: []string{"from", "version", "vm", "why"}},
+	"kernel_pin_waiting":              {},
 	"kernel_retry":                    {fields: []string{"from", "version", "vm"}},
+	"kernel_snapshot_before_current":  {fields: []string{"current", "time"}},
 	"key_loaded":                      {},
 	"key_loaded_keychain":             {},
 	"keychain_save_failed":            {fields: []string{"secret"}},

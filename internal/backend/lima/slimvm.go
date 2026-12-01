@@ -251,7 +251,7 @@ func (d slimDisks) file(name string) string { return filepath.Join(d.dir(name), 
 // a VM moves to another kernel with no edit, then on macOS zeroes the
 // first bytes of the copies the VM wrote, so Lima reads nothing the VM
 // put there, then deletes both in one call and imports each from its
-// file, checked (diskHead). A start cut short between the delete and
+// file, checked (backend.CheckDiskSource). A start cut short between the delete and
 // the imports finds them gone, and the next start makes them.
 func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k backend.Kernel) error {
 	s, ok, err := d.of(in, k)
@@ -262,7 +262,7 @@ func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k back
 	if !stopped {
 		return msg.SlimVMBusy(vm)
 	}
-	if err := diskHead(s.sources[0]); err != nil {
+	if err := backend.CheckDiskSource(s.sources[0]); err != nil {
 		return msg.SlimDiskSourceRefused(s.sources[0], vm, err.Error()).Because(err)
 	}
 	if d.OS == "darwin" && !sameVolume(s.sources[0], d.Dirs.Lima) {
@@ -271,7 +271,7 @@ func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k back
 	// The kernel bundle's files: one that's damaged is built again by
 	// devvm update once its folder is gone.
 	for src, check := range map[string]func(string) error{
-		s.sources[1]: diskHead,
+		s.sources[1]: backend.CheckDiskSource,
 		s.kernel:     func(p string) error { return backend.CheckKernel(p, d.Arch) },
 		s.initrd:     backend.CheckInitrd,
 	} {
@@ -301,10 +301,22 @@ func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k back
 // placeKernel puts s's kernel and initrd in vm's Lima folder, which Lima
 // boots (Lima's kernel and initrd, as its create copied them in): each a
 // clone of its bundle's on a file system that makes one, renamed into
-// place, so a start cut short leaves either the old one or the new one.
+// place, the kernel first. Each file is whole, the old or the new, but a
+// start cut short between them can leave the new kernel with the old
+// initrd: the next start, which this one's failure precedes, places both.
 func (d slimDisks) placeKernel(vm vmname.VM, s slimVM) error {
 	dir := d.Dirs.LimaVM(vm)
-	for name, src := range map[string]string{paths.KernelImageFile: s.kernel, paths.KernelInitrdFile: s.initrd} {
+	for _, f := range []struct{ name, src string }{{paths.KernelImageFile, s.kernel}, {paths.KernelInitrdFile, s.initrd}} {
+		name, src := f.name, f.src
+		// A start killed between a clone and its rename left the clone:
+		// the folder is the stopped VM's own, so nothing else writes there.
+		if entries, err := os.ReadDir(dir); err == nil {
+			for _, en := range entries {
+				if strings.HasPrefix(en.Name(), "."+name+".devvm-") {
+					_ = os.Remove(filepath.Join(dir, en.Name()))
+				}
+			}
+		}
 		tmp := filepath.Join(dir, "."+name+".devvm-"+rand.Text())
 		if err := platform.CloneFile(src, tmp, 0o644); err != nil {
 			_ = os.Remove(tmp)
@@ -316,18 +328,6 @@ func (d slimDisks) placeKernel(vm vmname.VM, s slimVM) error {
 		}
 	}
 	return nil
-}
-
-// diskHead refuses src, a file a slim VM's disk is made from, unless it's
-// a regular file, not a link, whose first bytes are zero
-// (backend.ZeroHead), as the build checked it: so a header Lima would
-// read never comes from it.
-func diskHead(src string) error {
-	head, _, err := backend.ReadHead(src, backend.DiskHeadLen)
-	if err != nil {
-		return err
-	}
-	return backend.ZeroHead(head)
 }
 
 // sameVolume reports whether a and b are on one volume, as far as stat

@@ -520,6 +520,10 @@ func TestSlimStartMovesKernel(t *testing.T) {
 		dir := l.Dirs.LimaVM(slimVMName)
 		steps := &stepsOf{ExecRunner: stubtest.ExecRunner{}}
 		l.Runner = steps
+		// A clone that a start killed before its rename left.
+		if err := os.WriteFile(filepath.Join(dir, "."+paths.KernelImageFile+".devvm-killed"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		for i, c := range []struct {
 			k            backend.Kernel
 			bundle, mods string
@@ -557,10 +561,36 @@ func TestSlimStartMovesKernel(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// Nothing left over of the copies.
+		// Nothing left over of the copies, a killed start's included.
 		if left, _ := filepath.Glob(filepath.Join(dir, ".*.devvm-*")); len(left) > 0 {
 			t.Errorf("%s: left %q", goos, left)
 		}
+	}
+}
+
+// placeKernel finds a killed start's clones by their names in the VM's
+// folder, whatever its path holds: a data folder whose path has a glob's
+// characters still has them deleted.
+func TestPlaceKernelGlobPath(t *testing.T) {
+	l, _ := slimStub(t, "darwin")
+	l.Dirs.Lima = filepath.Join(t.TempDir(), "li[m]a*")
+	dir := l.Dirs.LimaVM(slimVMName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	killed := filepath.Join(dir, "."+paths.KernelInitrdFile+".devvm-killed")
+	if err := os.WriteFile(killed, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := slimVM{kernel: l.Dirs.KernelFile(bundleKey, paths.KernelImageFile), initrd: l.Dirs.KernelFile(bundleKey, paths.KernelInitrdFile)}
+	if err := (slimDisks{l}).placeKernel(slimVMName, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(killed); err == nil {
+		t.Errorf("left %s", killed)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, paths.KernelInitrdFile)); err != nil || !bytes.Equal(got, testInitrd(t, bundleKey)) { //nolint:gosec // the test's own Lima home
+		t.Errorf("its initrd: %v", err)
 	}
 }
 
@@ -915,7 +945,8 @@ func TestSlimBootFailed(t *testing.T) {
 		// read: start_failed.
 		l.Runner = stopAfterStart{stubtest.ExecRunner{}, stubs, t, path, ""}
 		err = l.Start(t.Context(), slimVMName, backend.Want{}, backend.Confinement{})
-		if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.Names() != "start_failed vm="+slimVMName.String() || !errors.Is(err, backend.ErrNoBoot) {
+		// Nor is it the kernel's to blame: no fallback.
+		if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.Names() != "start_failed vm="+slimVMName.String() || errors.Is(err, backend.ErrNoBoot) {
 			t.Errorf("%s, an empty log: %v", goos, err)
 		}
 		// A start that failed before the guest booted left the last

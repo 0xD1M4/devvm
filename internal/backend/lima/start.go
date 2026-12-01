@@ -212,9 +212,10 @@ func (l *machines) redactLog(vm vmname.VM) {
 // running powered itself off, as its initrd and shim do on any failure,
 // with why on its console, which the error names when this start, begun
 // at started, wrote it: one that failed before the guest booted left the
-// last boot's. A slim VM that didn't boot, stopped either way, is a
-// backend.NoBootError, so a start that moved it to another kernel can
-// fall back to the one it had.
+// last boot's. A slim VM whose boot this start wrote why it stopped, or
+// that didn't answer ssh and was stopped, is a backend.NoBootError, so a
+// start that moved it to another kernel can fall back to the one it had;
+// a start that failed before the guest booted isn't.
 func (l *machines) degraded(ctx context.Context, was instance, agent string, started time.Time) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -230,13 +231,12 @@ func (l *machines) degraded(ctx context.Context, was instance, agent string, sta
 	in, err := l.inspect(ctx, vm)
 	if err != nil || backend.Status(in.Status) != backend.StatusRunning {
 		console := slimDisks{l.Lima}.console(was)
+		// Only a boot that wrote why it stopped is the kernel's to blame:
+		// a start that failed on this machine wasn't one.
 		if fi, err := os.Stat(console); err == nil && slim && fi.Size() > 0 && !fi.ModTime().Before(started) {
 			return noBoot(msg.SlimBootFailed(console, vm))
 		}
-		if err != nil || backend.Status(in.Status) != backend.StatusStopped {
-			return backend.Logged(msg.StartFailed(vm))
-		}
-		return noBoot(msg.StartFailed(vm))
+		return backend.Logged(msg.StartFailed(vm))
 	}
 	sctx, cancel := context.WithTimeout(ctx, l.SSHTimeout)
 	defer cancel()
@@ -252,7 +252,7 @@ func (l *machines) degraded(ctx context.Context, was instance, agent string, sta
 		m := msg.StartNoSSH(filepath.Join(l.Dirs.LimaVM(vm), "serial*.log"), vm)
 		if err != nil {
 			// Not stopped, so not one a start can boot on another kernel.
-			return backend.Logged(m)
+			return backend.Logged(m.Because(err))
 		}
 		return noBoot(m)
 	}

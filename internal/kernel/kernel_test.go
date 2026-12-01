@@ -36,6 +36,11 @@ func TestDecide(t *testing.T) {
 		{"another kernel than the one that didn't", InVM{Boot: a, Failed: b}, bFull, Move{Boot: bFull, From: a}},
 		{"the full set", InVM{Boot: b}, bFull, Move{Boot: bFull, From: b}},
 		{"the full set with DKMS", InVM{Boot: b, DKMS: true}, bFull, Move{Boot: bFull, From: b, Ask: AskDKMS}},
+		// A move on trial whose checks failed: the VM's kernel is its
+		// previous, and the failed one is asked about.
+		{"checks failed", InVM{Boot: b, Previous: a, Unchecked: true, Failed: b}, b, Move{Boot: b, From: a, Ask: AskFailed}},
+		{"checks failed, back", InVM{Boot: b, Previous: a, Unchecked: true, Failed: b}, a, Move{Boot: a}},
+		{"a start cut short", InVM{Boot: b, Previous: a, Unchecked: true}, b, Move{Boot: b, From: a}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Decide(c.k, c.want)
@@ -45,36 +50,74 @@ func TestDecide(t *testing.T) {
 			if got.Moves() != !c.move.From.IsZero() {
 				t.Errorf("Moves = %v", got.Moves())
 			}
+			own := c.k.Settled().Boot
 			stay, back := got.Stay(), got
 			if got.Moves() {
-				back = Move{Boot: c.k.Boot}
+				back = Move{Boot: own}
 			}
 			if stay != back {
 				t.Errorf("Stay = %+v, want %+v", stay, back)
 			}
 			fb, ok := got.FallBack()
-			if ok != got.Moves() || ok && fb != (Move{Boot: c.k.Boot}) {
+			if ok != got.Moves() || ok && fb != (Move{Boot: own}) {
 				t.Errorf("FallBack = %+v, %v", fb, ok)
 			}
+			if got.Changes() != got.Moves() {
+				t.Errorf("Changes = %v", got.Changes())
+			}
 		})
+	}
+	// A switch to its kernel's subset changes its modules, and is kept
+	// when it stays or falls back.
+	sw := Move{Boot: b, From: a, Switched: true}
+	if !(Move{Boot: a, Switched: true}).Changes() || sw.Stay() != (Move{Boot: a, Switched: true}) {
+		t.Errorf("switched: %+v", sw.Stay())
+	}
+	if fb, _ := sw.FallBack(); fb != (Move{Boot: a, Switched: true}) {
+		t.Errorf("switched fallback: %+v", fb)
 	}
 }
 
 // Booting a kernel keeps the one before as the previous, and forgets
-// that kernel's failure; booting the same one changes nothing else.
+// that kernel's failure; booting the same one changes nothing else. A
+// move is on trial until its checks pass: one that fails them is recorded
+// as failed, and the VM's kernel is still the one it moved from, its
+// previous, as is one whose start was cut short before the checks.
 func TestBooted(t *testing.T) {
 	a, b := Boot{Bundle: "aaaaaaaaaaaa"}, Boot{Bundle: "bbbbbbbbbbbb"}
-	if got := (InVM{}).Booted(a); got != (InVM{Boot: a}) {
+	if got := (InVM{}).Booted(Move{Boot: a}); got != (InVM{Boot: a}) {
 		t.Errorf("first boot: %+v", got)
 	}
-	if got := (InVM{Boot: a, Failed: b, DKMS: true}).Booted(b); got != (InVM{Boot: b, Previous: a, DKMS: true}) {
+	trial := InVM{Boot: b, Previous: a, Unchecked: true, DKMS: true}
+	if got := (InVM{Boot: a, Failed: b, DKMS: true}).Booted(Move{Boot: b, From: a}); got != trial {
 		t.Errorf("a move: %+v", got)
 	}
-	if got := (InVM{Boot: b, Previous: a}).Booted(b); got != (InVM{Boot: b, Previous: a}) {
+	if got := (InVM{Boot: b, Previous: a}).Booted(Move{Boot: b}); got != (InVM{Boot: b, Previous: a}) {
 		t.Errorf("the same: %+v", got)
 	}
-	if got := (InVM{Boot: a, Failed: b}).Booted(a); got != (InVM{Boot: a, Failed: b}) {
+	if got := (InVM{Boot: a, Failed: b}).Booted(Move{Boot: a}); got != (InVM{Boot: a, Failed: b}) {
 		t.Errorf("a fallback keeps the failure: %+v", got)
+	}
+	// Checked: its own; failed: settled on its previous.
+	if got := trial.Checked(); got != (InVM{Boot: b, Previous: a, DKMS: true}) || got.Settled() != got {
+		t.Errorf("checked: %+v", got)
+	}
+	failed := trial.ChecksFailed()
+	if failed != (InVM{Boot: b, Previous: a, Unchecked: true, Failed: b, DKMS: true}) {
+		t.Errorf("checks failed: %+v", failed)
+	}
+	if got := failed.Settled(); got != (InVM{Boot: a, Failed: b, DKMS: true}) {
+		t.Errorf("settled after its checks failed: %+v", got)
+	}
+	if got := trial.Settled(); got != (InVM{Boot: a, DKMS: true}) {
+		t.Errorf("settled after a start cut short: %+v", got)
+	}
+	if got := (InVM{Boot: a}).ChecksFailed(); got != (InVM{Boot: a}) {
+		t.Errorf("checks failed on its own kernel: %+v", got)
+	}
+	// Starting on the kernel it moved from, after its checks failed.
+	if got := failed.Booted(Move{Boot: a}); got != (InVM{Boot: a, Failed: b, DKMS: true}) {
+		t.Errorf("the fallback's boot: %+v", got)
 	}
 }
 

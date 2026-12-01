@@ -34,14 +34,21 @@ type Boot struct {
 func (b Boot) IsZero() bool { return b.Bundle == "" }
 
 // InVM is a slim VM's kernel section: the kernel it booted at its last
-// start, the one before it, which a move falls back to, a kernel that
-// didn't boot, which the next start asks about before it tries it again,
-// and whether it has DKMS modules, as its last launch read them.
+// start, the one before it, which a move falls back to, whether the
+// kernel it booted is a move whose checks after the boot haven't passed
+// yet (Unchecked), a kernel that didn't start it, which the next start
+// asks about before it tries it again, and whether it has DKMS modules, as
+// its last launch read them.
 type InVM struct {
 	Boot     Boot `json:"boot,omitzero"`
 	Previous Boot `json:"previous,omitzero"`
-	Failed   Boot `json:"failed,omitzero"`
-	DKMS     bool `json:"dkms,omitempty"`
+	// Unchecked is set while Boot is a move on trial: the VM booted it,
+	// but its project folder's mount and its network self-check haven't
+	// passed on it yet. Until they do, the VM's kernel is still Previous
+	// (Settled).
+	Unchecked bool `json:"unchecked,omitempty"`
+	Failed    Boot `json:"failed,omitzero"`
+	DKMS      bool `json:"dkms,omitempty"`
 }
 
 // Of returns a VM's kernel section.
@@ -50,16 +57,56 @@ func Of(st *state.VM) (InVM, error) { return state.Section[InVM](st, Section) }
 // Set sets a VM's kernel section, in st alone: inside st.Update.
 func Set(st *state.VM, k InVM) error { return state.SetSection(st, Section, k) }
 
-// Booted is k once its VM booted b: b is its kernel, the one it had before
-// is its previous when they differ, and a failure of b's is forgotten.
-func (k InVM) Booted(b Boot) InVM {
-	if !k.Boot.IsZero() && k.Boot != b {
-		k.Previous = k.Boot
+// Booted is k once its VM booted m's kernel. A move's kernel is on trial
+// (Unchecked), with the kernel it moved from as its previous, until the
+// checks after its boot pass (Checked). Any other boot's kernel is the
+// VM's own, and the one it had before (Settled) is its previous when they
+// differ. Either way a failure of the kernel it booted is forgotten.
+func (k InVM) Booted(m Move) InVM {
+	if m.Moves() {
+		k.Previous, k.Unchecked = m.From, true
+	} else {
+		k = k.Settled()
+		if !k.Boot.IsZero() && k.Boot != m.Boot {
+			k.Previous = k.Boot
+		}
 	}
-	k.Boot = b
-	if k.Failed == b {
+	k.Boot = m.Boot
+	if k.Failed == m.Boot {
 		k.Failed = Boot{}
 	}
+	return k
+}
+
+// Checked is k once the checks after its VM's boot passed: a move on
+// trial is the VM's own kernel.
+func (k InVM) Checked() InVM {
+	k.Unchecked = false
+	return k
+}
+
+// ChecksFailed is k once the checks after its VM's boot failed: a move on
+// trial is recorded as a kernel that didn't start the VM, so the next
+// start boots the kernel it moved from (Settled) and asks before it tries
+// that one again. Nothing changes for a kernel that isn't on trial.
+func (k InVM) ChecksFailed() InVM {
+	if k.Unchecked {
+		k.Failed = k.Boot
+	}
+	return k
+}
+
+// Settled is k as its VM's next start sees it: a move whose checks never
+// passed, as they failed or its start was cut short, didn't happen, and
+// the VM's kernel is still the one it moved from, its recorded previous.
+func (k InVM) Settled() InVM {
+	if !k.Unchecked {
+		return k
+	}
+	if !k.Previous.IsZero() {
+		k.Boot = k.Previous
+	}
+	k.Previous, k.Unchecked = Boot{}, false
 	return k
 }
 

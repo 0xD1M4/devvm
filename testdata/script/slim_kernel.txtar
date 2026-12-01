@@ -55,8 +55,9 @@ stderr 'kernel_kept from=7\.0\.0-45\.45 '
 exec sh -c 'cmp "$DEVVM_LIMA_HOME/$1/kernel" "$IMAGES/kernels/cccccccccccc/kernel"' sh $APP
 
 # Yes moves it, building its modules as it starts, and names the ones
-# that weren't built.
-cp $WORK/failed $STUB_DIR/guest-dkms
+# that weren't built: devvm-kmod's report, for the modules image it
+# moves to.
+exec sh -c '{ printf "devvm-kmod: for %s-subset\n" "$(ls "$IMAGES/kernels" | grep -v cccccccccccc)"; cat "$1"; } > "$2"' sh $WORK/failed $STUB_DIR/guest-dkms
 exec devvm stop
 ttyin -stdin $WORK/yes
 exec devvm

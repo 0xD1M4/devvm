@@ -10,7 +10,12 @@ import (
 
 // The kernel and initrd a slim VM boots, which a backend boots directly:
 // checked when a build gives them back, and again each time a backend
-// puts them where it boots them, so a damaged bundle never boots.
+// puts them where it boots them, so what isn't a kernel and initrd Lima
+// boots as they are never boots. Their headers are checked, not every
+// byte: a file damaged past them boots and fails, and the start falls
+// back to the kernel the VM had when the boot writes why on its console
+// or hangs until the wait for ssh ends; one that dies before it writes
+// anything fails its start as any start fails, with no fallback.
 
 // compressed is each compressor's magic that Lima decompresses a kernel
 // it finds it at the start of, on this machine, when it makes the VM.
@@ -50,6 +55,19 @@ func CheckKernel(path, arch string) error {
 		return errors.New("not a kernel " + arch + " boots")
 	}
 	return nil
+}
+
+// CheckDiskSource checks that path, a file a slim VM's disk is made from
+// (base's root, a kernel bundle's modules image), is a regular file, not
+// a link, whose first bytes are zero (ZeroHead), as its build checked it:
+// so a header a backend would read never comes from it. A missing one is
+// an error that matches fs.ErrNotExist.
+func CheckDiskSource(path string) error {
+	head, _, err := ReadHead(path, DiskHeadLen)
+	if err != nil {
+		return err
+	}
+	return ZeroHead(head)
 }
 
 // CheckInitrd checks that path, a regular file that isn't a link, is a

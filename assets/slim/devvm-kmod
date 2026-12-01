@@ -11,8 +11,9 @@
 # overlay. Then it builds the modules with dkms autoinstall.
 #
 # The work has 230 s, inside the unit's 4 minutes, and a failure doesn't stop the boot: the
-# modules that aren't installed for this kernel, and why, go to /var/lib/devvm/kmod-failed, which
-# devvm reads and names in a warning, and the mark goes, so later boots don't try again.
+# modules that aren't installed for this kernel, and why, go to /var/lib/devvm/kmod-failed after
+# a line naming the modules image they're for, which devvm reads and names in a warning, and the
+# mark goes, so later boots don't try again.
 #
 #   devvm-kmod        the boot
 #   devvm-kmod build  the work, which the boot runs under timeout
@@ -88,6 +89,32 @@ build() {
   dkms autoinstall -k "$rel" || fail "dkms autoinstall failed for $rel"
 }
 
+# notbuilt: each module DKMS has that isn't installed for this kernel, by dkms status's line for
+# it, or, for one with no line for it, as a build that failed leaves, by a line that says so. A
+# list that fails is a line too: which modules are installed is unknown.
+notbuilt() {
+  local st line mod seen=$'\n' re='^([^,:[:space:]]+/[^,:[:space:]]+)[,:]'
+  if ! st=$(dkms status 2>/dev/null); then
+    echo "devvm-kmod: dkms status failed after the build"
+    return 0
+  fi
+  while IFS= read -r line; do
+    if [[ $line == *", $rel, "* && $line != *': installed'* ]]; then
+      printf '%s\n' "$line"
+    fi
+  done <<< "$st"
+  while IFS= read -r line; do
+    [[ $line =~ $re ]] || continue
+    mod=${BASH_REMATCH[1]}
+    [[ $seen != *$'\n'"$mod"$'\n'* ]] || continue
+    seen+=$mod$'\n'
+    if [[ $'\n'$st != *$'\n'"$mod, $rel, "* ]]; then
+      printf '%s, %s: not built\n' "$mod" "$rel"
+    fi
+  done <<< "$st"
+  return 0
+}
+
 if [[ ${1-} == build ]]; then
   build
   exit
@@ -95,7 +122,8 @@ fi
 [[ -e $mark ]] || exit 0
 if status=$(dkms status 2>&1); then
   if [[ -z $status ]]; then
-    rm -f "$mark"
+    # devvm reads the report after every move: one an earlier kernel's build left isn't this one's.
+    rm -f "$mark" "$failed"
     exit 0
   fi
   log "building this VM's DKMS modules for $rel"
@@ -106,20 +134,25 @@ else
 fi
 printf '%s\n' "$out" >&2
 mkdir -p "${failed%/*}"
-if ((rc == 0)); then
+# dkms autoinstall can end well with a module it didn't build, so what's installed decides.
+missing=$(notbuilt)
+if ((rc == 0)) && [[ -z $missing ]]; then
   rm -f "$failed"
 else
-  # What isn't installed for this kernel, then why, at most 16 KiB of it.
-  report=
-  while IFS= read -r line; do
-    [[ $line == *", $rel, "* && $line != *': installed' ]] && report+=$line$'\n'
-  done <<< "$(dkms status 2>/dev/null)"
+  # The modules image it's for, by its devvm/key, as devvm names only a report of the image it
+  # booted; then what isn't installed for this kernel, then why, at most 16 KiB of it.
+  key=unknown
+  IFS= read -r key < "$mods/devvm/key" || true
+  [[ $key =~ ^[0-9a-f]{12}-(subset|full)$ ]] || key=unknown
+  report="devvm-kmod: for $key"$'\n'${missing:+$missing$'\n'}
   ((rc != 124)) || report+="devvm-kmod: timed out after 230 s"$'\n'
   while IFS= read -r line; do
     [[ $line != 'devvm-kmod: '* ]] || report+=$line$'\n'
   done <<< "$out"
   tmp=$(mktemp "${failed%/*}/.kmod-failed.XXXXXX")
   printf '%s' "${report:0:16384}" > "$tmp"
+  # devvm reads it as the VM's user; it names modules and why, nothing secret.
+  chmod 644 "$tmp"
   mv -f "$tmp" "$failed"
   log "the DKMS modules for $rel aren't all built: $failed says which"
 fi

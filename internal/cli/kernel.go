@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"time"
 
 	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/state"
 )
 
 // kernelNotice says, at a launch in a terminal on a machine with a current
@@ -33,6 +35,9 @@ func kernelNotice(ctx context.Context, a *app) (wait func()) {
 	known := kernel.ReadKnown(d)
 	if v := known.Newer(rec); v != "" {
 		a.u.Info(msg.KernelNewer(v))
+	}
+	if pin, err := state.ReadKernelPin(d); err == nil && known.Stale(pin.Made) {
+		a.u.Warn(msg.KernelCheckStale(cmp.Or(known.Checked, pin.Made).Format(time.DateOnly)))
 	}
 	now := time.Now()
 	if !known.Due(now) {

@@ -43,7 +43,9 @@ func checkArchive(t *testing.T, d paths.Dirs, dir string, k ubuntutest.Key, date
 			}
 		}
 	}
-	f := &ubuntu.Finder{Arch: "arm64", Assets: fstest.MapFS{ubuntu.ArchiveKeyring: {Data: k.Keyring}}, Client: ubuntu.NewClient(), Now: time.Now}
+	// The archive is read on a day of the tests' own, never the real clock's.
+	now := func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) }
+	f := &ubuntu.Finder{Arch: "arm64", Assets: fstest.MapFS{ubuntu.ArchiveKeyring: {Data: k.Keyring}}, Client: ubuntu.NewClient(), Now: now}
 	return Checker{Dirs: d, Finder: f, Archive: "file://" + dir}
 }
 
@@ -101,6 +103,14 @@ func TestCheck(t *testing.T) {
 	if known.Due(now.Add(time.Hour)) || !known.Due(now.Add(CheckEvery)) || !known.Due(now.Add(-time.Hour)) {
 		t.Error("due at the wrong times")
 	}
+	// Stale once it has tried for over a week since it last read the
+	// archive, or, when it never has, since the bundle became current.
+	var never time.Time
+	if known.Stale(never) || (Known{Tried: now}).Stale(never) || (Known{Checked: now, Tried: now.Add(StaleAfter)}).Stale(never) ||
+		!(Known{Checked: now, Tried: now.Add(StaleAfter + time.Hour)}).Stale(never) ||
+		(Known{Tried: now.Add(StaleAfter)}).Stale(now) || !(Known{Tried: now.Add(StaleAfter + time.Hour)}).Stale(now) {
+		t.Error("stale at the wrong times")
+	}
 	// The same kernel as the bundle's, or an older one: none newer.
 	for _, v := range []string{"7.0.0-44.44", "7.0.0-43.43", "not a version!"} {
 		if got := (Known{Newest: v}).Newer(rec); got != "" {
@@ -116,12 +126,20 @@ func TestCheck(t *testing.T) {
 	if known := ReadKnown(d); known.Newest != "7.0.0-45.45" || !known.Checked.Equal(now) || !known.Tried.Equal(later) {
 		t.Errorf("offline: %+v", known)
 	}
-	// A mirror older than the current bundle's snapshot names nothing.
-	stale := checkArchive(t, d, t.TempDir(), k, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), "7.0.0-99", "7.0.0-99.99")
-	if err := stale.Refresh(t.Context(), later); err != nil {
+	// A mirror older than the current bundle's snapshot names nothing,
+	// and checks nothing; one over a week old fails the check.
+	older := checkArchive(t, d, t.TempDir(), k, time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC), "7.0.0-99", "7.0.0-99.99")
+	if err := older.Refresh(t.Context(), later); err != nil {
 		t.Fatal(err)
 	}
-	if known := ReadKnown(d); known.Newest != "7.0.0-45.45" {
+	if known := ReadKnown(d); known.Newest != "7.0.0-45.45" || !known.Checked.Equal(now) {
+		t.Errorf("an older mirror: %+v", known)
+	}
+	stale := checkArchive(t, d, t.TempDir(), k, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), "7.0.0-99", "7.0.0-99.99")
+	if err := stale.Refresh(t.Context(), later); err == nil {
+		t.Error("a mirror a month old checked out")
+	}
+	if known := ReadKnown(d); known.Newest != "7.0.0-45.45" || !known.Checked.Equal(now) {
 		t.Errorf("a stale mirror: %+v", known)
 	}
 	// A record that isn't one is none.

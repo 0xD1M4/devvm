@@ -202,7 +202,8 @@ func plan(img, command string, o RemakeOptions) remakeInVM {
 // neither is said to be current, and nothing changes. command is the
 // command as typed. A remake of it that didn't finish is finished first.
 // Before the folder's VM, a machine with slim VMs builds the kernel they
-// should move to (kernelUpdate).
+// should move to (kernelUpdate): it's every slim VM's, not the folder's,
+// so it builds whether or not the folder has a VM to update.
 func (e Lifecycle) Update(ctx context.Context, command string, o RemakeOptions) error {
 	if err := kernelUpdate(e).run(ctx); err != nil {
 		return err

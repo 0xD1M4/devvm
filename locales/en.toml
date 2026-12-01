@@ -767,7 +767,7 @@ other = "The layer's build in {{.vm}} left kernel modules or a kernel package in
 
 [layer_kernel_declaration_bad]
 description = "line is the line's number in the layer's script; text is the line"
-other = "Line {{.line}} of the layer {{.layer}}, {{.text}}, isn't a devvm-kernel line devvm reads. Write # devvm-kernel: then the kernel options the layer needs, such as CONFIG_WIREGUARD, at most 64."
+other = "Line {{.line}} of the layer {{.layer}}, {{.text}}, isn't a devvm-kernel line devvm reads. Write # devvm-kernel: then the kernel options the layer needs, such as CONFIG_WIREGUARD, at most 64 in all."
 
 [layer_kernel_feature_missing]
 description = "option is a kernel config option, such as CONFIG_WIREGUARD; version is the kernel's package version"
@@ -865,7 +865,7 @@ other = "{{.vm}} didn't boot. Its console log, {{.console}}, says why."
 
 [starting_dkms]
 description = "what is a VM's name"
-other = "starting {{.what}} and building its DKMS modules for its new kernel"
+other = "starting {{.what}} and building its DKMS modules again"
 
 [kernel_moving]
 description = "version is the kernel's package version, or its bundle's key"
@@ -885,7 +885,7 @@ other = "{{.vm}} has DKMS modules, which are built again for another set of kern
 
 [kernel_retry]
 description = "from and version are the kernels' package versions, or their bundles' keys"
-other = "{{.vm}} didn't boot kernel {{.version}} at an earlier start, and booted kernel {{.from}} instead. Try {{.version}} again?"
+other = "{{.vm}} didn't start on kernel {{.version}} at an earlier start, so it kept kernel {{.from}}. Try {{.version}} again?"
 
 [kernel_move_refused]
 description = "version is the kernel's package version, or its bundle's key"
@@ -893,27 +893,67 @@ other = "{{.vm}} stays on its kernel, because devvm asks before it moves it to k
 
 [kernel_kept]
 description = "from and version are the kernels' package versions, or their bundles' keys"
-other = "{{.vm}} stays on kernel {{.from}}, without the fixes in kernel {{.version}}. Run devvm in a terminal and answer yes to move it."
+other = "{{.vm}} stays on kernel {{.from}}, without the fixes in kernel {{.version}}. Run devvm again and answer yes to move it."
 
 [kernel_fell_back]
 description = "from and version are the kernels' package versions, or their bundles' keys"
-other = "{{.vm}} didn't boot kernel {{.version}}, so devvm starts it on kernel {{.from}} again. Its next start asks before it tries {{.version}} again."
+other = "{{.vm}} didn't start on kernel {{.version}}, so devvm starts it on kernel {{.from}} again. Its next start asks before it tries {{.version}} again."
+
+[kernel_modules_retry]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}} didn't start with another set of kernel {{.version}}'s modules at an earlier start, so it kept the set it had. Try the other set again?"
+
+[kernel_modules_move_refused]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}} keeps its set of kernel {{.version}}'s modules, because devvm asks before it moves it to the other set, and asks only in a terminal. Run devvm in one."
+
+[kernel_modules_kept]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}} keeps its set of kernel {{.version}}'s modules. Run devvm again and answer yes to move it to the other set."
+
+[kernel_modules_fell_back]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}} didn't start with another set of kernel {{.version}}'s modules, so devvm starts it with the set it had again. Its next start asks before it tries the other set again."
 
 [kernel_dkms_failed]
 description = "modules are the DKMS modules that weren't built, by name and version; version is the kernel's package version, or its bundle's key"
 other = "{{.vm}}'s DKMS modules {{.modules}} aren't built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
 
 [checking_kernel]
-description = "a status step: devvm update checks the kernel slim VMs move to, and builds it when it's newer or damaged, and a slim VM's launch or a slim layer's build builds a kernel's full set of modules; time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
+description = "a status step: devvm update checks the kernel slim VMs move to, and builds it when it's newer or gone; time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
 other = "checking the kernel of Ubuntu's archive at {{.time}}"
+
+[building_full_set]
+description = "a status step: a slim VM's launch, or a slim layer's build, builds a kernel's full set of modules; version is the kernel's package version, or its bundle's key"
+other = "building the full set of kernel {{.version}}'s modules"
 
 [kernel_building]
 description = "time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
-other = "Building the kernel slim VMs boot, from Ubuntu's archive as it was at {{.time}}"
+other = "building the kernel slim VMs boot, from Ubuntu's archive as it was at {{.time}}"
 
 [kernel_current]
 description = "version is the kernel's package version"
-other = "Kernel {{.version}} is current now: each slim VM on this machine moves to it at its next start, and one with DKMS modules asks first."
+other = "Every slim VM on this machine moves to kernel {{.version}} at its next start, and devvm asks first for one with DKMS modules."
+
+[kernel_build_failed]
+description = "reason is why, as the step that failed said it"
+other = "devvm couldn't build the kernel slim VMs move to: {{.reason}}. Each keeps the kernel it has. Run devvm update again once that's fixed."
+
+[kernel_snapshot_before_current]
+description = "time and current are states of Ubuntu's archive on snapshot.ubuntu.com, as it names them (20261128T000000Z): the one devvm would build the newer kernel from, and the current kernel's"
+other = "devvm would build the newer kernel from Ubuntu's archive as it was at {{.time}}, before the current kernel's at {{.current}}, so each slim VM keeps the kernel it has. Check this machine's clock, then run devvm update again."
+
+[kernel_not_newer]
+description = "version and current are kernels' package versions; time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
+other = "Ubuntu's archive at {{.time}} has kernel {{.version}}, which isn't newer than the current kernel {{.current}}, so each slim VM keeps the kernel it has. Run devvm update again in an hour, once the archive's snapshots have the newer one."
+
+[kernel_bundle_damaged]
+description = "folder is the current kernel bundle's folder; why is what devvm found wrong with it"
+other = "The current kernel bundle in {{.folder}} is damaged: {{.why}}. Delete the folder, then run devvm update again, which builds it again."
+
+[kernel_check_stale]
+description = "date is the day devvm last read Ubuntu's archive for a newer kernel, as 2026-12-01"
+other = "devvm hasn't read Ubuntu's archive for a newer kernel since {{.date}}, so slim VMs may lack a newer kernel's fixes. Check this machine's network, and the ubuntu-mirror in config.toml if you set one."
 
 [kernel_newer]
 description = "version is the kernel's package version"
@@ -921,7 +961,55 @@ other = "Ubuntu has a newer kernel for slim VMs, {{.version}}. Run devvm update 
 
 [slim_bundle_damaged]
 description = "file is a kernel bundle's file on this machine; folder is the bundle's; why is what devvm found wrong with it"
-other = "{{.file}} can't boot {{.vm}}: {{.why}}. Delete {{.folder}}, then run devvm update, which builds the current kernel again."
+other = "{{.file}} can't boot {{.vm}}: {{.why}}. Delete {{.folder}}, then run devvm update, which builds the current kernel again if that's the one, and {{.vm}} starts on the current kernel."
+
+[kernel_damaged_kept]
+description = "from and version are the kernels' package versions, or their bundles' keys; folder is the damaged bundle's folder; why is what devvm found wrong with it"
+other = "{{.vm}} stays on kernel {{.from}}, because the bundle of kernel {{.version}} in {{.folder}} is damaged: {{.why}}. Delete the folder, then run devvm update, which builds it again."
+
+[kernel_gone_kept]
+description = "from and version are the kernels' package versions, or their bundles' keys"
+other = "{{.vm}} stays on kernel {{.from}}, because the bundle of kernel {{.version}} is gone from this machine. Run devvm update, which builds it again."
+
+[kernel_own_damaged]
+description = "from and version are the kernels' package versions, or their bundles' keys; why is what devvm found wrong with the bundle of from"
+other = "{{.vm}} can't stay on kernel {{.from}}, as its bundle is damaged or gone: {{.why}}. devvm moves it to kernel {{.version}} without asking, and builds any DKMS modules it has again for that kernel."
+
+[kernel_checks_failed]
+description = "from and version are the kernels' package versions, or their bundles' keys"
+other = "{{.vm}} booted kernel {{.version}} but failed devvm's checks on it, so once it's stopped, its next start boots kernel {{.from}} again, and asks before it tries {{.version}} again."
+
+[kernel_full_set_failed_kept]
+description = "version is the kernel's package version, or its bundle's key; reason is why the build failed, as the step that failed said it"
+other = "{{.vm}} keeps the kernel it has, because devvm couldn't build the full set of kernel {{.version}}'s modules: {{.reason}}. Its next start, or devvm update, builds it once that's fixed."
+
+[kernel_full_set_failed_subset]
+description = "version is the kernel's package version, or its bundle's key; reason is why the build failed, as the step that failed said it"
+other = "{{.vm}} starts with kernel {{.version}}'s subset of modules, because devvm couldn't build that kernel's full set: {{.reason}}. Its next start, or devvm update, builds it once that's fixed."
+
+[kernel_full_set_no_record]
+description = "folder is a kernel bundle's folder on this machine; why is what devvm found wrong with its record"
+other = "devvm can't build the full set of the modules of the kernel bundle in {{.folder}}, because its record can't be read: {{.why}}. Delete the folder if it's still there, then run devvm update, which builds the current kernel again."
+
+[kernel_full_set_damaged]
+description = "file is the full set's modules image on this machine; version is the kernel's package version, or its bundle's key; why is what devvm found wrong with it"
+other = "The full set of kernel {{.version}}'s modules, {{.file}}, is damaged: {{.why}}. Delete the file, and devvm builds it again when it's next needed, or says why it can't."
+
+[kernel_full_set_damaged_kept]
+description = "file is the full set's modules image on this machine; version is the kernel's package version, or its bundle's key; why is what devvm found wrong with it"
+other = "{{.vm}} keeps the kernel it has, because the full set of kernel {{.version}}'s modules, {{.file}}, is damaged: {{.why}}. Delete the file, and {{.vm}}'s next start builds it again, or says why it can't."
+
+[kernel_full_set_unbuildable]
+description = "version is the kernel's package version, or its bundle's key; folder is its bundle's folder"
+other = "This devvm can't build the full set of kernel {{.version}}'s modules, because it builds that kernel's bundle in {{.folder}} differently than the devvm that built it. Run devvm update, which builds the kernel again."
+
+[kernel_full_set_subset]
+description = "version is the kernel's package version, or its bundle's key"
+other = "{{.vm}} starts with kernel {{.version}}'s subset of modules, because this devvm can't build that kernel's full set. Run devvm update, which builds the kernel again, and {{.vm}} moves to its full set at its next start."
+
+[kernel_pin_waiting]
+description = "a status step: devvm waits while another devvm changes the current kernel"
+other = "waiting for another devvm to finish changing the current kernel"
 
 [kernel_dkms_failed_unnamed]
 description = "version is the kernel's package version, or its bundle's key"

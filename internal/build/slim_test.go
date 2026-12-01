@@ -322,9 +322,17 @@ func TestBuildSlim(t *testing.T) {
 
 // A slim base's build makes its bundle current only when none is: a
 // newer kernel is devvm update's to make current, and a base built since
-// doesn't take its VMs back to its own.
+// doesn't take its VMs back to its own. A pin it can't read fails the
+// build and is left as it is, as it can't tell whether one is current.
 func TestBuildSlimKeepsCurrentKernel(t *testing.T) {
 	st := newSlimTest(t)
+	write(t, st.b.Dirs.KernelPin(), "not a pin")
+	if err := st.build(t); err == nil {
+		t.Error("a pin it can't read")
+	}
+	if data, err := os.ReadFile(st.b.Dirs.KernelPin()); err != nil || string(data) != "not a pin" {
+		t.Errorf("the pin it can't read: %q, %v", data, err)
+	}
 	if err := state.WriteKernelPin(st.b.Dirs, state.KernelPin{Current: "cccccccccccc"}); err != nil {
 		t.Fatal(err)
 	}

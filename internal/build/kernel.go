@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"runtime"
 	"slices"
@@ -102,28 +101,77 @@ func (b Builds) Kernel(ctx context.Context, at string, full bool) (string, error
 	return b.buildBundle(ctx, spec, &pin, full)
 }
 
+// FullSetBuildable reports whether the kernel bundle with key, kept on
+// this machine, has its full set of modules or this devvm can build it:
+// a bundle whose key this devvm's recipe no longer gives, as after an
+// upgrade that changed a file of the bundle's build, can't have one, as
+// its build would give another bundle.
+func (b Builds) FullSetBuildable(key string) (bool, error) {
+	if kernel.HasFullSet(b.Dirs, key) {
+		return true, nil
+	}
+	rec, err := kernel.ReadRecord(b.Dirs, key)
+	if err != nil {
+		return false, err
+	}
+	now, err := image.NewBundle(b.Assets, rec.PackageVersion, rec.Arch, rec.Snapshot, rec.Busybox)
+	if err != nil {
+		return false, err
+	}
+	return now.Key() == key, nil
+}
+
 // FullSet makes sure the kernel bundle with key, kept on this machine,
 // has its full set of modules: built from the bundle's own snapshot when
 // it lacks one, which gives the same bundle, as its key holds everything
-// that made it.
+// that made it. A damaged full set is refused, naming the file to delete
+// (kernel_full_set_damaged), a bundle whose record can't be read names
+// its folder and devvm update (kernel_full_set_no_record), and one this
+// devvm can't build (FullSetBuildable) isn't built at all
+// (kernel_full_set_unbuildable).
 func (b Builds) FullSet(ctx context.Context, key string) error {
-	head, _, err := backend.ReadHead(b.Dirs.KernelFile(key, paths.KernelFullFile), backend.DiskHeadLen)
-	if err == nil {
-		return backend.ZeroHead(head)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	full := b.Dirs.KernelFile(key, paths.KernelFullFile)
+	kept := func() (bool, error) {
+		err := backend.CheckDiskSource(full)
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, fs.ErrNotExist):
+			return false, nil
+		}
+		return false, msg.KernelFullSetDamaged(full, kernel.Version(b.Dirs, key), err.Error()).Because(err)
+	}
+	if ok, err := kept(); ok || err != nil {
+		return err
+	}
+	// Under the bundle's own lock, looked for again: two launches that both
+	// need it build it once. The lock is on the bundle's key; Kernel's own
+	// is on its build's key, which hashes the recipe, so the two never meet.
+	unlock, err := b.lockBuild(ctx, bundleImage, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if ok, err := kept(); ok || err != nil {
 		return err
 	}
 	rec, err := kernel.ReadRecord(b.Dirs, key)
 	if err != nil {
-		return err
+		return msg.KernelFullSetNoRecord(b.Dirs.Kernel(key), err.Error()).Because(err)
 	}
-	defer b.Status(msg.CheckingKernel(rec.Snapshot))()
+	unbuildable := msg.KernelFullSetUnbuildable(b.Dirs.Kernel(key), rec.PackageVersion)
+	if ok, err := b.FullSetBuildable(key); err != nil {
+		return err
+	} else if !ok {
+		return unbuildable
+	}
+	defer b.Status(msg.BuildingFullSet(rec.PackageVersion))()
 	got, err := b.Kernel(ctx, rec.Snapshot, true)
 	if err != nil {
 		return err
 	}
 	if got != key {
-		return fmt.Errorf("the full set of kernel bundle %s built bundle %s", key, got)
+		return unbuildable
 	}
 	return nil
 }
@@ -136,6 +184,9 @@ func (b Builds) FullSet(ctx context.Context, key string) error {
 // modules has gets the full set built (FullSet).
 func (b Builds) layerKernel(ctx context.Context, name image.Name) error {
 	layers := name.Layers()
+	if len(layers) == 0 {
+		return nil
+	}
 	layer := layers[len(layers)-1]
 	data, err := b.LayerData(layer)
 	if err != nil {

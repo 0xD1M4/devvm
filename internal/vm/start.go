@@ -99,7 +99,12 @@ func (s starter) bringUp(ctx context.Context, t *target, o upOpts) (backend.Conf
 			return conf, err
 		}
 	}
+	// A slim VM's move is its kernel once the self-check passes on it;
+	// one that fails it, which still stops the VM, isn't left on it.
 	if err := s.Proxy.SelfCheck(ctx, b, st, start); err != nil {
+		return conf, kernels(s).checksFailedOn(ctx, t, err)
+	}
+	if err := kernels(s).checked(ctx, t); err != nil {
 		return conf, err
 	}
 	if err := s.pinHostKeys(ctx, b, vm); err != nil {
@@ -174,7 +179,7 @@ func (s starter) goOn(ctx context.Context, t *target, mode string, mountsLater b
 	s.nextStart(t.st, t.in, conf, mountsLater)
 	s.checkRunningPins(ctx, t)
 	if err := s.checkMounted(ctx, t, conf.AgentSocket); err != nil {
-		return conf, err
+		return conf, kernels(s).checksFailedOn(ctx, t, err)
 	}
 	return conf, kernels(s).after(ctx, t, conf.AgentSocket)
 }
@@ -684,17 +689,28 @@ func (s starter) reloadAgent(ctx context.Context, mode string) error {
 // folder with that mode, which that start checks (Want.CheckCache).
 func (s starter) start(ctx context.Context, t *target, conf backend.Confinement) (backend.Confinement, error) {
 	got, err := s.startOnce(ctx, t, conf, false)
-	// A slim VM that didn't boot the kernel it moved to starts again on
-	// the one it had.
-	if errors.Is(err, backend.ErrNoBoot) {
+	// A slim VM that didn't boot the kernel it moved to, or didn't mount
+	// its project folder on it, starts again on the one it had.
+	_, unchecked := errors.AsType[*checksError](err)
+	if errors.Is(err, backend.ErrNoBoot) || unchecked {
 		var why msg.M
 		if le, ok := errors.AsType[*backend.LoggedError](err); ok {
 			why = le.Msg
+		} else if m, ok := errors.AsType[msg.M](err); ok {
+			why = m
 		}
-		if again, ferr := kernels(s).fallBack(ctx, t, why); ferr != nil {
+		failed, again, ferr := kernels(s).fallBack(ctx, t, why)
+		if ferr != nil {
 			return got, ferr
-		} else if again {
+		}
+		if again {
+			// A remount that failed still booted the kernel it had.
 			got, err = s.startOnce(ctx, t, conf, false)
+			if _, remount := errors.AsType[*backend.RemountError](err); err == nil || remount {
+				if err := kernels(s).failedOn(ctx, t, failed); err != nil {
+					return got, err
+				}
+			}
 		}
 	}
 	if _, ok := errors.AsType[*backend.RemountError](err); !ok || ctx.Err() != nil {
@@ -793,13 +809,17 @@ func (s starter) startOnce(ctx context.Context, t *target, conf backend.Confinem
 	}
 	// A slim VM's own init mounts its project folder, and boots on
 	// without a mount that failed: checked as soon as it runs, and
-	// stopped again without it, as its self-check hasn't run.
+	// stopped again without it, as its self-check hasn't run. On a kernel
+	// it moved to, start falls back as for a boot that failed.
 	if st.Layout == state.SlimLayout {
 		if err := s.checkMounted(ctx, t, conf.AgentSocket); err != nil {
 			if serr := b.Stop(ctx, vm); serr != nil {
 				s.Warn(msg.StopFailed(vm))
 			}
 			s.Proxy.Stop(vm)
+			if t.kernel.Moves() && ctx.Err() == nil {
+				return conf, &checksError{Err: err}
+			}
 			return conf, err
 		}
 	}
@@ -917,3 +937,13 @@ func undoStart(e *Env, b backend.Backend, vm vmname.VM) func(context.Context) {
 		e.Forwarders.Stop(vm)
 	}
 }
+
+// checksError is a slim VM's project folder that wasn't mounted on a
+// kernel its start moved it to, once the VM was stopped again: start falls
+// back to the kernel it had, as for a boot that failed.
+type checksError struct{ Err error }
+
+func (e *checksError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the check's error.
+func (e *checksError) Unwrap() error { return e.Err }
