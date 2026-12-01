@@ -1,6 +1,8 @@
 package kernel
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"os"
 	"path/filepath"
@@ -105,6 +107,64 @@ func TestParseRecord(t *testing.T) {
 	} {
 		if _, err := ParseRecord([]byte(data)); !errors.Is(err, ErrRecord) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A kept bundle is sound when its record is its own, its kernel and
+// initrd are what Lima boots on the architecture, and its modules image's
+// head is zero; a damaged or missing file of any isn't.
+func TestSound(t *testing.T) {
+	d := paths.Dirs{Data: t.TempDir()}
+	key := "0123456789ab"
+	kernelHead := make([]byte, 0x240)
+	copy(kernelHead, "MZ")
+	copy(kernelHead[0x38:], "ARMd")
+	var initrd bytes.Buffer
+	zw := gzip.NewWriter(&initrd)
+	if _, err := zw.Write([]byte("init")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	good := map[string][]byte{
+		paths.KernelRecordFile:  []byte("key " + key + "\npackage-version 7.0.0-44.44\nrelease 7.0.0-44-generic\narch arm64\nsnapshot 20261128T000000Z\nbusybox-static 1\n"),
+		paths.KernelImageFile:   kernelHead,
+		paths.KernelInitrdFile:  initrd.Bytes(),
+		paths.KernelModulesFile: make([]byte, 2048),
+	}
+	write := func(files map[string][]byte) {
+		t.Helper()
+		if err := os.MkdirAll(d.Kernel(key), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, data := range files {
+			if err := os.WriteFile(d.KernelFile(key, name), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(good)
+	if err := Sound(d, key, "arm64"); err != nil {
+		t.Fatalf("a good bundle: %v", err)
+	}
+	if err := Sound(d, key, "amd64"); err == nil {
+		t.Error("another architecture's kernel")
+	}
+	for name := range good {
+		write(good)
+		if err := os.WriteFile(d.KernelFile(key, name), []byte{1}, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Sound(d, key, "arm64"); err == nil {
+			t.Errorf("a damaged %s", name)
+		}
+		if err := os.Remove(d.KernelFile(key, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := Sound(d, key, "arm64"); err == nil {
+			t.Errorf("no %s", name)
 		}
 	}
 }

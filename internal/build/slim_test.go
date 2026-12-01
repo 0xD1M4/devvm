@@ -307,7 +307,7 @@ func TestBuildSlim(t *testing.T) {
 		t.Errorf("the package set: %+v, %v", set, err)
 	}
 	// The first slim base's bundle is current.
-	if pin, err := state.ReadKernelPin(st.b.Dirs); err != nil || pin.Current != bundle.Key() || pin.Made.IsZero() {
+	if pin, err := state.ReadKernelPin(st.b.Dirs); err != nil || pin.Current != bundle.Key() || pin.Snapshot != st.s.At || pin.Made.IsZero() {
 		t.Errorf("the current kernel: %+v, %v", pin, err)
 	}
 	// Built: nothing more is pinned or built.

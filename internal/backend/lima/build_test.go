@@ -310,6 +310,43 @@ func TestBuildSlimBase(t *testing.T) {
 	}
 }
 
+// A kernel bundle's build alone runs as a slim base's does, takes its
+// files, and deletes its build VM, making no image's instance of it, its
+// steps counted without one.
+func TestBuildBundleAlone(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			l, f := buildLima(t, goos, "")
+			var totals []int
+			l.Reporter = &msg.Fake{OnSteps: func(n int) { totals = append(totals, n) }}
+			const inst = vmname.ImagePrefix + baseKey
+			spec := slimSpec(t, l)
+			spec.Bundle = true
+			spec.Recipe.Steps = []image.Step{{Name: "slim/build.sh", Data: []byte("build\n"), Args: []string{"bundle", "20261128T000000Z", "full"}, Root: true}}
+			took := false
+			spec.Slim = &backend.Slim{Take: func(io.Reader) (backend.SlimFiles, error) {
+				took = true
+				return backend.SlimFiles{Kernel: "/d/kernels/k/kernel", Initrd: "/d/kernels/k/initrd"}, nil
+			}}
+			if _, err := l.BuildImage(t.Context(), spec); err != nil {
+				t.Fatal(err)
+			}
+			lines := f.lines()
+			if !took || lines[len(lines)-1] != "limactl delete -f "+inst {
+				t.Errorf("took %v, then %q", took, lines[len(lines)-1])
+			}
+			if creates := slices.DeleteFunc(slices.Clone(lines), func(s string) bool { return !strings.HasPrefix(s, "limactl create") }); len(creates) != 1 {
+				t.Errorf("made %d instances: %q", len(creates), creates)
+			}
+			// Its run's steps: the labelled commands it ran and taking its
+			// files out.
+			if len(totals) != 1 || totals[0] != f.labelled+1 {
+				t.Errorf("counted %v steps, ran %d and took the files out", totals, f.labelled)
+			}
+		})
+	}
+}
+
 // A slim VM's console is vz's virtio console on macOS, and QEMU's serial
 // port on Linux, ttyS0 on amd64 and ttyAMA0 on arm64; base's key ends the
 // command line.

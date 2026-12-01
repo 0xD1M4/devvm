@@ -61,8 +61,10 @@ type Overrides struct {
 	// before now and Ubuntu's; ArchiveKey (DEVVM_ARCHIVE_KEY) is a keyring
 	// file in place of devvm's copy of Ubuntu's archive key, which the
 	// snapshot's and the packages' InRelease files are checked against
-	// (archiveKeyFS), so a test signs its own.
-	Snapshot, SnapshotURL, ArchiveKey string
+	// (archiveKeyFS), so a test signs its own. ArchiveURL
+	// (DEVVM_ARCHIVE_URL) is the live archive the daily kernel check reads,
+	// in place of your mirror and Ubuntu's, which a file:// folder can be.
+	Snapshot, SnapshotURL, ArchiveKey, ArchiveURL string
 	// LockOrder, in every test build, checks the order the state's
 	// locks are taken in (state.CheckLockOrder), and that every lock's
 	// wait shows (platform.CheckWaiting).
@@ -182,6 +184,7 @@ func readOverrides(getenv func(string) string) (Overrides, error) {
 		Snapshot:    getenv("DEVVM_SNAPSHOT"),
 		SnapshotURL: getenv("DEVVM_SNAPSHOT_URL"),
 		ArchiveKey:  getenv("DEVVM_ARCHIVE_KEY"),
+		ArchiveURL:  getenv("DEVVM_ARCHIVE_URL"),
 		LockOrder:   true,
 	}, nil
 }

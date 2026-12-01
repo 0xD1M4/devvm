@@ -62,13 +62,17 @@ func slimImages(goos, goarch string, f backend.SlimFiles) []limaImage {
 
 // slimSteps is how many steps a slim base's build adds to the count:
 // taking its files out (takeSlim), the build VM's deletion and the
-// image's instance's creation, and around each step in its root, the
-// CAs' and sudo's scripts that host needs.
+// image's instance's creation, which a kernel bundle's build alone
+// doesn't make, and around each step in its root, the CAs' and sudo's
+// scripts that host needs.
 func slimSteps(spec backend.ImageSpec, host backend.HostProxy) int {
 	if spec.Slim == nil {
 		return 0
 	}
 	n := 3
+	if spec.Bundle {
+		n = 2
+	}
 	for _, s := range spec.Recipe.Steps {
 		if !inRoot(s) {
 			continue
@@ -86,8 +90,9 @@ func slimSteps(spec backend.ImageSpec, host backend.HostProxy) int {
 // remakeSlim, for a slim base (spec's Slim), deletes the build VM inst,
 // stopped, and makes the image's instance under its name from files, with
 // yaml's settings (slim.yaml) and size, at the template's disk: created is false
-// meanwhile, so a failure's cleanup deletes what's left of it. Nothing
-// for any other image.
+// meanwhile, so a failure's cleanup deletes what's left of it. A kernel
+// bundle's build alone (spec's Bundle) makes no image. Nothing for any
+// other image.
 func (l *images) remakeSlim(ctx context.Context, inst vmname.VM, spec backend.ImageSpec, yaml []byte, size backend.Size, files backend.SlimFiles, created *atomic.Bool) error {
 	if spec.Slim == nil {
 		return nil
@@ -95,6 +100,9 @@ func (l *images) remakeSlim(ctx context.Context, inst vmname.VM, spec backend.Im
 	created.Store(false)
 	if err := l.delete(ctx, inst); err != nil {
 		return err
+	}
+	if spec.Bundle {
+		return nil
 	}
 	size.DiskGiB = backend.SlimTemplateGiB
 	if err := l.create(ctx, msg.Creating(inst), inst, yaml, createArgs(inst, slimImages(l.OS, l.Arch, files), size)); err != nil {

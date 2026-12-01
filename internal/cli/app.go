@@ -170,6 +170,7 @@ func (a *app) vmEnv() (*vm.Env, error) {
 		e.PasteWait = time.Duration(a.testOverrides().PasteWait) * time.Second
 		e.Layout = a.testOverrides().Layout
 		e.SnapshotAt, e.SnapshotURL = a.testOverrides().Snapshot, a.testOverrides().SnapshotURL
+		e.ArchiveURL = a.testOverrides().ArchiveURL
 		if v := a.testOverrides().Volume; v != "" {
 			e.VolumesOnly = true
 			e.Volumes = func(context.Context, platform.FolderStat) (string, error) {

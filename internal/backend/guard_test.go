@@ -53,6 +53,9 @@ func TestImageSpecValidate(t *testing.T) {
 		{"a slim base without its files", func(s *backend.ImageSpec) { slimBase(s); s.Slim = nil }, "slim base"},
 		{"a slim layer's slim files", func(s *backend.ImageSpec) { slimBase(s); s.Parent = layerKey }, "slim base"},
 		{"a slim --from base's files", func(s *backend.ImageSpec) { slimBase(s); s.From = &backend.From{Ref: "node:24"} }, "slim base"},
+		{"a kernel bundle alone", func(s *backend.ImageSpec) { slimBase(s); s.Bundle = true }, ""},
+		{"a legacy base's kernel bundle", func(s *backend.ImageSpec) { s.Bundle = true }, "kernel bundle"},
+		{"a slim layer's kernel bundle", func(s *backend.ImageSpec) { slimBase(s); s.Slim, s.Parent, s.Bundle = nil, layerKey, true }, "kernel bundle"},
 		{"a legacy base's chroot", func(s *backend.ImageSpec) {
 			s.Recipe.Steps = []image.Step{{Name: "base.sh", Chroot: backend.SlimRoot}}
 		}, "chroot"},

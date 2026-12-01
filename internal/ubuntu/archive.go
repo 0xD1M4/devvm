@@ -46,6 +46,9 @@ type Release struct {
 	Suite string    // resolute, resolute-updates…
 	Date  time.Time // when Ubuntu signed it
 	lists []List
+	// gz is each component's Packages.gz, which the daily kernel check
+	// reads (Finder.Kernel).
+	gz []List
 }
 
 // List is one of a suite's uncompressed package lists, as its InRelease
@@ -99,10 +102,11 @@ func knownSuite(s string) bool {
 	return slices.Contains([]string{Series, Series + "-updates", Series + "-security", Series + "-backports"}, s)
 }
 
-var listSum = regexp.MustCompile(`^ ([0-9a-f]{64}) +([0-9]+) +([a-z0-9-]+/binary-[a-z0-9]+/Packages)$`)
+var listSum = regexp.MustCompile(`^ ([0-9a-f]{64}) +([0-9]+) +([a-z0-9-]+/binary-[a-z0-9]+/Packages)(\.gz)?$`)
 
 // readRelease reads a verified InRelease's text: its Suite, its Date and,
-// of its SHA256 field, each component's uncompressed Packages list.
+// of its SHA256 field, each component's Packages list, uncompressed and
+// gzipped.
 func readRelease(text string) (Release, error) {
 	var r Release
 	field := ""
@@ -114,7 +118,11 @@ func readRelease(text string) (Release, error) {
 				if err != nil {
 					return Release{}, ErrRelease
 				}
-				r.lists = append(r.lists, List{Path: m[3], SHA256: m[1], Size: n})
+				if m[4] != "" {
+					r.gz = append(r.gz, List{Path: m[3] + m[4], SHA256: m[1], Size: n})
+				} else {
+					r.lists = append(r.lists, List{Path: m[3], SHA256: m[1], Size: n})
+				}
 			}
 			continue
 		}

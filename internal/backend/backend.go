@@ -321,6 +321,10 @@ type ImageSpec struct {
 	// Slim is what a slim base's build gives back (internal/build's): nil
 	// for any other image.
 	Slim *Slim
+	// Bundle is a slim base's build that gives back a kernel bundle alone
+	// (Slim's Take), from which no image is made: its build VM goes once
+	// its files are taken. Only a slim base's (SlimBase).
+	Bundle bool
 }
 
 // SlimBase reports whether s is a slim base from the backend's own

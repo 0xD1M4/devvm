@@ -892,6 +892,26 @@ other = "{{.vm}} didn't boot kernel {{.version}}, so devvm starts it on kernel {
 description = "modules are the DKMS modules that weren't built, by name and version; version is the kernel's package version, or its bundle's key"
 other = "{{.vm}}'s DKMS modules {{.modules}} aren't built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
 
+[checking_kernel]
+description = "a status step: devvm update checks the kernel slim VMs move to, and builds it when it's newer or damaged; time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
+other = "checking the kernel of Ubuntu's archive at {{.time}}"
+
+[kernel_building]
+description = "time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
+other = "Building the kernel slim VMs boot, from Ubuntu's archive as it was at {{.time}}"
+
+[kernel_current]
+description = "version is the kernel's package version"
+other = "Kernel {{.version}} is current now: each slim VM on this machine moves to it at its next start, and one with DKMS modules asks first."
+
+[kernel_newer]
+description = "version is the kernel's package version"
+other = "Ubuntu has a newer kernel for slim VMs, {{.version}}. Run devvm update to move them to it."
+
+[slim_bundle_damaged]
+description = "file is a kernel bundle's file on this machine; folder is the bundle's; why is what devvm found wrong with it"
+other = "{{.file}} can't boot {{.vm}}: {{.why}}. Delete {{.folder}}, then run devvm update, which builds the current kernel again."
+
 [kernel_dkms_failed_unnamed]
 description = "version is the kernel's package version, or its bundle's key"
 other = "{{.vm}}'s DKMS modules aren't all built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."

@@ -40,6 +40,12 @@ func SnapshotSuites() []string {
 // SnapshotTime is t as snapshot.ubuntu.com names a time, in UTC.
 func SnapshotTime(t time.Time) string { return t.UTC().Format(snapshotLayout) }
 
+// SnapshotBefore is the snapshot devvm pins at now: the start of the hour
+// before, which the snapshot service has whole.
+func SnapshotBefore(now time.Time) string {
+	return SnapshotTime(now.Add(-time.Hour).Truncate(time.Hour))
+}
+
 // ParseSnapshotTime reads a time as SnapshotTime writes it.
 func ParseSnapshotTime(s string) (time.Time, error) {
 	t, err := time.Parse(snapshotLayout, s)

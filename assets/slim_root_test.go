@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -100,6 +101,49 @@ func TestSlimSources(t *testing.T) {
 				t.Errorf("apt's lists weren't updated: %q", h.calls(t))
 			}
 		})
+	}
+}
+
+// build.sh lists leaves apt only the snapshot's lists, and its lock and
+// partial folder, which apt.sh end then gives back; a replay's lists are
+// left as they are. build.sh bundle takes the full set alone after its
+// time.
+func TestSlimLists(t *testing.T) {
+	const url = "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"
+	keep := []string{"snapshot.ubuntu.com_ubuntu_20261128T000000Z_dists_resolute_InRelease", "lock", "partial"}
+	gone := []string{"ports.ubuntu.com_ubuntu-ports_dists_resolute_InRelease", "snapshot.ubuntu.com_ubuntu_20261127T000000Z_dists_resolute_InRelease"}
+	for _, replay := range []bool{false, true} {
+		h := newSlimHarness(t)
+		h.lend(t, "rm")
+		lists := filepath.Join(h.dir, "vm/var/lib/apt/lists")
+		must(t, os.MkdirAll(lists, 0o750))
+		for _, n := range slices.Concat(keep, gone) {
+			must(t, os.WriteFile(filepath.Join(lists, n), nil, 0o600))
+		}
+		if replay {
+			must(t, os.MkdirAll(filepath.Join(h.dir, "vm/var/cache/devvm/packages/in"), 0o750))
+			must(t, os.WriteFile(filepath.Join(h.dir, "vm/var/cache/devvm/packages/in/Packages"), nil, 0o600))
+		}
+		if out, code := h.exit(t, slimBash(t), "build.sh", "lists", url); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		for _, n := range keep {
+			if _, err := os.Lstat(filepath.Join(lists, n)); err != nil {
+				t.Errorf("replay %v: %s gone", replay, n)
+			}
+		}
+		for _, n := range gone {
+			if _, err := os.Lstat(filepath.Join(lists, n)); (err == nil) != replay {
+				t.Errorf("replay %v: %s: %v", replay, n, err)
+			}
+		}
+	}
+	h := newSlimHarness(t)
+	if out, code := h.exit(t, slimBash(t), "build.sh", "bundle", "20261128T000000Z", "subset"); code == 0 || !strings.Contains(out, "not a set of modules") {
+		t.Errorf("another set: exit %d: %s", code, out)
+	}
+	if out, code := h.exit(t, slimBash(t), "build.sh", "bundle", "20261128T000000Z", "full", "x"); code == 0 || !strings.Contains(out, "usage") {
+		t.Errorf("one argument more: exit %d: %s", code, out)
 	}
 }
 

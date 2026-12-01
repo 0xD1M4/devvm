@@ -1,5 +1,5 @@
 #!/bin/bash
-# bundle.sh DEBS OUT TIME: a slim base's kernel bundle, from the .deb files in DEBS that apt checked
+# bundle.sh DEBS OUT TIME [full]: a slim base's kernel bundle, from the .deb files in DEBS that apt checked
 # against the snapshot of TIME's signed lists (linux-image-generic, which names the kernel, and
 # linux-image-unsigned, linux-modules, both linux-headers and busybox-static, one each), into OUT:
 #   kernel         arm64: the uncompressed Image cut out of the package's EFI zboot vmlinuz; amd64: its bzImage
@@ -7,6 +7,7 @@
 #   modules.erofs  the subset's modules (subset.txt), decompressed and depmod'ed, as an lz4hc EROFS
 #                  image labelled devvm-mods, with devvm/release, devvm/package-version, devvm/key
 #                  and devvm/snapshot
+#   modules-full.erofs  with full only: every module, as the subset's image is made
 #   config         the kernel's config
 #   modules.map    "CONFIG_X module" for each option the headers' Kbuild files build a module of
 #   bundle.txt     its key, the kernel's package version and release, the architecture, the snapshot,
@@ -53,8 +54,8 @@ if [[ ${1:-} == --manifest && $# == 5 ]]; then
   manifest "$2" "$3" "$4" "$5"
   exit 0
 fi
-[[ $# == 3 ]] || { echo "usage: bundle.sh DEBS OUT TIME" >&2; exit 2; }
-debs=$1 out=$2 at=$3
+[[ $# == 3 || $# == 4 && $4 == full ]] || { echo "usage: bundle.sh DEBS OUT TIME [full]" >&2; exit 2; }
+debs=$1 out=$2 at=$3 set=${4:-}
 
 image=$(one 'linux-image-unsigned-*.deb')
 busybox_deb=$(one 'busybox-static_*.deb')
@@ -81,7 +82,7 @@ mods=$w/x/usr/lib/modules/$rel
 [[ -d $mods ]] || mods=$w/x/lib/modules/$rel
 [[ -d $mods ]] || die "linux-modules-$rel has no modules folder"
 mkdir -p "$out"
-rm -f "$out/kernel" "$out/initrd" "$out/modules.erofs" "$out/config" "$out/modules.map" "$out/bundle.txt"
+rm -f "$out/kernel" "$out/initrd" "$out/modules.erofs" "$out/modules-full.erofs" "$out/config" "$out/modules.map" "$out/bundle.txt"
 
 # uuid SEED: a UUID made from SEED, the same for the same SEED.
 uuid() {
@@ -180,6 +181,17 @@ find "$hdr" \( -name Makefile -o -name Kbuild \) -print0 | sort -z | xargs -0 -r
   sed -n 's/^obj-\$(\(CONFIG_[A-Za-z0-9_]*\))[[:space:]]*[:+]\{0,1\}=[[:space:]]*\(.*\)$/\1 \2/p' |
   awk 'NR == FNR { have[$0] = 1; next } { for (i = 2; i <= NF; i++) { m = $i; if (m !~ /\.o$/) continue; sub(/\.o$/, "", m); if (m in have) print $1, m } }' \
     "$w/names" - | sort -u > "$out/modules.map"
+
+# --- the full set, only when asked for: every module, as the subset's image is made ---
+if [[ $set == full ]]; then
+  mkdir -p "$full/devvm"
+  echo "$ver" > "$full/devvm/package-version"
+  echo "$rel" > "$full/devvm/release"
+  echo "$key-full" > "$full/devvm/key"
+  echo "$at" > "$full/devvm/snapshot"
+  mkfs.erofs --quiet -T"$SOURCE_DATE_EPOCH" -U"$(uuid "devvm-mods $key full")" -L devvm-mods --all-root -x -1 \
+    -zlz4hc,12 -C65536 "$out/modules-full.erofs" "$full"
+fi
 
 # --- the record ---
 {

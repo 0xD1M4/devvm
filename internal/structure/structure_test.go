@@ -378,6 +378,7 @@ func devvmGoroutineSites() map[string]string {
 		"internal/backend/lima/packages.go: takeOut":        "takeOut, on taken, once the VM's tar has ended and the pipe is closed",
 		"internal/backend/lima/qemu.go: Connect":            detached + "QEMU's side to the connection, which ends as Connect closes it; devvm _qemu connect exits once Connect returns",
 		"internal/cli/release.go: releaseNotice":            detached + "the release check's refresh, which the run waits for up to releaseWait and then leaves: the run's context and the fetch client's timeout bound it",
+		"internal/cli/kernel.go: kernelNotice":              detached + "the daily kernel check's refresh, which the run waits for up to releaseWait and then leaves: the run's context and the check's own timeout bound it",
 		"internal/daemon/daemon.go: Spawn":                  "the Handle's Done, closed once it has reaped the process, which ends it",
 		"internal/tools/parallel.go: Share.buildAll":        "buildAll's wg.Wait, each slot's worker ending once the files to build are all handed out",
 		"internal/fetch/resume.go: Resumable.try":           detached + "the stall's AfterFunc, which only cancels the try's own context, and which the try's deferred stop ends",
@@ -468,7 +469,7 @@ func devvmStatusSites() map[string]string {
 		clone    = "a --clone VM's host git, under its caller's status line: a new --clone VM's and devvm clone on's look at its repos (clone_planning), a launch's setup (setting_up_vm), devvm clone add's (clone_reading, clone_adding), clone fetch's (clone_fetching), the check before a delete or a remake (clone_checking) and clone off's (git_protecting)"
 		imported = "under devvm agent import's status lines (agent_import_reading, agent_store_saving)"
 		saved    = "under devvm agent save's status lines (agent_save_comparing, agent_store_saving)"
-		build    = "under a build's status line (checking_image), around its lookups and steps"
+		build    = "under a build's status line (checking_image, or devvm update's checking_kernel), around its lookups and steps, or the daily kernel check, which a launch waits for a second at most"
 		release  = "under devvm upgrade's status lines (upgrade_checking, upgrade_downloading), or the daily release check, which a launch waits for a second at most"
 		inVM     = "a command in the VM, under its caller's status line (TestLaunchStatusLines checks a launch's), or on the terminal with the streams its caller gives it"
 		keychain = "one call to macOS's security tool, which answers at once; macOS shows its own dialog when it asks"
@@ -490,6 +491,7 @@ func devvmStatusSites() map[string]string {
 		"internal/from/from.go: DockerRunning":                    build,
 		"internal/from/registry.go: Registry.token":               build,
 		"internal/ubuntu/ubuntu.go: Finder.fetch":                 build,
+		"internal/ubuntu/kernel.go: Finder.suiteKernel":           "the daily kernel check, in the background of a launch, which waits for it a second at most",
 		"internal/ubuntu/ubuntu.go: Download":                     "under its caller's status line: Lima's download of the cloud image (downloading_ubuntu)",
 		"internal/gitprotect/gitprotect.go: git":                  launch,
 		"internal/gitprotect/gitprotect.go: hasHooks":             launch,

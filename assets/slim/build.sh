@@ -10,13 +10,15 @@
 #                devvm's copy of the archive key alone, at the snapshot's TIME
 #   enter        root/ made ready for a chroot: /proc, /sys and /dev, this VM's apt sources, lists and
 #                package cache, so what installs there is recorded with the rest, and no services
-#   bundle TIME  the kernel's packages for linux-image-generic's release, from the same sources, and
-#                bundle.sh's kernel bundle of them in out/
+#   bundle TIME [full]  the kernel's packages for linux-image-generic's release, from the same
+#                sources, and bundle.sh's kernel bundle of them in out/, with its full set of modules
+#                too when full is given
 #   finish       the guest (install.sh), the root's own settings, and the check that apt can't put a
 #                kernel in it
 #   leave URL    root/ out of the chroot: its own apt sources (Ubuntu's archive, never the snapshot at
-#                URL), no lists or packages; and this VM's lists down to the snapshot's, which apt.sh
-#                end then gives back
+#                URL), no lists or packages; and this VM's lists down to the snapshot's (lists)
+#   lists URL    this VM's lists down to the snapshot's at URL, which apt.sh end then gives back: a
+#                kernel bundle's build alone, which makes no root, runs sources, tools, bundle and this
 #   seal         the checks that the root holds nothing of the build or of anyone
 #   image GIB    the root as an lz4hc EROFS image labelled devvm-root, with devvm/base-key, and the
 #                template, an ext4 file system of GIB GiB labelled devvm-disk, in out/
@@ -157,7 +159,8 @@ enter() {
 }
 
 bundle() {
-  local at=$1 abi w=$S/bundle
+  local at=$1 set=${2:-} abi w=$S/bundle
+  [[ -z $set || $set == full ]] || die "not a set of modules: $set"
   rm -rf "$w"
   mkdir -p "$w/debs" "$OUT"
   chmod 755 "$w" "$w/debs"
@@ -171,7 +174,7 @@ bundle() {
     "linux-headers-$abi-generic" "linux-headers-$abi" busybox-static)
   # Recorded with the rest by apt.sh end.
   cp "$w"/debs/*.deb /var/cache/apt/archives/
-  bash "$F/bundle.sh" "$w/debs" "$OUT" "$at"
+  bash "$F/bundle.sh" "$w/debs" "$OUT" "$at" ${set:+"$set"}
   rm -rf "$w"
 }
 
@@ -217,7 +220,7 @@ finish() {
 }
 
 leave() {
-  local url=$1 m f keep
+  local url=$1 m f
   for m in "$F" /var/cache/devvm /var/lib/apt/lists /var/cache/apt/archives /dev/pts /dev /sys /proc; do
     ! mountpoint -q "$ROOT$m" || umount "$ROOT$m"
   done
@@ -233,9 +236,16 @@ leave() {
   rm -rf "${ROOT:?}"/var/lib/apt/lists/* "${ROOT:?}"/var/cache/apt/archives/*.deb "${ROOT:?}"/var/cache/apt/*.bin
   rm -f "$ROOT/etc/resolv.conf"
   ln -s ../run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
+  lists "$url"
+}
+
+# lists URL: this VM's lists down to the snapshot's at URL, which apt.sh end then gives back;
+# nothing when replaying.
+lists() {
+  local keep f
   replaying && return 0
-  keep=$(listprefix "$url")
-  for f in /var/lib/apt/lists/*; do
+  keep=$(listprefix "$1")
+  for f in "$V"/var/lib/apt/lists/*; do
     case ${f##*/} in lock | partial | "$keep"*) ;; *) rm -rf "$f" ;; esac
   done
 }
@@ -343,13 +353,17 @@ out() {
 }
 
 case ${1:-} in
-  sources | root | bundle | leave | image)
+  sources | root | leave | lists | image)
     [[ $# == 2 ]] || die "usage: build.sh $1 ARG"
     "$1" "$2"
+    ;;
+  bundle)
+    [[ $# == 2 || $# == 3 ]] || die "usage: build.sh bundle TIME [full]"
+    bundle "$2" "${3:-}"
     ;;
   tools | enter | finish | seal | out)
     [[ $# == 1 ]] || die "usage: build.sh $1"
     "$1"
     ;;
-  *) die "usage: build.sh sources|tools|root|enter|bundle|finish|leave|seal|image|out" ;;
+  *) die "usage: build.sh sources|tools|root|enter|bundle|finish|leave|lists|seal|image|out" ;;
 esac

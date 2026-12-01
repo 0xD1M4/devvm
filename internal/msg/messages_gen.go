@@ -823,6 +823,11 @@ func CheckingImage(image string) M {
 	return M{id: "checking_image", vals: []val{{"image", image}}}
 }
 
+// CheckingKernel is [checking_kernel]: "checking the kernel of Ubuntu's archive at {{.time}}"
+func CheckingKernel(time string) M {
+	return M{id: "checking_kernel", vals: []val{{"time", time}}}
+}
+
 // CheckingNetwork is [checking_network]: "checking {{.vm}}'s network"
 func CheckingNetwork(vm vmname.VM) M {
 	return M{id: "checking_network", vals: []val{{"vm", string(vm)}}}
@@ -2703,6 +2708,16 @@ func Kept(vm vmname.VM) M {
 	return M{id: "kept", vals: []val{{"vm", string(vm)}}}
 }
 
+// KernelBuilding is [kernel_building]: "Building the kernel slim VMs boot, from Ubuntu's archive as it was at {{.time}}"
+func KernelBuilding(time string) M {
+	return M{id: "kernel_building", vals: []val{{"time", time}}}
+}
+
+// KernelCurrent is [kernel_current]: "Kernel {{.version}} is current now: each slim VM on this machine moves to it at its next start, and one with DKMS modules asks first."
+func KernelCurrent(version string) M {
+	return M{id: "kernel_current", vals: []val{{"version", version}}}
+}
+
 // KernelDkmsFailed is [kernel_dkms_failed]: "{{.vm}}'s DKMS modules {{.modules}} aren't built for kernel {{.version}}. In the VM, /var/lib/devvm/kmod-failed says why."
 func KernelDkmsFailed(modules string, version string, vm vmname.VM) M {
 	return M{id: "kernel_dkms_failed", vals: []val{{"modules", modules}, {"version", version}, {"vm", string(vm)}}}
@@ -2746,6 +2761,11 @@ func KernelMoveRefused(version string, vm vmname.VM) M {
 // KernelMoving is [kernel_moving]: "Moving {{.vm}} to kernel {{.version}}."
 func KernelMoving(version string, vm vmname.VM) M {
 	return M{id: "kernel_moving", vals: []val{{"version", version}, {"vm", string(vm)}}}
+}
+
+// KernelNewer is [kernel_newer]: "Ubuntu has a newer kernel for slim VMs, {{.version}}. Run devvm update to move them to it."
+func KernelNewer(version string) M {
+	return M{id: "kernel_newer", vals: []val{{"version", version}}}
 }
 
 // KernelRetry is [kernel_retry]: "{{.vm}} didn't boot kernel {{.version}} at an earlier start, and booted kernel {{.from}} instead. Try {{.version}} again?"
@@ -5033,6 +5053,11 @@ func SlimBootFailed(console string, vm vmname.VM) M {
 	return M{id: "slim_boot_failed", vals: []val{{"console", console}, {"vm", string(vm)}}}
 }
 
+// SlimBundleDamaged is [slim_bundle_damaged]: "{{.file}} can't boot {{.vm}}: {{.why}}. Delete {{.folder}}, then run devvm update, which builds the current kernel again."
+func SlimBundleDamaged(file string, folder string, vm vmname.VM, why string) M {
+	return M{id: "slim_bundle_damaged", vals: []val{{"file", file}, {"folder", folder}, {"vm", string(vm)}, {"why", why}}}
+}
+
 // SlimBundleDiffers is [slim_bundle_differs]: "The kernel bundle kept in {{.dir}} isn't the one base's build made, as its {{.file}} differs or is missing. Delete that folder if no base you keep was built with it, or run devvm rebuild base once the hour has turned, which pins a newer snapshot."
 func SlimBundleDiffers(dir string, file string) M {
 	return M{id: "slim_bundle_differs", vals: []val{{"dir", dir}, {"file", file}}}
@@ -6158,6 +6183,7 @@ var specs = map[string]spec{
 	"ca_waiting":                      {},
 	"checking_backend":                {fields: []string{"name"}},
 	"checking_image":                  {fields: []string{"image"}},
+	"checking_kernel":                 {fields: []string{"time"}},
 	"checking_network":                {fields: []string{"vm"}},
 	"checking_tools":                  {},
 	"checking_vm":                     {fields: []string{"vm"}},
@@ -6534,6 +6560,8 @@ var specs = map[string]spec{
 	"interrupted_vm":                  {fields: []string{"vm"}},
 	"json_shows_only":                 {fields: []string{"command"}},
 	"kept":                            {fields: []string{"vm"}},
+	"kernel_building":                 {fields: []string{"time"}},
+	"kernel_current":                  {fields: []string{"version"}},
 	"kernel_dkms_failed":              {fields: []string{"modules", "version", "vm"}},
 	"kernel_dkms_failed_unnamed":      {fields: []string{"version", "vm"}},
 	"kernel_fell_back":                {fields: []string{"from", "version", "vm"}},
@@ -6543,6 +6571,7 @@ var specs = map[string]spec{
 	"kernel_move":                     {fields: []string{"from", "version", "vm"}},
 	"kernel_move_refused":             {fields: []string{"version", "vm"}},
 	"kernel_moving":                   {fields: []string{"version", "vm"}},
+	"kernel_newer":                    {fields: []string{"version"}},
 	"kernel_retry":                    {fields: []string{"from", "version", "vm"}},
 	"key_loaded":                      {},
 	"key_loaded_keychain":             {},
@@ -7000,6 +7029,7 @@ var specs = map[string]spec{
 	"size_question":                   {fields: []string{"have_cpus", "have_memory"}},
 	"size_stored_invalid":             {fields: []string{"key", "value", "vm"}},
 	"slim_boot_failed":                {fields: []string{"console", "vm"}},
+	"slim_bundle_damaged":             {fields: []string{"file", "folder", "vm", "why"}},
 	"slim_bundle_differs":             {fields: []string{"dir", "file"}},
 	"slim_disk_head":                  {fields: []string{"vm"}},
 	"slim_disk_head_kept":             {fields: []string{"vm"}},

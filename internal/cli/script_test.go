@@ -627,10 +627,15 @@ const slimAt = "20261128T000000Z"
 // The stubs' build then gives back what a recording of it does,
 // $STUB_DIR/packages-out.tar, and the files build.sh out gives back,
 // $STUB_DIR/slim-out.tar, its template as large as a real one's and
-// sparse.
+// sparse. Each TIME after DIR is another snapshot of the same archive,
+// whose kernel bundle's build alone gives back $STUB_DIR/bundle-TIME.tar,
+// and with the full set $STUB_DIR/bundle-TIME-full.tar, after recording
+// $STUB_DIR/packages-TIME.tar, for a script to copy into place. DIR/live
+// is Ubuntu's live archive as it has kernel 7.0.0-45.45, which the daily
+// kernel check reads (DEVVM_ARCHIVE_URL).
 func slimArchive(ts *testscript.TestScript, neg bool, args []string) {
-	if neg || len(args) != 1 {
-		ts.Fatalf("usage: slim_archive DIR")
+	if neg || len(args) < 1 {
+		ts.Fatalf("usage: slim_archive DIR [TIME...]")
 	}
 	dir := ts.MkAbs(args[0])
 	s := buildtest.Slim{Key: ubuntutest.NewKey(), Arch: runtime.GOARCH, At: slimAt, Assets: assets.FS, TemplateSize: backend.SlimTemplateGiB << 30}
@@ -642,8 +647,22 @@ func slimArchive(ts *testscript.TestScript, neg bool, args []string) {
 	stub := ts.Getenv("STUB_DIR")
 	ts.Check(os.WriteFile(filepath.Join(stub, "packages-out.tar"), s.Packages(), 0o600))
 	ts.Check(os.WriteFile(filepath.Join(stub, "slim-out.tar"), s.Out(files), 0o600))
+	for _, at := range args[1:] {
+		k := s
+		k.At = at
+		_, err := k.Snapshot(filepath.Join(dir, "snapshot"))
+		ts.Check(err)
+		ts.Check(os.WriteFile(filepath.Join(stub, "packages-"+at+".tar"), k.Packages(), 0o600))
+		for name, full := range map[string]bool{"bundle-" + at + ".tar": false, "bundle-" + at + "-full.tar": true} {
+			files, err := k.Bundle(full)
+			ts.Check(err)
+			ts.Check(os.WriteFile(filepath.Join(stub, name), buildtest.BundleOut(files), 0o600))
+		}
+	}
+	ts.Check(s.Live(filepath.Join(dir, "live"), "7.0.0-45", "7.0.0-45.45", time.Now()))
 	ts.Setenv("DEVVM_ARCHIVE_KEY", filepath.Join(dir, "archive.gpg"))
 	ts.Setenv("DEVVM_SNAPSHOT_URL", "file://"+filepath.Join(dir, "snapshot"))
+	ts.Setenv("DEVVM_ARCHIVE_URL", "file://"+filepath.Join(dir, "live"))
 	ts.Setenv("DEVVM_SNAPSHOT", slimAt)
 }
 

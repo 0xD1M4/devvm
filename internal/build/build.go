@@ -26,6 +26,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/from"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/platform"
@@ -63,6 +64,10 @@ type Env struct {
 	// build gets its packages from: a test build's DEVVM_SNAPSHOT_URL, or
 	// "" for Ubuntu's (ubuntu.SnapshotURL).
 	SnapshotURL string
+	// ArchiveURL is Ubuntu's live archive, which the daily kernel check
+	// reads (KernelChecker): a test build's DEVVM_ARCHIVE_URL, or "" for
+	// your ubuntu-mirror or Ubuntu's own.
+	ArchiveURL string
 	// Version is devvm's version, which each image's record keeps.
 	Version string
 	// Lookup looks up From's digest when building; nil for the internet's
@@ -205,7 +210,7 @@ func (b Builds) pinSnapshot(ctx context.Context, how backend.Pin) error {
 	}
 	at := b.SnapshotAt
 	if at == "" {
-		at = ubuntu.SnapshotTime(time.Now().Add(-time.Hour).Truncate(time.Hour))
+		at = ubuntu.SnapshotBefore(time.Now())
 	}
 	snaps, err := b.snapshots()
 	if err != nil {
@@ -223,12 +228,22 @@ func (b Builds) pinSnapshot(ctx context.Context, how backend.Pin) error {
 }
 
 // snapshots is Snapshots, or Ubuntu's snapshot service (SnapshotURL's) as
-// this machine reaches it: through the company proxy, trusting your CAs
-// as well as its own, as the cloud image's lookups do.
+// this machine reaches it (archive).
 func (b Builds) snapshots() (Snapshotter, error) {
 	if b.Snapshots != nil {
 		return b.Snapshots, nil
 	}
+	return Archive(b).finder()
+}
+
+// Archive is Ubuntu's archive as this machine reaches it, on the Env it
+// builds with.
+type Archive struct{ *Env }
+
+// finder is Ubuntu's archive as this machine reaches it: through the
+// company proxy, trusting your CAs as well as its own, as the cloud
+// image's lookups do, with SnapshotURL's snapshot service.
+func (b Archive) finder() (*ubuntu.Finder, error) {
 	f := ubuntu.New(b.Assets, "")
 	f.SnapshotURL, f.CAs = b.SnapshotURL, b.Dirs.TrustedCAs()
 	if t := f.Client.Transport(); t != nil && b.proxy() != nil {
@@ -242,6 +257,21 @@ func (b Builds) snapshots() (Snapshotter, error) {
 		f.Client.Trust(pool)
 	}
 	return f, nil
+}
+
+// KernelChecker is the daily check for a newer kernel, of Ubuntu's live
+// archive as this machine reaches it (finder): ArchiveURL, else your
+// ubuntu-mirror, else Ubuntu's own for this machine's architecture.
+func (b Archive) KernelChecker() (kernel.Checker, error) {
+	f, err := b.finder()
+	if err != nil {
+		return kernel.Checker{}, err
+	}
+	mirror, err := settings.UbuntuMirror(b.Dirs)
+	if err != nil {
+		return kernel.Checker{}, err
+	}
+	return kernel.Checker{Dirs: b.Dirs, Finder: f, Archive: cmp.Or(b.ArchiveURL, mirror)}, nil
 }
 
 // pin has the backend pin what base starts from, as how asks, and says
@@ -555,8 +585,10 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	if err := state.WriteImage(b.Dirs, key, rec); err != nil {
 		return err
 	}
-	if err := firstKernel(b.Dirs, bundle); err != nil {
-		return err
+	if bundle != "" {
+		if err := firstKernel(b.Dirs, bundle, in.snapshot); err != nil {
+			return err
+		}
 	}
 	b.sayFitted(out.Fitted)
 	b.Info(msg.ImageReady(name.String()))
@@ -605,19 +637,16 @@ func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name imag
 	return out, bundle, pk.taken.commit(ctx, spec.Key, b.LogWriter(), b.Status)
 }
 
-// firstKernel makes bundle, a slim base's new kernel bundle, the current
-// one (state.KernelPin) when none is: a newer one is devvm update's to
-// make current, so a base built since doesn't take VMs back to its own.
-// Nothing for no bundle.
-func firstKernel(d paths.Dirs, bundle string) error {
-	if bundle == "" {
-		return nil
-	}
+// firstKernel makes bundle, a slim base's new kernel bundle from the
+// snapshot at snapshot, the current one (state.KernelPin) when none is: a
+// newer one is devvm update's to make current, so a base built since
+// doesn't take VMs back to its own.
+func firstKernel(d paths.Dirs, bundle, snapshot string) error {
 	_, err := state.ReadKernelPin(d)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return state.WriteKernelPin(d, state.KernelPin{Current: bundle, Made: time.Now().UTC().Truncate(time.Second)})
+	return state.WriteKernelPin(d, state.KernelPin{Current: bundle, Snapshot: snapshot, Made: time.Now().UTC().Truncate(time.Second)})
 }
 
 // sayFitted says what base got when the backend fitted it to the host

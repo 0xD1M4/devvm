@@ -201,7 +201,12 @@ func plan(img, command string, o RemakeOptions) remakeInVM {
 // such a VM is refused as it is. A VM with the newest tools that's
 // neither is said to be current, and nothing changes. command is the
 // command as typed. A remake of it that didn't finish is finished first.
+// Before the folder's VM, a machine with slim VMs builds the kernel they
+// should move to (kernelUpdate).
 func (e Lifecycle) Update(ctx context.Context, command string, o RemakeOptions) error {
+	if err := kernelUpdate(e).run(ctx); err != nil {
+		return err
+	}
 	t, resumed, release, err := e.toRemake(ctx, command, false)
 	if err != nil || t == nil {
 		return err

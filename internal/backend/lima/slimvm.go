@@ -251,7 +251,7 @@ func (d slimDisks) file(name string) string { return filepath.Join(d.dir(name), 
 // a VM moves to another kernel with no edit, then on macOS zeroes the
 // first bytes of the copies the VM wrote, so Lima reads nothing the VM
 // put there, then deletes both in one call and imports each from its
-// file, checked (checkSource). A start cut short between the delete and
+// file, checked (diskHead). A start cut short between the delete and
 // the imports finds them gone, and the next start makes them.
 func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k backend.Kernel) error {
 	s, ok, err := d.of(in, k)
@@ -262,20 +262,21 @@ func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k back
 	if !stopped {
 		return msg.SlimVMBusy(vm)
 	}
-	for i, src := range s.sources {
-		if err := checkSource(src, vm); err != nil {
-			return err
-		}
-		if d.OS == "darwin" && i == 0 && !sameVolume(src, d.Dirs.Lima) {
-			d.Warn(msg.SlimDisksCopied(d.Dirs.Lima, d.Dirs.Images(), vm))
-		}
+	if err := diskHead(s.sources[0]); err != nil {
+		return msg.SlimDiskSourceRefused(s.sources[0], vm, err.Error()).Because(err)
 	}
+	if d.OS == "darwin" && !sameVolume(s.sources[0], d.Dirs.Lima) {
+		d.Warn(msg.SlimDisksCopied(d.Dirs.Lima, d.Dirs.Images(), vm))
+	}
+	// The kernel bundle's files: one that's damaged is built again by
+	// devvm update once its folder is gone.
 	for src, check := range map[string]func(string) error{
-		s.kernel: func(p string) error { return backend.CheckKernel(p, d.Arch) },
-		s.initrd: backend.CheckInitrd,
+		s.sources[1]: diskHead,
+		s.kernel:     func(p string) error { return backend.CheckKernel(p, d.Arch) },
+		s.initrd:     backend.CheckInitrd,
 	} {
 		if err := check(src); err != nil {
-			return msg.SlimDiskSourceRefused(src, vm, err.Error()).Because(err)
+			return msg.SlimBundleDamaged(src, filepath.Dir(src), vm, err.Error()).Because(err)
 		}
 	}
 	if d.OS == "darwin" {
@@ -317,19 +318,16 @@ func (d slimDisks) placeKernel(vm vmname.VM, s slimVM) error {
 	return nil
 }
 
-// checkSource refuses src, a file a slim VM's disk is made from, unless
-// it's a regular file, not a link, whose first bytes are zero
+// diskHead refuses src, a file a slim VM's disk is made from, unless it's
+// a regular file, not a link, whose first bytes are zero
 // (backend.ZeroHead), as the build checked it: so a header Lima would
 // read never comes from it.
-func checkSource(src string, vm vmname.VM) error {
+func diskHead(src string) error {
 	head, _, err := backend.ReadHead(src, backend.DiskHeadLen)
 	if err != nil {
-		return msg.SlimDiskSourceRefused(src, vm, err.Error()).Because(err)
+		return err
 	}
-	if err := backend.ZeroHead(head); err != nil {
-		return msg.SlimDiskSourceRefused(src, vm, err.Error())
-	}
-	return nil
+	return backend.ZeroHead(head)
 }
 
 // sameVolume reports whether a and b are on one volume, as far as stat

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,36 +30,51 @@ import (
 const (
 	slimRootFile     = "root.erofs"
 	slimTemplateFile = "template.raw"
-	slimKernel       = "kernel"
-	slimInitrd       = "initrd"
+	slimKernel       = paths.KernelImageFile
+	slimInitrd       = paths.KernelInitrdFile
 	slimModules      = paths.KernelModulesFile
-	slimConfig       = "config"
-	slimModMap       = "modules.map"
-	slimBundle       = "bundle.txt"
+	slimFull         = paths.KernelFullFile
+	slimConfig       = paths.KernelConfigFile
+	slimModMap       = paths.KernelMapFile
+	slimBundle       = paths.KernelRecordFile
 )
 
-// slimCaps is the most of each file a build may give back, the template
-// aside, which must be its size.
-func slimCaps() map[string]int64 {
-	return map[string]int64{
-		slimRootFile: 2 << 30, slimTemplateFile: 0, slimKernel: 256 << 20, slimInitrd: 64 << 20,
-		slimModules: 512 << 20, slimConfig: 4 << 20, slimModMap: 4 << 20, slimBundle: 1 << 20,
+// caps is the most of each file s's build may give back, the template
+// aside, which must be its size: a slim base's root and template, unless
+// it builds a bundle alone, its bundle's files, and the full set's image
+// when it asks for one.
+func (s *slimTake) caps() map[string]int64 {
+	c := map[string]int64{
+		slimKernel: 256 << 20, slimInitrd: 64 << 20, slimModules: 512 << 20, slimConfig: 4 << 20, slimModMap: 4 << 20, slimBundle: 1 << 20,
 	}
+	if !s.bundleOnly {
+		c[slimRootFile], c[slimTemplateFile] = 2<<30, 0
+	}
+	if s.full {
+		c[slimFull] = 2 << 30
+	}
+	return c
 }
 
-// bundleFiles are the files of the kernel bundle, in its folder.
-func bundleFiles() []string {
-	return []string{slimKernel, slimInitrd, slimModules, slimConfig, slimModMap, slimBundle}
+// bundleFiles are the files of the kernel bundle, in its folder, with the
+// full set's image when full is set.
+func bundleFiles(full bool) []string {
+	files := []string{slimKernel, slimInitrd, slimModules, slimConfig, slimModMap, slimBundle}
+	if full {
+		files = append(files, slimFull)
+	}
+	return files
 }
 
 // slimTake is how a slim base's build with key gives back its files
 // (backend.Slim's Take): each checked, then the root and the template
 // kept in the image's folder and the bundle in its own, whose key
-// (bundle) it sets.
+// (bundle) it sets. A kernel bundle's build alone (bundleOnly) gives back
+// the bundle, which the full set's image joins when full is set.
 type slimTake struct {
 	dirs     paths.Dirs
 	assets   fs.FS
-	key      string // base's
+	key      string // base's; "" for a bundle alone
 	arch     string // the build VM's: arm64, amd64
 	snapshot string // the pinned snapshot's time
 	// packages is base's packages as this build recorded or replayed
@@ -66,8 +82,9 @@ type slimTake struct {
 	packages func() state.PackageSet
 	// templateSize is the template's size, in bytes
 	// (backend.SlimTemplateGiB's).
-	templateSize int64
-	bundle       string // the bundle's key, once kept
+	templateSize     int64
+	bundleOnly, full bool
+	bundle           string // the bundle's key, once kept
 }
 
 // take reads the build's tar stream of out/ and keeps what it gives back,
@@ -96,7 +113,7 @@ func (s *slimTake) take(r io.Reader) (backend.SlimFiles, error) {
 // build gives back, each once, regular, within its cap.
 func (s *slimTake) read(r io.Reader, dir string) error {
 	tr := tar.NewReader(r)
-	seen, caps := map[string]bool{}, slimCaps()
+	seen, caps := map[string]bool{}, s.caps()
 	for n := 0; ; n++ {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -183,24 +200,25 @@ func writeSparse(name string, r io.Reader, limit int64) error {
 	return f.Close()
 }
 
-// check checks each file in dir: the root and the modules as EROFS
-// images, the template as ext4 of SlimTemplateGiB, each with a zero head,
-// the kernel and the initrd as Lima boots them, and the bundle's record
-// (checkBundle).
+// check checks each file in dir that s's build gives back: the root and
+// the modules images as EROFS images, the template as ext4 of
+// SlimTemplateGiB, each with a zero head, the kernel and the initrd as
+// Lima boots them, and the bundle's record (checkBundle).
 func (s *slimTake) check(dir string) (kernel.Record, error) {
 	at := func(name string) string { return filepath.Join(dir, name) }
-	for _, c := range []struct {
-		name  string
-		check func() error
-	}{
-		{slimRootFile, func() error { return checkErofs(at(slimRootFile), "devvm-root") }},
-		{slimModules, func() error { return checkErofs(at(slimModules), "devvm-mods") }},
-		{slimTemplateFile, func() error { return checkExt4(at(slimTemplateFile), "devvm-disk", s.templateSize) }},
-		{slimKernel, func() error { return backend.CheckKernel(at(slimKernel), s.arch) }},
-		{slimInitrd, func() error { return backend.CheckInitrd(at(slimInitrd)) }},
-	} {
-		if err := c.check(); err != nil {
-			return kernel.Record{}, slimRefused(c.name + ": " + err.Error())
+	checks := map[string]func() error{
+		slimRootFile:     func() error { return checkErofs(at(slimRootFile), "devvm-root") },
+		slimModules:      func() error { return checkErofs(at(slimModules), "devvm-mods") },
+		slimFull:         func() error { return checkErofs(at(slimFull), "devvm-mods") },
+		slimTemplateFile: func() error { return checkExt4(at(slimTemplateFile), "devvm-disk", s.templateSize) },
+		slimKernel:       func() error { return backend.CheckKernel(at(slimKernel), s.arch) },
+		slimInitrd:       func() error { return backend.CheckInitrd(at(slimInitrd)) },
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.caps())) {
+		if check, ok := checks[name]; ok {
+			if err := check(); err != nil {
+				return kernel.Record{}, slimRefused(name + ": " + err.Error())
+			}
 		}
 	}
 	data, err := os.ReadFile(at(slimBundle))
@@ -267,53 +285,74 @@ func (s *slimTake) checkDebs(rec kernel.Record) error {
 
 // keep moves the checked files from dir into place, each read-only: the
 // root and the template into the image's folder, and the bundle, unless
-// it's kept already, into its own.
+// it's kept already, into its own (keepBundle).
 func (s *slimTake) keep(dir string, rec kernel.Record) (backend.SlimFiles, error) {
-	bdir := filepath.Join(dir, "bundle")
-	if err := os.Mkdir(bdir, 0o700); err != nil {
+	kept, err := s.keepBundle(dir, rec)
+	if err != nil {
 		return backend.SlimFiles{}, err
 	}
-	for _, name := range bundleFiles() {
-		if err := readOnly(filepath.Join(dir, name), filepath.Join(bdir, name)); err != nil {
-			return backend.SlimFiles{}, err
-		}
+	s.bundle = rec.Key
+	files := backend.SlimFiles{Kernel: filepath.Join(kept, slimKernel), Initrd: filepath.Join(kept, slimInitrd)}
+	if s.bundleOnly {
+		return files, nil
 	}
-	if err := os.MkdirAll(s.dirs.Kernels(), 0o700); err != nil {
-		return backend.SlimFiles{}, err
-	}
-	kept := s.dirs.Kernel(rec.Key)
-	// One kept already, whole, as its folder is renamed into place, stays
-	// when it's this build's bytes: the same key must be the same bundle,
-	// and one that isn't, or that lacks a file, is refused rather than
-	// booted unchecked, naming its folder. Any other failure, a file in
-	// its place among them, is the rename's own.
-	if err := os.Rename(bdir, kept); err != nil {
-		fi, serr := os.Lstat(kept)
-		taken := errors.Is(err, fs.ErrExist) || errors.Is(err, syscall.ENOTEMPTY)
-		if serr != nil || !fi.IsDir() || !taken {
-			return backend.SlimFiles{}, err
-		}
-		for _, name := range bundleFiles() {
-			a, _, aerr := hashFile(filepath.Join(bdir, name))
-			b, _, berr := hashFile(filepath.Join(kept, name))
-			if aerr != nil || berr != nil || a != b {
-				return backend.SlimFiles{}, msg.SlimBundleDiffers(kept, name)
-			}
-		}
-	}
+	files.Template, files.Key = s.dirs.SlimTemplate(s.key), s.key
 	if err := os.MkdirAll(s.dirs.Image(s.key), 0o700); err != nil {
 		return backend.SlimFiles{}, err
-	}
-	files := backend.SlimFiles{
-		Template: s.dirs.SlimTemplate(s.key), Kernel: filepath.Join(kept, slimKernel), Initrd: filepath.Join(kept, slimInitrd), Key: s.key,
 	}
 	for from, to := range map[string]string{slimRootFile: s.dirs.SlimRoot(s.key), slimTemplateFile: files.Template} {
 		if err := readOnly(filepath.Join(dir, from), to); err != nil {
 			return backend.SlimFiles{}, err
 		}
 	}
-	s.bundle = rec.Key
 	return files, nil
+}
+
+// keepBundle moves the bundle's checked files from dir into its own
+// folder, each read-only, and returns that folder. One kept already,
+// whole, as its folder is renamed into place, stays when each file it has
+// is this build's bytes: the same key must be the same bundle, and one
+// that isn't, or that lacks a file but the full set's image, is refused
+// rather than booted unchecked, naming its folder. The full set's image
+// this build made joins one that lacks it. Any other failure, a file in
+// its place among them, is the rename's own.
+func (s *slimTake) keepBundle(dir string, rec kernel.Record) (string, error) {
+	bdir := filepath.Join(dir, "bundle")
+	if err := os.Mkdir(bdir, 0o700); err != nil {
+		return "", err
+	}
+	for _, name := range bundleFiles(s.full) {
+		if err := readOnly(filepath.Join(dir, name), filepath.Join(bdir, name)); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(s.dirs.Kernels(), 0o700); err != nil {
+		return "", err
+	}
+	kept := s.dirs.Kernel(rec.Key)
+	err := os.Rename(bdir, kept)
+	if err == nil {
+		return kept, nil
+	}
+	fi, serr := os.Lstat(kept)
+	taken := errors.Is(err, fs.ErrExist) || errors.Is(err, syscall.ENOTEMPTY)
+	if serr != nil || !fi.IsDir() || !taken {
+		return "", err
+	}
+	for _, name := range bundleFiles(s.full) {
+		b, _, berr := hashFile(filepath.Join(kept, name))
+		if name == slimFull && errors.Is(berr, fs.ErrNotExist) {
+			if err := os.Rename(filepath.Join(bdir, name), filepath.Join(kept, name)); err != nil {
+				return "", err
+			}
+			continue
+		}
+		a, _, aerr := hashFile(filepath.Join(bdir, name))
+		if aerr != nil || berr != nil || a != b {
+			return "", msg.SlimBundleDiffers(kept, name)
+		}
+	}
+	return kept, nil
 }
 
 // readOnly makes a file read-only (0444), then renames it to to.

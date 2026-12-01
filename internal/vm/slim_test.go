@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/devvmhq/devvm/internal/backend"
@@ -30,8 +31,8 @@ func (o keyOverlay) Open(name string) (fs.File, error) {
 // slimArchive gives e a made-up Ubuntu archive for a slim base's build
 // (buildtest.Slim), signed by a test key that stands in for Ubuntu's, and
 // f what a slim base's build gives back from it: its packages and its
-// files.
-func slimArchive(t *testing.T, e *Env, f *backendtest.Fake) {
+// files. It returns the archive, its snapshots in snapshotsIn(e).
+func slimArchive(t *testing.T, e *Env, f *backendtest.Fake) buildtest.Slim {
 	t.Helper()
 	dir := t.TempDir()
 	s := buildtest.Slim{Key: ubuntutest.NewKey(), Arch: runtime.GOARCH, At: "20261128T000000Z", Assets: e.Assets, TemplateSize: backend.SlimTemplateGiB << 30}
@@ -49,4 +50,8 @@ func slimArchive(t *testing.T, e *Env, f *backendtest.Fake) {
 	e.Assets = keyOverlay{FS: e.Assets, key: key}
 	e.SnapshotURL, e.SnapshotAt = "file://"+filepath.Join(dir, "snapshot"), s.At
 	f.PackagesOut, f.SlimOut = s.Packages(), s.Out(files)
+	return s
 }
+
+// snapshotsIn is the folder e's made-up snapshots are in (slimArchive).
+func snapshotsIn(e *Env) string { return strings.TrimPrefix(e.SnapshotURL, "file://") }

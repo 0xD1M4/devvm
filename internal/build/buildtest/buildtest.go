@@ -171,6 +171,56 @@ func (s Slim) Files() (map[string][]byte, error) {
 	}, nil
 }
 
+// Bundle are the files of a kernel bundle's build alone (Files' but the
+// root), with the full set's image when full is set: the tar stream of
+// build.sh out is BundleOut's.
+func (s Slim) Bundle(full bool) (map[string][]byte, error) {
+	files, err := s.Files()
+	if err != nil {
+		return nil, err
+	}
+	delete(files, "root.erofs")
+	if full {
+		files["modules-full.erofs"] = Erofs("devvm-mods", 8)
+	}
+	return files, nil
+}
+
+// BundleOut is the tar stream of a kernel bundle's build alone's build.sh
+// out, with files (Bundle's), and no template.
+func BundleOut(files map[string][]byte) []byte { return tarOf(files, "", 0) }
+
+// Live writes a made-up live archive of Ubuntu's into dir, as the daily
+// kernel check reads it: its updates and security pockets, each with its
+// InRelease, signed with Key and dated date, and its main component's
+// Packages.gz for Arch, whose linux-image-generic depends on the kernel at
+// abi (7.0.0-45), its unsigned image at version.
+func (s Slim) Live(dir, abi, version string, date time.Time) error {
+	list := "Package: linux-image-generic\nArchitecture: " + s.Arch + "\nVersion: " + version + "\nDepends: linux-image-" + abi + "-generic\n\n" +
+		"Package: linux-image-unsigned-" + abi + "-generic\nArchitecture: " + s.Arch + "\nVersion: " + version + "\n"
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write([]byte(list)); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	path := "main/binary-" + s.Arch + "/Packages.gz"
+	for _, suite := range ubuntu.RequiredSuites() {
+		at := filepath.Join(dir, "dists", suite)
+		if err := os.MkdirAll(filepath.Join(at, "main", "binary-"+s.Arch), 0o750); err != nil {
+			return err
+		}
+		for name, data := range map[string][]byte{"InRelease": s.Key.InRelease(suite, date, map[string][]byte{path: gz.Bytes()}), path: gz.Bytes()} {
+			if err := os.WriteFile(filepath.Join(at, name), data, 0o600); err != nil { //nolint:forbidigo // a test's made-up archive, written once into its own folder
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Out is the tar stream of build.sh out with files, and the template:
 // files' template.raw when it has one, else an ext4 superblock in a
 // sparse file of TemplateSize, which the stream holds as a GNU sparse

@@ -1,0 +1,76 @@
+# The daily check for a newer kernel, on a machine with a slim VM: a launch
+# in a terminal reads Ubuntu's live archive (slim_archive's, which has
+# kernel 7.0.0-45.45) at most once a day, and the next one says it,
+# naming devvm update. It builds nothing. devvm update builds the kernel
+# of a newer snapshot (DEVVM_SNAPSHOT in a test build) on its own, makes
+# it current, saying so, and the VM moves to it at its next start. A
+# damaged current bundle is refused at a start, naming its folder, and
+# devvm update builds it again once that folder is gone.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+env DEVVM_PICK_ON_PIPE=1
+slim_archive $WORK/archive 20261201T000000Z
+env DEVVM_LAYOUT=slim
+mkdir $HOME/src/app
+cd $HOME/src/app
+
+# Without a terminal: no check.
+exec devvm --network open
+vm_name APP app
+! exists $IMAGES/kernel-check.json
+! stdout kernel_newer
+
+# In one: the first launch checks, the next says it, and checks no more
+# that day.
+stub_reset
+ttyin -stdin $WORK/exit
+exec devvm
+! stdout kernel_newer
+grep '"newest":"7\.0\.0-45\.45"' $IMAGES/kernel-check.json
+cp $IMAGES/kernel-check.json $WORK/check-before.json
+ttyin -stdin $WORK/exit
+exec devvm
+stdout '^==> kernel_newer version=7\.0\.0-45\.45$'
+cmp $IMAGES/kernel-check.json $WORK/check-before.json
+stub_calls
+! stdout 'slim/build\.sh'
+
+# devvm update builds the kernel of a newer snapshot, on its own, and
+# makes it current.
+cp $STUB_DIR/packages-20261201T000000Z.tar $STUB_DIR/packages-out.tar
+cp $STUB_DIR/bundle-20261201T000000Z.tar $STUB_DIR/slim-out.tar
+env DEVVM_SNAPSHOT=20261201T000000Z
+stub_reset
+exec devvm update --force
+stdout '^==> kernel_building time=20261201T000000Z$'
+stdout '^==> kernel_current version=7\.0\.0-44\.44$'
+grep '"snapshot": "20261201T000000Z"' $IMAGES/kernel.json
+# No image of it: one image's instance, base's.
+exec limactl list --json
+stdout -count=1 '"name":"devvm-img-'
+
+# The VM moves to it at its next start.
+exec devvm stop
+exec devvm
+stdout '^==> kernel_moving '
+exec sh -c 'cur=$(sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$IMAGES/kernel.json") && grep -q "\"bundle\": \"$cur\"" "$1/vm.json"' sh $APP_dir
+
+# Again: nothing to build.
+stub_reset
+exec devvm update --force
+! stdout kernel_building
+
+# Damaged: refused at a start, naming its folder; devvm update builds it
+# again once the folder is gone, under the same key.
+exec devvm stop
+exec sh -c 'cur=$(sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$IMAGES/kernel.json") && chmod u+w "$IMAGES/kernels/$cur" "$IMAGES/kernels/$cur/initrd" && printf x > "$IMAGES/kernels/$cur/initrd"'
+! exec devvm
+stderr '^devvm: slim_bundle_damaged file=\S+/images/kernels/[0-9a-f]{12}/initrd folder=\S+/images/kernels/[0-9a-f]{12} vm=devvm-app-[0-9a-f]{14} why='
+exec sh -c 'cur=$(sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$IMAGES/kernel.json") && chmod -R u+w "$IMAGES/kernels/$cur" && rm -rf "$IMAGES/kernels/$cur"'
+exec devvm update --force
+stdout '^==> kernel_building time=20261201T000000Z$'
+! stdout kernel_current
+exec devvm
+
+-- exit --
+exit

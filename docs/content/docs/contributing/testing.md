@@ -272,15 +272,16 @@ devvm then asks the backend for new images, new VMs and remakes in the slim layo
 
 The `slim` section of the [end-to-end tests](tests.md#end-to-end-tests) makes slim VMs on real Lima with `DEVVM_LAYOUT=slim` and checks the guarantees of the slim base's [threat check](design.md#threat-check) that its VMs hold, as its list says.
 
-A slim base pins a snapshot of Ubuntu's archive at its first build, and three more variables of a test build stand in for Ubuntu's snapshot service and its key, so the CLI tests never reach the network:
+A slim base pins a snapshot of Ubuntu's archive at its first build, and the daily check for a newer kernel reads Ubuntu's live archive, so four more variables of a test build stand in for Ubuntu's snapshot service, its live archive and its key, and the CLI tests never reach the network:
 
 | Variable | Replaces |
 | --- | --- |
 | `DEVVM_SNAPSHOT` | the time the snapshot is pinned at, `20261128T000000Z` say, in place of the start of the hour before now |
 | `DEVVM_SNAPSHOT_URL` | the snapshot service's archive, in place of `https://snapshot.ubuntu.com/ubuntu`. A `file://` folder works for the pin and the stubs, and a real build VM's apt needs `http://` or `https://` |
 | `DEVVM_ARCHIVE_KEY` | a keyring file in place of devvm's copy of Ubuntu's archive key, which the snapshot's `InRelease` files and a recording's are checked against |
+| `DEVVM_ARCHIVE_URL` | Ubuntu's live archive, which the daily check for a newer kernel reads, in place of your `ubuntu-mirror` and Ubuntu's own; a `file://` folder works |
 
-The CLI tests point `DEVVM_SNAPSHOT_URL` at an empty folder, so a slim base that a script didn't ask for fails at once (`snapshot_unreachable`). The `slim_archive DIR` command makes a made-up archive in `DIR`, signed by a key of the test's own, with `internal/build/buildtest`, sets the three variables to it, and gives the stubs what a slim base's build hands back from it: the packages of a recording (`$STUB_DIR/packages-out.tar`) and the files of `build.sh out` (`$STUB_DIR/slim-out.tar`), whose 4 GiB template is a sparse entry of a few KB.
+The CLI tests point `DEVVM_SNAPSHOT_URL` at an empty folder, so a slim base that a script didn't ask for fails at once (`snapshot_unreachable`). The `slim_archive DIR` command makes a made-up archive in `DIR`, signed by a key of the test's own, with `internal/build/buildtest`, sets the four variables to it, and gives the stubs what a slim base's build hands back from it: the packages of a recording (`$STUB_DIR/packages-out.tar`) and the files of `build.sh out` (`$STUB_DIR/slim-out.tar`), whose 4 GiB template is a sparse entry of a few KB. Its live archive, `DIR/live`, has kernel 7.0.0-45.45. `slim_archive DIR TIME…` also makes a snapshot of each `TIME`, and what a kernel bundle's build alone hands back from it, for a script to copy into place before `devvm update` builds it: `$STUB_DIR/packages-TIME.tar`, `bundle-TIME.tar` and, with the full set of modules, `bundle-TIME-full.tar`.
 
 ## A host of any size
 

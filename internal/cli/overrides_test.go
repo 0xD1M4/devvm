@@ -27,7 +27,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 		t.Errorf("readOverrides = %+v, %v", o, err)
 	}
 	for _, k := range []string{
-		"DEVVM_HOST_MISE", "DEVVM_KVM", "DEVVM_UBUNTU_URL", "DEVVM_UNREVIEWED", "DEVVM_LAYOUT", "DEVVM_SNAPSHOT", "DEVVM_SNAPSHOT_URL", "DEVVM_ARCHIVE_KEY",
+		"DEVVM_HOST_MISE", "DEVVM_KVM", "DEVVM_UBUNTU_URL", "DEVVM_UNREVIEWED", "DEVVM_LAYOUT", "DEVVM_SNAPSHOT", "DEVVM_SNAPSHOT_URL", "DEVVM_ARCHIVE_KEY", "DEVVM_ARCHIVE_URL",
 		"DEVVM_REPO_URL", "DEVVM_RELEASE_KEY", "DEVVM_RELEASE_KEYS", "DEVVM_RELEASE_CA", "DEVVM_TEST_VERSION", "DEVVM_HISTORY_MAX", "DEVVM_TOOL_SLOTS", "DEVVM_LIMA_TEMPLATES",
 		platform.TestCPUs, platform.TestMemoryGiB, platform.TestFreeGiB, platform.TestListWait,
 	} {
@@ -56,7 +56,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	// New images and VMs get the legacy layout, and a slim base's
 	// snapshot would be Ubuntu's, checked with devvm's own archive key.
 	env, err := a.vmEnv()
-	if err != nil || env.Layout != state.LegacyLayout || env.SnapshotAt != "" || env.SnapshotURL != "" || env.Assets != assets.FS {
+	if err != nil || env.Layout != state.LegacyLayout || env.SnapshotAt != "" || env.SnapshotURL != "" || env.ArchiveURL != "" || env.Assets != assets.FS {
 		t.Errorf("the layout and the snapshot: %v", err)
 	}
 	if got, want := a.host().CPUs(), (platform.Host{}).CPUs(); got != want {

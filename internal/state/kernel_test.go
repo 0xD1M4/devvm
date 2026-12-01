@@ -16,12 +16,16 @@ func TestKernelPin(t *testing.T) {
 	if _, err := ReadKernelPin(d); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("none current: %v", err)
 	}
-	want := KernelPin{Current: "0123456789ab", Made: time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)}
+	want := KernelPin{Current: "0123456789ab", Snapshot: "20261128T000000Z", Made: time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)}
 	if err := WriteKernelPin(d, want); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ReadKernelPin(d); err != nil || got.Current != want.Current || !got.Made.Equal(want.Made) {
+	if got, err := ReadKernelPin(d); err != nil || got.Current != want.Current || got.Snapshot != want.Snapshot || !got.Made.Equal(want.Made) {
 		t.Errorf("got %+v, %v; want %+v", got, err, want)
+	}
+	var corrupt *CorruptError
+	if err := WriteKernelPin(d, KernelPin{Current: "0123456789ab", Snapshot: "latest/../x"}); !errors.As(err, &corrupt) {
+		t.Errorf("a snapshot that isn't a time: %v", err)
 	}
 	for _, bad := range []string{"", "../x", "0123456789AB", "0123456789abc"} {
 		var corrupt *CorruptError

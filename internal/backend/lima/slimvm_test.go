@@ -608,7 +608,9 @@ func TestSlimKernelRefused(t *testing.T) {
 			before, _ := os.ReadFile(filepath.Join(l.Dirs.LimaVM(slimVMName), c.file))
 			stubs.Reset(t)
 			err := l.Start(ctx, slimVMName, backend.Want{Kernel: backend.Kernel{Bundle: moved}}, backend.Confinement{})
-			if m, ok := errors.AsType[msg.M](err); !ok || m.ID() != "slim_disk_source_refused" || !strings.Contains(m.Names(), "file="+src) {
+			// The bundle is damaged: its folder named, for devvm update to
+			// build it again.
+			if m, ok := errors.AsType[msg.M](err); !ok || m.ID() != "slim_bundle_damaged" || !strings.Contains(m.Names(), "file="+src+" folder="+l.Dirs.Kernel(moved)+" ") {
 				t.Errorf("got %v", err)
 			}
 			if got := stubCalls(t, stubs); len(got) != 0 {
@@ -768,7 +770,9 @@ func TestSlimMainDiskHead(t *testing.T) {
 }
 
 // A file a slim VM's disk is made from that isn't a regular file with a
-// zero head is refused, naming it, before any disk changes.
+// zero head is refused, naming it, before any disk changes: base's root,
+// which a new base replaces, or the kernel bundle's modules, which devvm
+// update builds again once its folder is gone.
 func TestSlimSourceRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		spoil func(path string) error
@@ -785,30 +789,42 @@ func TestSlimSourceRefused(t *testing.T) {
 			return os.Symlink("/etc/hosts", p)
 		}, cause: safefile.ErrNotRegular},
 	} {
-		t.Run(name, func(t *testing.T) {
-			l, stubs := slimStub(t, "darwin")
-			if err := l.CreateVM(t.Context(), slimKey, slimVMSpec(slimVMName)); err != nil {
-				t.Fatal(err)
-			}
-			src := l.Dirs.KernelFile(bundleKey, paths.KernelModulesFile)
-			if err := os.Chmod(src, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.spoil(src); err != nil {
-				t.Fatal(err)
-			}
-			stubs.Reset(t)
-			err := l.Start(t.Context(), slimVMName, backend.Want{}, backend.Confinement{})
-			if m, ok := errors.AsType[msg.M](err); !ok || m.ID() != "slim_disk_source_refused" || !strings.Contains(m.Names(), "file="+src) {
-				t.Errorf("got %v", err)
-			}
-			if c.cause != nil && !errors.Is(err, c.cause) {
-				t.Errorf("got %v, not because of %v", err, c.cause)
-			}
-			if got := stubCalls(t, stubs); len(got) != 0 {
-				t.Errorf("ran %q", got)
-			}
-		})
+		for _, file := range []string{"root", "modules"} {
+			t.Run(name+", "+file, func(t *testing.T) {
+				sourceRefused(t, file, c.spoil, c.cause)
+			})
+		}
+	}
+}
+
+// sourceRefused is one of TestSlimSourceRefused's cases: file, root or
+// modules, spoiled by spoil, refused because of cause, or nil for none.
+func sourceRefused(t *testing.T, file string, spoil func(string) error, cause error) {
+	t.Helper()
+	l, stubs := slimStub(t, "darwin")
+	if err := l.CreateVM(t.Context(), slimKey, slimVMSpec(slimVMName)); err != nil {
+		t.Fatal(err)
+	}
+	src, id := l.Dirs.SlimRoot(slimKey), "slim_disk_source_refused"
+	if file == "modules" {
+		src, id = l.Dirs.KernelFile(bundleKey, paths.KernelModulesFile), "slim_bundle_damaged"
+	}
+	if err := os.Chmod(src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := spoil(src); err != nil {
+		t.Fatal(err)
+	}
+	stubs.Reset(t)
+	err := l.Start(t.Context(), slimVMName, backend.Want{}, backend.Confinement{})
+	if m, ok := errors.AsType[msg.M](err); !ok || m.ID() != id || !strings.Contains(m.Names(), "file="+src) {
+		t.Errorf("got %v", err)
+	}
+	if cause != nil && !errors.Is(err, cause) {
+		t.Errorf("got %v, not because of %v", err, cause)
+	}
+	if got := stubCalls(t, stubs); len(got) != 0 {
+		t.Errorf("ran %q", got)
 	}
 }
 
