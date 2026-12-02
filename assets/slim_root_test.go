@@ -81,6 +81,8 @@ func TestSlimSources(t *testing.T) {
 			for _, d := range []string{"vm/etc/apt/sources.list.d", "vm/etc/apt/preferences.d", "vm/var/lib/apt/lists"} {
 				must(t, os.MkdirAll(filepath.Join(h.dir, d), 0o750))
 			}
+			// Ubuntu's archive, as apt.sh begin writes it under the cloud image's name.
+			must(t, os.WriteFile(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/ubuntu.sources"), []byte("URIs: mirror+file:/x\n"), 0o600))
 			for _, s := range c.got {
 				must(t, os.WriteFile(filepath.Join(h.dir, lists+s+"_InRelease"), nil, 0o600))
 			}
@@ -93,12 +95,103 @@ func TestSlimSources(t *testing.T) {
 			if code != c.code || !strings.Contains(out, c.says) {
 				t.Errorf("exit %d, want %d: %s", code, c.code, out)
 			}
-			src, err := os.ReadFile(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/devvm-snapshot.sources"))
+			// apt downloads a package from the first source, in the files' C
+			// order, that has it: the snapshot's comes last, after Ubuntu's archive.
+			names, err := filepath.Glob(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/*"))
+			must(t, err)
+			slices.Sort(names)
+			if len(names) != 2 || filepath.Base(names[0]) != "ubuntu.sources" {
+				t.Fatalf("the sources: %q", names)
+			}
+			src, err := os.ReadFile(names[1])
 			if err != nil || !strings.Contains(string(src), "URIs: "+url+"\n") {
-				t.Errorf("the snapshot's source: %q, %v", src, err)
+				t.Errorf("the snapshot's source, last of the sources: %s: %q, %v", names[1], src, err)
 			}
 			if !hasCall(h.calls(t), "apt-get update") {
 				t.Errorf("apt's lists weren't updated: %q", h.calls(t))
+			}
+		})
+	}
+}
+
+// build.sh sources refuses to add the snapshot when apt would read a
+// source after it, as apt would then download from the snapshot first.
+func TestSlimSourcesLast(t *testing.T) {
+	h := newSlimHarness(t)
+	h.fake(t, "apt-get", "exit 0")
+	for _, d := range []string{"vm/etc/apt/sources.list.d", "vm/etc/apt/preferences.d"} {
+		must(t, os.MkdirAll(filepath.Join(h.dir, d), 0o750))
+	}
+	must(t, os.WriteFile(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/zzz.sources"), nil, 0o600))
+	out, code := h.exit(t, slimBash(t), "build.sh", "sources", "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z")
+	if code == 0 || !strings.Contains(out, "apt reads zzz.sources after the snapshot's source") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	if hasCall(h.calls(t), "apt-get") {
+		t.Errorf("apt ran: %q", h.calls(t))
+	}
+	// A file apt doesn't read, such as a backup, sorts where it likes.
+	must(t, os.Rename(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/zzz.sources"), filepath.Join(h.dir, "vm/etc/apt/sources.list.d/zzz.sources.save")))
+	if out, code := h.exit(t, slimBash(t), "build.sh", "sources", "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"); code != 0 {
+		t.Errorf("with a backup after it: exit %d: %s", code, out)
+	}
+}
+
+// build.sh bundle downloads the kernel's packages with apt, from Ubuntu's
+// archive where it has them, and names each that the snapshot service
+// gave instead. When apt gets one from neither, the source apt tried last
+// says which failed: the snapshot service (76) or the archive (75).
+func TestSlimBundleDownloads(t *testing.T) {
+	const url = "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"
+	const live = "http://ports.ubuntu.com/ubuntu-ports resolute-updates/main arm64 "
+	for name, c := range map[string]struct {
+		apt   string // what the fake apt-get prints
+		exit  string // and its exit code
+		code  int    // build.sh's, 0 for any but 75 and 76 (dpkg-deb fails after a download)
+		says  string
+		never string
+	}{
+		"from the archive": {
+			"Get:1 " + live + "linux-image-generic arm64 7.0.0-44.44 [2482 B]", "0", 0, "", "snapshot service",
+		},
+		"the snapshot's, as the archive failed": {
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nGet:1 " + url + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44 [2482 B]",
+			"0", 0, "devvm: linux-image-generic 7.0.0-44.44 came from Ubuntu's snapshot service, as Ubuntu's archive didn't give it", "",
+		},
+		"neither, the snapshot last": {
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 " + url + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44",
+			"100", 76, "Ubuntu's snapshot service didn't give the kernel's packages", "",
+		},
+		"neither, the archive last": {
+			"Err:1 " + live + "linux-image-generic arm64 7.0.0-44.44", "100", 75, "Ubuntu's archive didn't give the kernel's packages", "",
+		},
+		"neither, apt.sh's mirror list last": {
+			"Err:1 mirror+file:/var/cache/devvm/packages/mirrors-1 resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44", "100", 75,
+			"Ubuntu's archive didn't give the kernel's packages", "",
+		},
+		"no source tried": {
+			"E: Unable to locate package linux-image-generic", "100", 1, "apt didn't download the kernel's packages", "snapshot service",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newSlimHarness(t)
+			h.lend(t, "rm", "mkdir", "chmod", "sed", "tee", "awk", "cat")
+			h.fake(t, "id", "exit 1")
+			h.fake(t, "apt-get", "cat <<'EOF'\n"+c.apt+"\nEOF\nexit "+c.exit)
+			h.fake(t, "dpkg-deb", "exit 1")
+			src := filepath.Join(h.dir, "vm/etc/apt/sources.list.d/zz-devvm-snapshot.sources")
+			must(t, os.MkdirAll(filepath.Dir(src), 0o750))
+			must(t, os.WriteFile(src, []byte("Types: deb\nURIs: "+url+"\nSuites: resolute\n"), 0o600))
+			out, code := h.exit(t, slimBash(t), "build.sh", "bundle", "20261128T000000Z")
+			switch {
+			case c.code != 0 && code != c.code, c.code == 0 && (code == 75 || code == 76):
+				t.Errorf("exit %d, want %d: %s", code, c.code, out)
+			case !strings.Contains(out, c.says):
+				t.Errorf("doesn't say %q: %s", c.says, out)
+			case c.never != "" && strings.Contains(out, c.never):
+				t.Errorf("says %q: %s", c.never, out)
+			case !hasCall(h.calls(t), "apt-get download linux-image-generic"):
+				t.Errorf("no download: %q", h.calls(t))
 			}
 		})
 	}

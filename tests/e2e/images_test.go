@@ -64,6 +64,9 @@ func imagesBase(s *S) string {
 	}, Builds())
 	// Its key: the build's, else the newest base from Ubuntu's image (from's bases are cached too).
 	kb := CaptureLine(built.Out, `^==> building_image image=base key=([0-9a-f]*)$`)
+	if kb != "" {
+		slimFromArchive(s, built)
+	}
 	// A newest base pins the newest release and boots from it: a fallback to the release before
 	// (origin_no_boot) passes for a user, but is the drift this run looks for.
 	if s.sb.o.newest {

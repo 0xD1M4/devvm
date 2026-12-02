@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -608,6 +609,47 @@ func TestSlimPackagesFromSnapshot(t *testing.T) {
 		if err := st.build(t); !strings.HasPrefix(msg.NamesOf(err), c.want) {
 			t.Errorf("%s: %v, want %s", c.name, msg.NamesOf(err), c.want)
 		}
+	}
+}
+
+// The kernel's packages come from Ubuntu's archive where it has them, so
+// a package with the snapshot's name and version but other bytes, given
+// back with the archive's own entry for it, is refused, and nothing of
+// the build is kept: only the snapshot's signed lists say what the bytes
+// must be, whichever server gave them.
+func TestSlimKernelPackageNotTheSnapshots(t *testing.T) {
+	st := newSlimTest(t)
+	given := untar(t, st.f.PackagesOut)
+	name := "linux-modules-" + buildtest.Release
+	was := "a made-up package: " + name + " " + buildtest.PackageVersion + "\n"
+	other := "another archive's bytes: " + name + " " + buildtest.PackageVersion + "\n"
+	if given["./"+sumOf(was)+".deb"] != was {
+		t.Fatalf("no %s in the recording", name)
+	}
+	delete(given, "./"+sumOf(was)+".deb")
+	given["./"+sumOf(other)+".deb"] = other
+	entry := regexp.MustCompile(`(?m)^Size: [0-9]+\nSHA256: ` + sumOf(was) + `$`)
+	given["./Packages"] = entry.ReplaceAllString(given["./Packages"], "Size: "+strconv.Itoa(len(other))+"\nSHA256: "+sumOf(other))
+	st.out["bundle.txt"] = []byte(strings.Replace(string(st.out["bundle.txt"]), sumOf(was), sumOf(other), 1))
+	var entries []tarEntry
+	for _, n := range slices.Sorted(maps.Keys(given)) {
+		entries = append(entries, tarEntry{name: n, data: given[n]})
+	}
+	st.f.PackagesOut = tarOf(t, entries...)
+	err := st.build(t)
+	if want := name + " " + buildtest.PackageVersion + "'s SHA-256 isn't in the archive's signed package lists"; msg.IDOf(err) != "packages_refused" ||
+		!strings.Contains(msg.NamesOf(err), want) {
+		t.Fatalf("got %v, want packages_refused: %s", msg.NamesOf(err), want)
+	}
+	if entries, _ := os.ReadDir(st.b.Dirs.Kernels()); len(entries) != 0 {
+		t.Errorf("kept a bundle: %v", entries)
+	}
+	key, err := st.b.Key(image.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(st.b.Dirs.ImageRecord(key)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("kept base's record: %v", err)
 	}
 }
 

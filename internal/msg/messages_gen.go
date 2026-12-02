@@ -738,7 +738,7 @@ func BuildFailed(image string, reason string) M {
 	return M{id: "build_failed", vals: []val{{"image", image}, {"reason", reason}}}
 }
 
-// BuildSnapshotUnreachable is [build_snapshot_unreachable]: "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, which base's packages come from. The service may be down, so run the command again later."
+// BuildSnapshotUnreachable is [build_snapshot_unreachable]: "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, whose lists pin base's packages. The service may be down, so run the command again later."
 func BuildSnapshotUnreachable(script string, vm vmname.VM) M {
 	return M{id: "build_snapshot_unreachable", vals: []val{{"script", script}, {"vm", string(vm)}}}
 }

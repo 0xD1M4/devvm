@@ -39,6 +39,14 @@ V=${DEVVM_SLIM_TEST:+$DEVVM_SLIM_TEST/vm}
 F=$S/files ROOT=$S/root OUT=$S/out
 P=$V/var/cache/devvm/packages
 suites="resolute resolute-updates resolute-security"
+# The snapshot's apt source. apt reads sources.list.d's files in C order, and it downloads a package
+# that more than one source lists with the same bytes from the first of them, then from the next
+# once that one has failed apt's tries (a timeout is tried again, a missing file isn't). The
+# snapshot's sorts last, after Ubuntu's archive (and the mirror before it), which apt.sh begin wrote
+# under the cloud image's own names, so a package comes from the snapshot service only when the
+# archive no longer lists its version or doesn't give it. The snapshot's lists still decide every
+# version (its priority, 900), and devvm checks each file against them either way.
+snapsrc=zz-devvm-snapshot.sources
 
 die() {
   echo "devvm: build.sh: $*" >&2
@@ -66,13 +74,18 @@ listprefix() {
 }
 
 sources() {
-  local url=$1 host
+  local url=$1 host f last=
   replaying && return 0
   [[ $url == https://* || $url == http://* ]] || die "not a snapshot's address: $url"
   host=${url#*://}
   host=${host%%/*}
   printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main restricted universe multiverse\nSigned-By: %s\n' \
-    "$url" "$suites" "$F/ubuntu-archive.gpg" > "$V/etc/apt/sources.list.d/devvm-snapshot.sources"
+    "$url" "$suites" "$F/ubuntu-archive.gpg" > "$V/etc/apt/sources.list.d/$snapsrc"
+  # Only the files apt reads, *.list and *.sources, in the C order apt reads them in.
+  for f in "$V"/etc/apt/sources.list.d/*; do
+    case $f in *.list | *.sources) last=${f##*/} ;; esac
+  done
+  [[ $last == "$snapsrc" ]] || die "apt reads $last after the snapshot's source, so it would download from the snapshot first"
   printf 'Package: *\nPin: origin "%s"\nPin-Priority: 900\n' "$host" > "$V/etc/apt/preferences.d/devvm-snapshot"
   apt-get update --error-on=any || unreached "$url" "$V/var/lib/apt/lists"
 }
@@ -165,6 +178,31 @@ enter() {
   chmod 755 "$ROOT/usr/sbin/policy-rc.d"
 }
 
+# download W PKG...: apt's download of each package into W/debs, from Ubuntu's archive (or the mirror
+# before it) where it has the file, else from the snapshot service, naming each package the snapshot
+# gave. When apt gets one from neither, the source it tried last says which failed: the snapshot
+# service (76, as sources), or Ubuntu's archive or the mirror (75, as apt.sh's); a failure that
+# reached no source, such as a package no list has, fails as the script.
+download() {
+  local w=$1 snap
+  shift
+  snap=$(sed -n 's/^URIs: *//p' "$V/etc/apt/sources.list.d/$snapsrc" 2>/dev/null || true)
+  snap=${snap%/}
+  if ! (cd "$w/debs" && apt-get download "$@") 2>&1 | tee "$w/download.log"; then
+    if [[ -n $snap ]] && awk -v u="$snap" '$1 ~ /^Err:/ && $2 == u { f = 1 } END { exit !f }' "$w/download.log"; then
+      echo "devvm: Ubuntu's snapshot service didn't give the kernel's packages (above)" >&2
+      exit 76
+    fi
+    if awk -v u="$snap" '$1 ~ /^Err:/ && $2 != u && $2 ~ /^(https?|mirror\+(file|https?)):/ { f = 1 } END { exit !f }' "$w/download.log"; then
+      echo "devvm: Ubuntu's archive didn't give the kernel's packages (above)" >&2
+      exit 75
+    fi
+    die "apt didn't download the kernel's packages (above)"
+  fi
+  [[ -z $snap ]] || awk -v u="$snap" '$1 ~ /^Get:/ && $2 == u && NF >= 7 {
+    print "devvm: " $5 " " $7 " came from Ubuntu'"'"'s snapshot service, as Ubuntu'"'"'s archive didn'"'"'t give it" }' "$w/download.log" >&2
+}
+
 bundle() {
   local at=$1 set=${2:-} abi w=$S/bundle
   [[ -z $set || $set == full ]] || die "not a set of modules: $set"
@@ -173,12 +211,12 @@ bundle() {
   chmod 755 "$w" "$w/debs"
   # apt downloads as its own user where it can write.
   ! id _apt >/dev/null 2>&1 || chown _apt "$w/debs"
-  (cd "$w/debs" && apt-get download linux-image-generic)
+  download "$w" linux-image-generic
   abi=$(dpkg-deb -f "$w"/debs/linux-image-generic_*.deb Depends | tr ',' '\n' |
     sed -n 's/^ *linux-image-\([0-9][0-9.]*-[0-9][0-9]*\)-generic\( .*\)\{0,1\}$/\1/p' | head -n 1)
   [[ -n $abi ]] || die "linux-image-generic names no kernel release"
-  (cd "$w/debs" && apt-get download "linux-image-unsigned-$abi-generic" "linux-modules-$abi-generic" \
-    "linux-headers-$abi-generic" "linux-headers-$abi" busybox-static)
+  download "$w" "linux-image-unsigned-$abi-generic" "linux-modules-$abi-generic" \
+    "linux-headers-$abi-generic" "linux-headers-$abi" busybox-static
   # Recorded with the rest by apt.sh end.
   cp "$w"/debs/*.deb /var/cache/apt/archives/
   bash "$F/bundle.sh" "$w/debs" "$OUT" "$at" ${set:+"$set"}

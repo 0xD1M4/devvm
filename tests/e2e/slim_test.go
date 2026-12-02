@@ -43,6 +43,7 @@ func imagesSlim(s *S) {
 	if key != "" && strings.Contains(built.Out, "building_image") {
 		// The first run's cost, which the design estimates, as this host saw it.
 		s.r.out.line(fmt.Sprintf("slim base: built in %s, the snapshot's packages %s", took.Round(time.Second), slimDownloaded(s, key)))
+		slimFromArchive(s, built)
 	}
 	images := s.Paths.Images
 	s.Check("its record is slim and names its kernel bundle, and the snapshot is pinned", func() error {
@@ -229,6 +230,36 @@ func slimKey(s *S) string {
 		}
 	}
 	return ""
+}
+
+// slimFromArchive checks that a build of a slim base, built, that made a
+// kernel bundle downloaded the kernel's modules, its largest package, from
+// Ubuntu's archive and not from the snapshot service: the snapshot's
+// source sorts last, so apt tries it only for a file the archive doesn't
+// give. The pin is an hour old, so the archive still lists the kernel it
+// names. A build that made no bundle, such as a legacy base's or one this
+// run didn't make, has nothing to check.
+func slimFromArchive(s *S, built Res) {
+	const title = "the kernel's packages came from Ubuntu's archive, the snapshot's lists deciding their versions"
+	runlog := CaptureLine(built.Out, `^ *log_details file=(.*)$`)
+	b, err := os.ReadFile(runlog)
+	if runlog == "" || err != nil || !Matches(string(b), `^\+ limactl shell .* sudo bash -s -- bundle [0-9TZ]+$`) {
+		s.Skip(title, "this build made no kernel bundle")
+		return
+	}
+	s.Check(title, func() error {
+		// apt tries a download that timed out again, each try a Get line.
+		got := regexp.MustCompile(`(?m)^Get:[0-9]+ (\S+) \S+ \S+ linux-modules-\S+-generic `).FindAllSubmatch(b, -1)
+		if len(got) == 0 {
+			return errors.New("apt didn't download linux-modules")
+		}
+		for _, g := range got {
+			if strings.Contains(string(g[1]), "snapshot.ubuntu.com") {
+				return fmt.Errorf("linux-modules came from %s", g[1])
+			}
+		}
+		return nil
+	})
 }
 
 // slimDownloaded is the size of the packages the slim base with key
