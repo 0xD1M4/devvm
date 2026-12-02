@@ -4473,7 +4473,7 @@ other = "Homebrew's brew upgrade {{.formula}} failed, so its devvm stays as it w
 other = "Homebrew upgraded devvm."
 
 [upgrade_not_version]
-other = "--to takes a release's version, such as 0.2.0 or 0.2.0-rc.1, not {{.value}}."
+other = "--to takes a release's version, such as 0.2.1 or 0.2.1-rc.1, not {{.value}}."
 
 [upgrade_failed_reason]
 description = "reason is an error from the system, in English"

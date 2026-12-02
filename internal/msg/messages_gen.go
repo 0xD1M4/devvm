@@ -5933,7 +5933,7 @@ func UpgradeNoLatest(url string) M {
 	return M{id: "upgrade_no_latest", vals: []val{{"url", url}}}
 }
 
-// UpgradeNotVersion is [upgrade_not_version]: "--to takes a release's version, such as 0.2.0 or 0.2.0-rc.1, not {{.value}}."
+// UpgradeNotVersion is [upgrade_not_version]: "--to takes a release's version, such as 0.2.1 or 0.2.1-rc.1, not {{.value}}."
 func UpgradeNotVersion(value string) M {
 	return M{id: "upgrade_not_version", vals: []val{{"value", value}}}
 }

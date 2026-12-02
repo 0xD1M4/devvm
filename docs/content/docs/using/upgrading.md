@@ -137,7 +137,7 @@ When the install script installed the devvm you have, `devvm upgrade --to 0.2.0-
 {
   "version": 1,
   "current": "0.1.0",
-  "latest": "0.2.0",
+  "latest": "0.2.1",
   "newer": true,
   "install": "install.sh",
   "path": "/Users/you/.local/lib/devvm/0.1.0/devvm"

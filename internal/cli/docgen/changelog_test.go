@@ -277,7 +277,7 @@ func TestChangelogShape(t *testing.T) {
 // passes.
 func TestChangelogProblems(t *testing.T) {
 	const (
-		r     = "https://next.devvm.dev/docs/releases/0.2.0/#x"
+		r     = "https://next.devvm.dev/docs/releases/0.2.1/#x"
 		links = " ([details](" + r + "), [abc1234](https://github.com/devvmhq/devvm/commit/abc1234))."
 		hl    = "### Highlights\n\n- One" + links + "\n- Two" + links + "\n- Three" + links + "\n"
 	)

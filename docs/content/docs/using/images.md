@@ -181,7 +181,7 @@ A VM that a devvm older than 0.2.1 made is on the legacy layout: a disk of its o
 - Everything else on the VM's disk is lost, such as the packages you installed with apt, programs installed outside your home, and Docker's images. A script that runs `devvm update --force` moves each legacy VM the first time it runs, so leave `--force` out until you're ready.
 - `devvm layer add` and `devvm layer rm` make a legacy VM again on the slim layout in the same way.
 - A `--clone` VM, whose clone of the repo is on its disk, is refused by `devvm update`, `devvm layer add` and `devvm layer rm`, so run `devvm clone off`, which offers to fetch the clone's work first, and then `devvm clone on`, which makes it a `--clone` VM on the slim layout ([switching a VM that exists](clone.md#switching-a-vm-that-exists)).
-- A VM made with `--from` stays on the legacy layout, as its base does, and isn't outdated ([starting from a container image](from.md)).
+- A VM made with `--from` stays on the legacy layout, as its base does, and the slim layout doesn't make it outdated ([starting from a container image](from.md)).
 - A legacy base drops the server extras of Ubuntu's cloud image, which saves 0.9 GB of disk and 100 MB of memory per legacy VM ([base's size](../internals/images.md#bases-size)), and `sudo apt upgrade` updates its kernel, as on any Ubuntu.
 
 Once this devvm has run, an older devvm refuses devvm's folders, because it would start a VM on the slim layout without its disks, so you can't go back to an older release ([a newer devvm changed devvm's folders](troubleshooting.md#a-newer-devvm-changed-devvms-folders)).
