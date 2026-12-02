@@ -12,12 +12,14 @@ import (
 const changelogFile = "../../../CHANGELOG.md"
 
 // The shape of a changelog entry, which Contributing's Releasing explains:
-// entries from shapedFrom on are sorted by who notices each change, and the
-// ones before it are frozen history. Highlights holds three to five lines,
-// and every line but a step in What to do keeps its prose, its links and a
-// credit left out, to lineWords words.
+// entries above historyFrom are sorted by who notices each change, and it
+// and the ones below it are frozen history. A release's entry replaces its
+// prereleases' entries, so the newest shaped entry may be gone while the
+// history stays. Highlights holds three to five lines, and every line but
+// a step in What to do keeps its prose, its links and a credit left out, to
+// lineWords words.
 const (
-	shapedFrom    = "0.2.0-rc.1"
+	historyFrom   = "0.1.1-rc.3"
 	highlightsMin = 3
 	highlightsMax = 5
 	lineWords     = 35
@@ -90,12 +92,15 @@ func changelogEntries(text string) []changelogEntry {
 }
 
 // shapedEntries are the entries the shape applies to: each one from the
-// top down to shapedFrom, and Unreleased once it has a line.
+// top down to historyFrom, which isn't, and Unreleased once it has a line.
 func shapedEntries(t *testing.T, entries []changelogEntry) []changelogEntry {
 	t.Helper()
 	var shaped []changelogEntry
 	newer := true
 	for _, e := range entries {
+		if e.version == historyFrom {
+			newer = false
+		}
 		switch {
 		case e.version == "Unreleased":
 			if hasLines(e.lines) {
@@ -104,12 +109,9 @@ func shapedEntries(t *testing.T, entries []changelogEntry) []changelogEntry {
 		case newer:
 			shaped = append(shaped, e)
 		}
-		if e.version == shapedFrom {
-			newer = false
-		}
 	}
 	if newer {
-		t.Fatalf("CHANGELOG.md has no entry ## %s", shapedFrom)
+		t.Fatalf("CHANGELOG.md has no entry ## %s", historyFrom)
 	}
 	return shaped
 }
@@ -259,7 +261,7 @@ func (c *entryChecker) checkLine(i int, line string) {
 	}
 }
 
-// Each entry from shapedFrom on, and Unreleased once it has a line, is
+// Each entry above historyFrom, and Unreleased once it has a line, is
 // sorted by audience in its groups, in their order and shape.
 func TestChangelogShape(t *testing.T) {
 	data, err := os.ReadFile(changelogFile)
