@@ -341,16 +341,51 @@ func runToken(prefix string) string {
 }
 
 // checkVM makes name a copy of the image with key, booted without devvm
-// (no setup), recorded for the run's cleanup: what the image holds.
+// (no setup), recorded for the run's cleanup: what the image holds. A
+// slim image's copy gets, as devvm gives a VM, an ID of its own and its
+// base's root and its kernel's modules as Lima disks of its own, which
+// dropCheckVM deletes with it.
 func checkVM(s *S, key, name string) error {
 	if key == "" {
 		return errNo
 	}
-	if _, err := s.Limactl("clone", "--tty=false", "--mount-none", "devvm-img-"+key, name); err != nil {
+	img := "devvm-img-" + key
+	args := []string{"clone", "--tty=false", "--mount-none", img, name}
+	conf := readText(filepath.Join(s.sb.lima, img, "lima.yaml"))
+	if base := regexp.MustCompile(`devvm\.base=([0-9a-f]{12})`).FindStringSubmatch(conf); base != nil {
+		bundle := regexp.MustCompile(`kernels/([0-9a-f]{12})/kernel`).FindStringSubmatch(conf)
+		if bundle == nil {
+			return errors.New(img + " names no kernel")
+		}
+		for role, src := range map[string]string{
+			"root": filepath.Join(s.Paths.Images, base[1], "root.erofs"),
+			"mods": filepath.Join(s.Paths.Images, "kernels", bundle[1], "modules.erofs"),
+		} {
+			disk := name + "-" + role
+			_, _ = s.Limactl("disk", "delete", "--tty=false", "--force", disk)
+			if _, err := s.Limactl("disk", "import", "--tty=false", disk, src); err != nil {
+				return err
+			}
+			// The import keeps the source's 0444, which vz can't write.
+			if err := os.Chmod(filepath.Join(s.sb.lima, "_disks", disk, "datadisk"), 0o600); err != nil {
+				return err
+			}
+		}
+		args = append(args,
+			"--set", fmt.Sprintf(`.param.devvm_vm_id="%032x"`, time.Now().UnixNano()),
+			"--set", `.additionalDisks = [{"name":"`+name+`-root","format":false,"mount":false},{"name":"`+name+`-mods","format":false,"mount":false}]`)
+	}
+	if _, err := s.Limactl(args...); err != nil {
 		return err
 	}
 	_, err := s.Limactl("start", "--tty=false", name)
 	return err
+}
+
+// dropCheckVM deletes checkVM's copy name, and a slim copy's disks.
+func dropCheckVM(s *S, name string) {
+	_, _ = s.Limactl("delete", "-f", name)
+	_, _ = s.Limactl("disk", "delete", "--tty=false", "--force", name+"-root", name+"-mods")
 }
 
 // imagesCA: the user's CAs. A build trusts them while its scripts run,
@@ -407,7 +442,7 @@ func imagesCA(s *S) {
 		}
 		return ca.GoneFrom(s, "devvm-e2e-cacheck")
 	})
-	_, _ = s.Limactl("delete", "-f", "devvm-e2e-cacheck")
+	dropCheckVM(s, "devvm-e2e-cacheck")
 	_ = os.Remove(lf)
 }
 
@@ -438,7 +473,7 @@ func imagesJava(s *S) {
 			return errors.New("no run log has the layer's output")
 		}
 		return nil
-	})
+	}, Tail(40))
 	s.Own("e2ejava")
 	kj := first(s.Paths.KeysOf("e2ejava"))
 	s.sb.created = append(s.sb.created, "devvm-e2e-javacheck")
@@ -452,7 +487,7 @@ func imagesJava(s *S) {
 		}
 		return inVM("devvm-e2e-javacheck", jnone)
 	})
-	_, _ = s.Limactl("delete", "-f", "devvm-e2e-javacheck")
+	dropCheckVM(s, "devvm-e2e-javacheck")
 	if kj != "" {
 		var vm string
 		pj, err := s.NewProject("e2ejava")

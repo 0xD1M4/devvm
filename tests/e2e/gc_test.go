@@ -124,31 +124,43 @@ func gcSection(s *S) {
 	_, _ = s.Devvm(g, "rm", "--force", "--no-export")
 }
 
-// gcSlim: devvm gc beside a slim VM (DEVVM_LAYOUT=slim) and legacy's, a
-// legacy VM running: gc deletes a kernel bundle no VM boots, an hour old,
-// and keeps the current one, which the slim VM boots; gc --orphans deletes
-// a slim disk no instance names and keeps the VM's own; the slim base
-// can't be deleted while the VM boots its root (image_in_use); and the
-// slim VM starts again after each, the legacy VM running throughout. gc
-// and images rm run as a release's devvm does, without DEVVM_LAYOUT: the
-// slim base is stale then, and stays as the slim VM's state names it,
-// while legacy base stays current (on macOS a slim run's gc deletes it,
-// as nothing new is built on it, which the section's later checks need).
-func gcSlim(s *S, legacy string) {
-	env := []string{"DEVVM_LAYOUT=slim", "DEVVM_MESSAGES=names"}
+// gcSlim: devvm gc beside a slim VM and a legacy one (DEVVM_LAYOUT=legacy,
+// as a VM an older devvm made), the section's own VM running: gc deletes
+// a kernel bundle no VM boots, an hour old, and keeps the current one,
+// which the slim VM boots; gc --orphans deletes a slim disk no instance
+// names and keeps the VM's own; the slim base can't be deleted while the
+// VM boots its root (image_in_use); and the slim and legacy VMs start
+// again after each, the other VM running throughout. The legacy base is
+// stale to gc, as new VMs get the slim base: on macOS gc deletes it, and
+// the legacy VM, a clone of its disk, still starts; on Linux it stays, as
+// the legacy VM's disk is an overlay of it.
+func gcSlim(s *S, other string) {
+	env := []string{"DEVVM_MESSAGES=names"}
 	devvm := func(dir string, args ...string) (Res, error) {
 		return s.Run(Cmd{Args: append([]string{s.sb.devvm}, args...), Dir: dir, Env: env})
 	}
+	legacyEnv := []string{"DEVVM_LAYOUT=legacy", "DEVVM_MESSAGES=names"}
 	dir, err := s.NewProject("gc-slim")
-	var vm, base, cur string
-	s.Check("a slim VM beside the legacy one", func() error {
+	ldir, lerr := s.NewProject("gc-legacy")
+	var vm, lvm, base, cur string
+	s.Check("a slim VM and a legacy one beside the section's", func() error {
 		if err != nil {
 			return err
+		}
+		if lerr != nil {
+			return lerr
+		}
+		if _, err := s.Run(Cmd{Args: []string{s.sb.devvm, "build", "base"}, Env: legacyEnv}); err != nil {
+			return err
+		}
+		var res Res
+		lvm, res, err = s.launch(Cmd{Args: []string{s.sb.devvm, "--network", "open"}, Dir: ldir, Stdin: "exit\n", Env: legacyEnv})
+		if err != nil {
+			return fmt.Errorf("the legacy VM: %w\n%s", err, lastLines(res.Out, 20))
 		}
 		if _, err := devvm(dir, "build", "base"); err != nil {
 			return err
 		}
-		var res Res
 		vm, res, err = s.launch(Cmd{Args: []string{s.sb.devvm, "--network", "open"}, Dir: dir, Stdin: "exit\n", Env: env})
 		if err != nil {
 			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
@@ -164,20 +176,31 @@ func gcSlim(s *S, legacy string) {
 		return nil
 	}, Builds())
 	defer func() {
-		if dir != "" {
-			_, _ = s.Devvm(dir, "rm", "--force", "--no-export")
+		for _, d := range []string{dir, ldir} {
+			if d != "" {
+				_, _ = s.Devvm(d, "rm", "--force", "--no-export")
+			}
 		}
 	}()
-	// starts checks the slim VM starts again, and the legacy VM runs.
+	// starts checks the slim and legacy VMs start again, and the other
+	// VM runs.
 	starts := func() error {
-		if _, err := devvm(dir, "stop"); err != nil {
-			return err
+		for _, v := range []struct {
+			what, dir string
+			env       []string
+		}{{"the slim VM", dir, env}, {"the legacy VM", ldir, legacyEnv}} {
+			if _, err := devvm(v.dir, "stop"); err != nil {
+				return err
+			}
+			if _, res, err := s.launch(Cmd{Args: []string{s.sb.devvm}, Dir: v.dir, Stdin: "exit\n", Env: v.env}); err != nil {
+				return fmt.Errorf("%s doesn't start again: %w\n%s", v.what, err, lastLines(res.Out, 20))
+			}
 		}
-		if _, res, err := s.launch(Cmd{Args: []string{s.sb.devvm}, Dir: dir, Stdin: "exit\n", Env: env}); err != nil {
-			return fmt.Errorf("the slim VM doesn't start again: %w\n%s", err, lastLines(res.Out, 20))
+		if lvm == "" || strings.Contains(readText(filepath.Join(s.Paths.VMDir(lvm), "vm.json")), `"layout"`) {
+			return errors.New("the legacy VM isn't legacy")
 		}
-		if s.Status(legacy) != "Running" {
-			return errors.New(legacy + " isn't running")
+		if s.Status(other) != "Running" {
+			return errors.New(other + " isn't running")
 		}
 		return nil
 	}

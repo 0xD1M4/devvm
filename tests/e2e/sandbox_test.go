@@ -112,10 +112,10 @@ func newSandbox(o options) (*sandbox, error) {
 	if !o.newest {
 		set["DEVVM_UBUNTU_RELEASE"] = e2eUbuntuRelease
 	}
-	// --slim: every VM, layer and base the run makes is slim, but a
-	// --from one's.
-	if o.slim {
-		set["DEVVM_LAYOUT"] = "slim"
+	// --legacy: every VM, layer and base the run makes is legacy, as a
+	// --from one's is in any run.
+	if o.legacy {
+		set["DEVVM_LAYOUT"] = "legacy"
 	}
 	sb.env = environ(os.Environ(), set)
 	return sb, nil

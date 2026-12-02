@@ -11,13 +11,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// imagesSlim builds a slim base in the test build's slim layout
-// (DEVVM_LAYOUT=slim), from Ubuntu's real snapshot service: its time and
+// imagesSlim builds a slim base, devvm's own layout, from Ubuntu's real
+// snapshot service: its time and
 // what it downloaded beside the cloud image, its record, the snapshot it
 // pinned, the packages recorded from the snapshot's lists alone, the
 // root's seal, and its files' sizes and heads; then, deleted, it builds
@@ -25,7 +26,7 @@ import (
 // its packages. Its image and kernel bundle stay for the next run, as
 // base's do (--clean deletes them).
 func imagesSlim(s *S) {
-	slim := []string{"DEVVM_LAYOUT=slim", "DEVVM_MESSAGES=names"}
+	slim := []string{"DEVVM_MESSAGES=names"}
 	var built Res
 	var took time.Duration
 	s.Check("a slim base builds from Ubuntu's snapshot", func() error {
@@ -58,24 +59,6 @@ func imagesSlim(s *S) {
 		}
 		return nil
 	})
-	// Only the snapshot's lists came back: devvm refuses any other (build's
-	// fromSnapshot), so the build passing says so.
-	s.Check("the build ran its steps in a chroot of the root, and the seal on it", func() error {
-		runlog := CaptureLine(built.Out, `^ *log_details file=(.*)$`)
-		if runlog == "" {
-			return errNo
-		}
-		b, err := os.ReadFile(runlog)
-		switch {
-		case err != nil:
-			return err
-		case !Matches(string(b), `^\+ limactl shell .* sudo bash -s -- seal$`):
-			return errors.New("the seal didn't run")
-		case !Matches(string(b), `^\+ limactl shell .* sudo chroot /var/lib/devvm-build/root .* bash -s$`):
-			return errors.New("no step ran in the root")
-		}
-		return nil
-	})
 	s.Check("its files are as Lima needs them: sizes in range, and disks with zero heads", func() error {
 		return slimFiles(images, key)
 	})
@@ -83,6 +66,7 @@ func imagesSlim(s *S) {
 		_, _ = s.Limactl("delete", "-f", "devvm-img-"+key)
 		_ = os.RemoveAll(filepath.Join(images, key))
 	}
+	var rebuilt Res
 	s.Check("the slim base builds again under the same key from the cache, with no network for its packages", func() error {
 		if key == "" {
 			return errNo
@@ -91,6 +75,7 @@ func imagesSlim(s *S) {
 		if err != nil {
 			return err
 		}
+		rebuilt = r
 		runlog := CaptureLine(r.Out, `^ *log_details file=(.*)$`)
 		b, err := os.ReadFile(runlog)
 		switch {
@@ -105,6 +90,25 @@ func imagesSlim(s *S) {
 		}
 		return slimFiles(images, key)
 	}, Builds(), Tail(20))
+	// Only the snapshot's lists came back: devvm refuses any other (build's
+	// fromSnapshot), so the build passing says so. The rebuild's log, as
+	// the first build's is an earlier run's when base was built then.
+	s.Check("the build ran its steps in a chroot of the root, and the seal on it", func() error {
+		runlog := CaptureLine(rebuilt.Out, `^ *log_details file=(.*)$`)
+		if runlog == "" {
+			return errNo
+		}
+		b, err := os.ReadFile(runlog)
+		switch {
+		case err != nil:
+			return err
+		case !Matches(string(b), `^\+ limactl shell .* sudo bash -s -- seal$`):
+			return errors.New("the seal didn't run")
+		case !Matches(string(b), `^\+ limactl shell .* sudo chroot /var/lib/devvm-build/root .* bash -s$`):
+			return errors.New("no step ran in the root")
+		}
+		return nil
+	})
 	imagesSlimLayer(s, slim)
 }
 
@@ -121,6 +125,8 @@ func imagesSlimLayer(s *S, slim []string) {
 		if _, err := s.Layer(layer+".sh", fmt.Sprintf("#!/bin/bash\n# run %d\necho slim layer\n", time.Now().UnixNano())); err != nil {
 			return err
 		}
+		// Build VMs' disks there before, such as a failed build's kept VM's.
+		before, _ := filepath.Glob(filepath.Join(s.sb.lima, "_disks", "devvm-build-*"))
 		var err error
 		if built, err = s.Run(Cmd{Args: []string{s.sb.devvm, "build", layer}, Env: slim}); err != nil {
 			return err
@@ -135,7 +141,8 @@ func imagesSlimLayer(s *S, slim []string) {
 		case !Matches(string(b), `^\+ limactl edit .*additionalDisks = \[\]`):
 			return errors.New("its config's disks weren't emptied")
 		}
-		if left, _ := filepath.Glob(filepath.Join(s.sb.lima, "_disks", "devvm-build-*")); len(left) > 0 {
+		left, _ := filepath.Glob(filepath.Join(s.sb.lima, "_disks", "devvm-build-*"))
+		if left = slices.DeleteFunc(left, func(d string) bool { return slices.Contains(before, d) }); len(left) > 0 {
 			return fmt.Errorf("its build left %q", left)
 		}
 		return nil

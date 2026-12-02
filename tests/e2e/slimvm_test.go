@@ -22,7 +22,7 @@ import (
 	"github.com/devvmhq/devvm/internal/shell"
 )
 
-// slimSection: slim VMs (DEVVM_LAYOUT=slim) on real Lima, against the
+// slimSection: slim VMs, devvm's own layout, on real Lima, against the
 // guarantees of design.md's "The disks Lima attaches" and its threat
 // check. A VM boots its own copies of base's root and modules, which a
 // start makes again: root in it overwriting them leaves the host's files
@@ -41,7 +41,7 @@ import (
 // cold start and what making the disks again costs.
 func slimSection(s *S) {
 	s.Section("slim")
-	sv := &slimVMs{s: s, env: []string{"DEVVM_LAYOUT=slim", "DEVVM_MESSAGES=names"}}
+	sv := &slimVMs{s: s, env: []string{"DEVVM_MESSAGES=names"}}
 	dir, err := s.NewProject("slim-a")
 	var vm string
 	var first time.Duration
@@ -93,7 +93,15 @@ func slimSection(s *S) {
 		}
 	}
 	s.Check("devvm rm deleted every disk of theirs", func() error {
-		left, _ := filepath.Glob(filepath.Join(s.sb.lima, "_disks", "devvm-*"))
+		// Theirs alone: other sections' VMs are slim too, and some still run.
+		var left []string
+		for _, v := range []string{vm, big} {
+			if v == "" {
+				continue
+			}
+			ds, _ := filepath.Glob(filepath.Join(s.sb.lima, "_disks", "devvm-"+v[strings.LastIndex(v, "-")+1:]+"-*"))
+			left = append(left, ds...)
+		}
 		if len(left) > 0 {
 			return fmt.Errorf("left %q", left)
 		}
@@ -260,8 +268,10 @@ const (
 )
 
 // docker: a slim VM on the docker layer, whose engine's data is on the
-// VM's own disk: Docker's check-config.sh finds every feature it needs
-// in the kernel's config, a real container runs, a port a container
+// VM's own disk: its /home is base's 100 GiB, as a layer's disk grows to
+// its VMs' size, its boot finds no ordering cycle (devvm-init runs before
+// systemd-random-seed), Docker's check-config.sh finds every feature it
+// needs in the kernel's config, a real container runs, a port a container
 // publishes reaches this machine, and bubblewrap runs a sandbox.
 func (sv *slimVMs) docker() {
 	s := sv.s
@@ -285,6 +295,27 @@ func (sv *slimVMs) docker() {
 		}
 		return nil
 	}, Builds())
+	s.Check("slim: a VM on a layer has base's 100 GiB disk at /home, and its boot finds no ordering cycle", func() error {
+		if vm == "" {
+			return errNo
+		}
+		r, err := s.InVM(vm, `df -BG --output=size /home | tail -n 1; sudo journalctl -b --no-pager | grep -ci 'ordering cycle' || true`)
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		lines := strings.Fields(r.Stdout)
+		if len(lines) != 2 {
+			return fmt.Errorf("unexpected output: %q", r.Stdout)
+		}
+		if gib, err := strconv.Atoi(strings.TrimSuffix(lines[0], "G")); err != nil || gib < 95 || gib > 100 {
+			return fmt.Errorf("/home is %s, not base's 100 GiB", lines[0])
+		}
+		if lines[1] != "0" {
+			r, _ := s.InVM(vm, `sudo journalctl -b --no-pager | grep -i -A3 'ordering cycle'`)
+			return fmt.Errorf("the boot found an ordering cycle:\n%s", lastLines(r.Out, 20))
+		}
+		return nil
+	})
 	s.Check("slim: Docker's check-config.sh finds every feature it needs in the kernel's config", func() error {
 		if vm == "" {
 			return errNo
