@@ -210,6 +210,7 @@ func ExecUnprivileged(path string, argv, env []string) error {
 	if err := unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &none[0]); err != nil {
 		return err
 	}
+	writeCoverage()
 	return unix.Exec(path, argv, env)
 }
 
