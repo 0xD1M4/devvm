@@ -2,10 +2,14 @@
 # devvm-kmod, at /usr/lib/devvm/devvm-kmod: devvm-kmod.service runs it before Lima's boot.sh, so
 # the VM isn't ready until it ends, at a boot whose modules folder the shim made new (a new kernel,
 # or a new module set), which the shim marks with /usr/lib/modules/<release>/.devvm-kmod-new. When
-# DKMS has modules registered, it installs linux-headers-<release> from snapshot.ubuntu.com at the
-# time the kernel's bundle was built from (the modules image's devvm/snapshot), through a source
-# of its own for that one package, as the live archive drops an older kernel's packages once a
-# newer one supersedes it, and through the proxy in cidata, as /etc/environment isn't written yet.
+# DKMS has modules registered, it installs linux-headers-<release> by snapshot.ubuntu.com's lists
+# at the time the kernel's bundle was built from (the modules image's devvm/snapshot), through a
+# source of its own for that one package, as the live archive's lists drop an older kernel's
+# packages once a newer one supersedes it, and through the proxy in cidata, as /etc/environment
+# isn't written yet. The source is a mirror list: apt takes every list from the snapshot, so it
+# checks every file against the snapshot's SHA-256s, and each file from the VM's own archive first,
+# as the snapshot service can be far slower, then from the snapshot service, which keeps every
+# version, naming each file that came from it.
 # It checks the headers' build link rather than the package, as headers that apt upgrade
 # installed ahead of a kernel leave their link on the root overlay, hidden under the modules
 # overlay. Then it builds the modules with dkms autoinstall.
@@ -54,9 +58,76 @@ proxy() {
   done < "$R/mnt/lima-cidata/etc_environment"
 }
 
+# mirrors SNAP: the mirror list apt reads the snapshot at SNAP through. Its lists, and so every
+# file's SHA-256, come from the snapshot alone, as the VM's archive entries are for packages only
+# (type:deb), and apt tries each package from them in order (priority:<n>) before the snapshot
+# service, the next after a file one doesn't give. They're the archive the VM's own apt uses, the
+# http and https URIs of each enabled stanza of the cloud image's sources, once each, none with a
+# user and password. Field names and Enabled's value are read in any case, as apt reads them; a
+# URIs field continued on the next line gives only its first line's.
+mirrors() {
+  local line us=() stanza=() enabled=yes seen=$'\n' n=0 nocase
+  nocase=$(shopt -p nocasematch || true)
+  shopt -s nocasematch
+  if [[ -f $R/etc/apt/sources.list.d/ubuntu.sources ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      if [[ ! $line =~ [^[:space:]] ]]; then
+        flush
+        continue
+      fi
+      case $line in
+      URIs:*)
+        read -r -a us <<< "${line:5}"
+        stanza+=(${us[@]+"${us[@]}"})
+        ;;
+      Enabled:*)
+        if [[ ${line:8} =~ ^[[:space:]]*(no|false|off|without|disable)[[:space:]]*$ ]]; then enabled=no; fi
+        ;;
+      esac
+    done < "$R/etc/apt/sources.list.d/ubuntu.sources"
+    flush
+  fi
+  eval "$nocase"
+  printf 'http://snapshot.ubuntu.com/ubuntu/%s/\tpriority:%d\n' "$1" "$((n + 1))"
+}
+
+# flush: for mirrors, the stanza it has read, at the blank line or the end that closes it: each URI
+# of an enabled one that's http or https with no user, once, as a package mirror, in order.
+flush() {
+  local u re='^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
+  if [[ $enabled != no ]]; then
+    for u in ${stanza[@]+"${stanza[@]}"}; do
+      [[ $u =~ $re ]] || continue
+      u=${u%/}/
+      [[ $seen != *$'\n'"$u"$'\n'* ]] || continue
+      seen+=$u$'\n'
+      n=$((n + 1))
+      printf '%s\tpriority:%d\ttype:deb\n' "$u" "$n"
+    done
+  fi
+  stanza=() enabled=yes
+}
+
+# fromsnapshot SNAP: apt's output on standard input, passed on as it comes, with each package it
+# gets from the snapshot service at SNAP, as Ubuntu's archive didn't give it, named on a line of its
+# own as apt starts its download, so a timeout that stops apt still leaves the name, as build.sh's
+# download names the kernel's. apt names the server after its redirect, which is https for the
+# snapshot.
+fromsnapshot() {
+  local line get uri pkg ver
+  while IFS= read -r line || [[ -n $line ]]; do
+    printf '%s\n' "$line"
+    # Get:<n> <server> <suite>/<component> <arch> <package> <its arch> <version> [<size>]
+    read -r get uri _ _ pkg _ ver _ <<< "$line"
+    [[ $get == Get:* && ($uri == "http://snapshot.ubuntu.com/ubuntu/$1" || $uri == "https://snapshot.ubuntu.com/ubuntu/$1") && -n $ver ]] ||
+      continue
+    log "$pkg $ver came from Ubuntu's snapshot service, as Ubuntu's archive didn't give it"
+  done
+}
+
 # build: the headers, when their build link has no Makefile behind it, then the modules.
 build() {
-  local snap='' codename='' line i s lists apt reinstall=() re_snap='^[0-9]{8}T[0-9]{6}Z$'
+  local snap='' codename='' line i s lists apt reinstall=() rc=0 re_snap='^[0-9]{8}T[0-9]{6}Z$'
   if [[ ! -e $mods/build/Makefile ]]; then
     # A last line without its newline still reads; a missing file fails the check below.
     IFS= read -r snap < "$mods/devvm/snapshot" || true
@@ -74,19 +145,27 @@ build() {
     mkdir -p "$R/run"
     src=$(mktemp -d "$R/run/devvm-kmod.XXXXXX")
     trap 'rm -rf "$src"' EXIT
+    # apt reads the mirror list as its own user, _apt.
+    chmod 755 "$src"
     lists=$src/lists
     mkdir -p "$lists/partial"
+    mirrors "$snap" > "$src/mirrors"
+    chmod 644 "$src/mirrors"
     for s in "$codename" "$codename-updates" "$codename-security"; do
-      printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/%s %s main\n' "$snap" "$s"
+      printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s %s main\n' "$src/mirrors" "$s"
     done > "$src/sources.list"
+    # A server that sends nothing for 10 s is tried again, at most three times, so an archive that
+    # stalls costs under a minute before the snapshot service's turn, of the 230 s.
     apt=(-q -o "Dir::Etc::SourceList=$src/sources.list" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$lists"
-      -o APT::Get::List-Cleanup=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=60)
+      -o APT::Get::List-Cleanup=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10
+      -o DPkg::Lock::Timeout=60)
     apt-get "${apt[@]}" update || fail "can't install $headers: apt can't read the snapshot of $snap"
     if [[ $(dpkg-query -W -f='${Status}' "$headers" 2>/dev/null) == 'install ok installed' ]]; then
       reinstall=(--reinstall)
     fi
-    DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends ${reinstall[@]+"${reinstall[@]}"} "$headers" ||
-      fail "can't install $headers from the snapshot of $snap"
+    DEBIAN_FRONTEND=noninteractive apt-get "${apt[@]}" install -y --no-install-recommends ${reinstall[@]+"${reinstall[@]}"} "$headers" 2>&1 |
+      fromsnapshot "$snap" || rc=$?
+    ((rc == 0)) || fail "can't install $headers from Ubuntu's archive or the snapshot of $snap"
     [[ -e $mods/build/Makefile ]] || fail "$headers is installed, and $mods/build still has no Makefile"
   fi
   dkms autoinstall -k "$rel" || fail "dkms autoinstall failed for $rel"

@@ -1,8 +1,11 @@
 package assets
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -10,8 +13,11 @@ import (
 // kmodHarness is devvm-kmod's machine at a boot on a modules image whose
 // folder the shim made new: DKMS with the hello module registered,
 // headers not yet installed (their build link dangles), the proxy's
-// settings in cidata, and fakes for apt, dpkg and DKMS. dkms.status is
-// what dkms status prints, and dkms.rc what dkms autoinstall exits with.
+// settings in cidata, the cloud image's apt sources (ports.ubuntu.com, as
+// on arm64), and fakes for apt, dpkg and DKMS. dkms.status is what dkms
+// status prints, dkms.rc what dkms autoinstall exits with, and apt.out
+// what apt-get install prints; apt's sources are kept as sources, and
+// the folder they're in, with the mirror list, as src.
 func kmodHarness(t *testing.T) *slimHarness {
 	t.Helper()
 	h := newSlimHarness(t)
@@ -25,7 +31,8 @@ status) [ ! -f "$T/dkms.status.rc" ] || { echo "dkms: broken" >&2; exit 1; }
 autoinstall) : > "$T/autoinstalled"; [ ! -f "$T/dkms.rc" ] || exit "$(/bin/cat "$T/dkms.rc")" ;;
 esac`)
 	h.fake(t, "apt-get", `echo "http_proxy=$http_proxy" > "$T/apt.env"
-for a; do case $a in Dir::Etc::SourceList=*) /bin/cp "${a#*=}" "$T/sources" ;; esac; done
+for a; do case $a in Dir::Etc::SourceList=*) s=${a#*=}; /bin/cp "$s" "$T/sources"; /bin/rm -rf "$T/src"; /bin/cp -Rp "${s%/*}" "$T/src" ;; esac; done
+case " $* " in *" install "*) [ ! -f "$T/apt.out" ] || /bin/cat "$T/apt.out"; [ ! -f "$T/apt.killed" ] || kill -TERM "$PPID" ;; esac
 [ ! -f "$T/apt.rc" ] || exit "$(/bin/cat "$T/apt.rc")"
 case " $* " in *" install "*) /bin/mkdir -p "$R/usr/src/linux-headers-`+rel+`" && : > "$R/usr/src/linux-headers-`+rel+`/Makefile" ;; esac`)
 	h.fake(t, "dpkg-query", `[ -f "$T/headers.installed" ] && echo "install ok installed"`)
@@ -39,21 +46,51 @@ case " $* " in *" install "*) /bin/mkdir -p "$R/usr/src/linux-headers-`+rel+`" &
 	h.put(t, mods+"/devvm/key", modsKey+"-full\n")
 	must(t, os.Symlink(filepath.Join(h.root, "usr/src/linux-headers-"+rel), filepath.Join(h.root, mods, "build")))
 	h.put(t, "etc/os-release", "NAME=\"Ubuntu\"\nVERSION_CODENAME=resolute\nID=ubuntu\n")
+	h.put(t, "etc/apt/sources.list.d/ubuntu.sources", kmodUbuntuSources)
 	h.put(t, "mnt/lima-cidata/etc_environment", "#LIMA-START\nhttp_proxy=http://devvm:pw@192.168.5.2:3128\nEVIL=1\n#LIMA-END\n")
 	must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status"), []byte("hello/1.0, "+rel+", aarch64: installed\n"), 0o600))
 	return h
 }
 
-// devvm-kmod installs the kernel's headers from the snapshot of the
-// bundle's time, through a source of its own and the proxy in cidata,
+// kmodUbuntuSources is the cloud image's apt sources on arm64, as build.sh
+// leave gives them to the root: Ubuntu's archive, then its security
+// pocket, a disabled stanza with a URI of its own, and comments.
+const kmodUbuntuSources = `## Ubuntu's archive
+Types: deb
+URIs: http://ports.ubuntu.com/ubuntu-ports/
+Suites: resolute resolute-updates resolute-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+# URIs: http://commented.example/ubuntu/
+Types: deb
+URIs: http://ports.ubuntu.com/ubuntu-ports/
+Suites: resolute-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://disabled.example/ubuntu
+Suites: resolute
+Enabled: no`
+
+// kmodSources is the sources.list devvm-kmod gives apt: the snapshot's
+// suites, each through the mirror list beside it.
+var kmodSources = regexp.MustCompile(`^deb \[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute main
+deb \[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-updates main
+deb \[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-security main
+$`)
+
+// devvm-kmod installs the kernel's headers by the snapshot of the bundle's
+// time, through a source of its own and the proxy in cidata: the
+// snapshot's lists alone, so apt checks every file against them, and the
+// files from the VM's own archive first, the snapshot service last. It
 // reinstalls them when dpkg has them but their build link is hidden,
 // skips them when the link is there, and builds the VM's DKMS modules,
 // then clears the new folder's mark; with no mark, or no DKMS modules,
 // it does nothing more.
 func TestDevvmKmod(t *testing.T) {
-	sources := "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute main\n" +
-		"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute-updates main\n" +
-		"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute-security main\n"
+	mirrors := "http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\ttype:deb\nhttp://snapshot.ubuntu.com/ubuntu/20261128T000000Z/\tpriority:2\n"
 	mods := "usr/lib/modules/" + modsRelease
 	for name, tc := range map[string]struct {
 		change  func(h *slimHarness)
@@ -81,14 +118,105 @@ func TestDevvmKmod(t *testing.T) {
 		if tc.install != "" {
 			b, _ := os.ReadFile(filepath.Join(h.dir, "sources"))
 			env, _ := os.ReadFile(filepath.Join(h.dir, "apt.env"))
-			if string(b) != sources || string(env) != "http_proxy=http://devvm:pw@192.168.5.2:3128\n" { //nolint:gosec // G101: a stand-in password
+			if !kmodSources.Match(b) || string(env) != "http_proxy=http://devvm:pw@192.168.5.2:3128\n" { //nolint:gosec // G101: a stand-in password
 				t.Errorf("%s: apt's sources:\n%s\nits proxy: %s", name, b, env)
+			}
+			if m := h.read(t, "../src/mirrors"); m != mirrors {
+				t.Errorf("%s: the mirror list:\n%q\nwant\n%q", name, m, mirrors)
+			}
+			// apt reads the mirror list as its own user, _apt.
+			for f, want := range map[string]fs.FileMode{"src": 0o755, "src/mirrors": 0o644} {
+				if fi, err := os.Stat(filepath.Join(h.dir, f)); err != nil || fi.Mode().Perm() != want {
+					t.Errorf("%s: %s's mode: %v, %v", name, f, fi, err)
+				}
+			}
+			if strings.Contains(out, "snapshot service") {
+				t.Errorf("%s: names the snapshot service, which gave nothing:\n%s", name, out)
 			}
 		}
 		// With no new folder, devvm-kmod leaves everything as it was.
 		wantFailed := map[bool]string{true: "", false: "old/1.0, 6.0.0-1-generic, aarch64: added\n"}[name != "no new modules folder"]
 		if h.read(t, mods+"/.devvm-kmod-new") != "" || fileExists(filepath.Join(h.root, mods, ".devvm-kmod-new")) || h.read(t, "var/lib/devvm/kmod-failed") != wantFailed {
 			t.Errorf("%s: the mark stayed, or the report is %q:\n%s", name, h.read(t, "var/lib/devvm/kmod-failed"), out)
+		}
+	}
+}
+
+// devvm-kmod's mirror list takes the VM's own archive from the cloud
+// image's sources, as root in the VM left them: each enabled stanza's
+// http or https URIs, once each, in order, then the snapshot service. A
+// URI of another kind, or none, leaves the snapshot service alone.
+func TestDevvmKmodMirrors(t *testing.T) {
+	const snap = "http://snapshot.ubuntu.com/ubuntu/20261128T000000Z/\tpriority:"
+	for name, c := range map[string]struct {
+		sources string // the VM's ubuntu.sources, "" for none
+		want    string
+	}{
+		"amd64's archive and security pocket": {
+			"Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: resolute\n\nTypes: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: resolute-security\n",
+			"http://archive.ubuntu.com/ubuntu/\tpriority:1\ttype:deb\nhttp://security.ubuntu.com/ubuntu/\tpriority:2\ttype:deb\n" + snap + "3\n",
+		},
+		"a mirror of your own, two to a line, no slash": {
+			"Types: deb\nURIs:  https://mirror.example/ubuntu   http://ports.ubuntu.com/ubuntu-ports/\nSuites: resolute\n",
+			"https://mirror.example/ubuntu/\tpriority:1\ttype:deb\nhttp://ports.ubuntu.com/ubuntu-ports/\tpriority:2\ttype:deb\n" + snap + "3\n",
+		},
+		"no sources":    {"", snap + "1\n"},
+		"only disabled": {"Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nEnabled: no\n\nuris: http://b.example/\nENABLED: False\n", snap + "1\n"},
+		"fields in another case": {
+			"types: deb\nuris: http://archive.ubuntu.com/ubuntu/\nenabled: yes\n",
+			"http://archive.ubuntu.com/ubuntu/\tpriority:1\ttype:deb\n" + snap + "2\n",
+		},
+		"other kinds of URI": {
+			"Types: deb\nURIs: mirror+file:/etc/apt/mirrors file:/srv/ubuntu cdrom:[x]/ ftp://ftp.example/ubuntu/ http://ok.example/u\\ http://u:p@ok.example/u\n",
+			snap + "1\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := kmodHarness(t)
+			must(t, os.Remove(filepath.Join(h.root, "etc/apt/sources.list.d/ubuntu.sources")))
+			if c.sources != "" {
+				h.put(t, "etc/apt/sources.list.d/ubuntu.sources", c.sources)
+			}
+			out, ok := h.run(t, slimBash(t), "devvm-kmod")
+			if m := h.read(t, "../src/mirrors"); !ok || m != c.want {
+				t.Errorf("ok %v, the mirror list:\n%q\nwant\n%q\n%s", ok, m, c.want, out)
+			}
+		})
+	}
+}
+
+// devvm-kmod names each package that came from the snapshot service, as
+// Ubuntu's archive didn't give it, and none that the archive gave, on
+// success and in the report of a failure, a build stopped while apt still
+// runs, as a timeout stops it, included.
+func TestDevvmKmodFromSnapshot(t *testing.T) {
+	const got = "Ign:1 http://ports.ubuntu.com/ubuntu-ports resolute-updates/main arm64 linux-headers-7.0.0-44 all 7.0.0-44.44\n" +
+		"Get:1 https://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute-updates/main arm64 linux-headers-7.0.0-44 all 7.0.0-44.44 [15.1 MB]\n" +
+		"Get:2 http://ports.ubuntu.com/ubuntu-ports resolute/main arm64 libelf1t64 arm64 0.194-4 [57.4 kB]\n" +
+		"Get:3 http://snapshot.ubuntu.com/ubuntu/20261128T000000Z resolute-updates/main arm64 linux-headers-7.0.0-44-generic arm64 7.0.0-44.44 [42.2 MB]\n" +
+		"Get:4 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z resolute/main arm64 other arm64 1.0 [1 kB]\n"
+	const line = "devvm-kmod: %s came from Ubuntu's snapshot service, as Ubuntu's archive didn't give it"
+	for _, how := range []string{"installed", "a build that fails", "stopped during apt"} {
+		h := kmodHarness(t)
+		h.put(t, "../apt.out", got)
+		switch how {
+		case "a build that fails":
+			h.put(t, "../dkms.rc", "1")
+		case "stopped during apt":
+			h.put(t, "../apt.killed", "")
+		}
+		out, ok := h.run(t, slimBash(t), "devvm-kmod")
+		where := out
+		if how != "installed" {
+			where = h.read(t, "var/lib/devvm/kmod-failed")
+		}
+		for _, p := range []string{"linux-headers-7.0.0-44 7.0.0-44.44", "linux-headers-7.0.0-44-generic 7.0.0-44.44"} {
+			if !ok || !strings.Contains(where, fmt.Sprintf(line, p)) {
+				t.Errorf("%s: doesn't name %s:\n%s\n%s", how, p, where, out)
+			}
+		}
+		if strings.Contains(where, "devvm-kmod: libelf1t64") || strings.Contains(where, "devvm-kmod: other") {
+			t.Errorf("%s: names a package the snapshot of the bundle's time didn't give:\n%s", how, where)
 		}
 	}
 }

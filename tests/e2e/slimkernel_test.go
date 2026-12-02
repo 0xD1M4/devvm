@@ -293,6 +293,33 @@ sudo modprobe e2ehello && sudo modprobe e2eonce`
 			return fmt.Errorf("the module that doesn't build wasn't named\n%s\nin the VM:\n%s", lastLines(res.Out, 20), r.Out)
 		}
 		s.Note(fmt.Sprintf("slim: a move with a DKMS module, its rebuild included, in %s", took.Round(time.Second)))
+		// apt names each file's real server, Ubuntu's archive or the snapshot
+		// service at the bundle's time, which devvm-kmod reads to name the
+		// snapshot's; where the old kernel's headers came from is a note, as the
+		// archive drops an old kernel's files in time and the snapshot gives them.
+		r, err := s.InVM(vm, "sudo journalctl -b -u devvm-kmod --no-pager -o cat")
+		if err != nil {
+			return fmt.Errorf("devvm-kmod's journal: %w: %s", err, r.Out)
+		}
+		gets := regexp.MustCompile(`(?m)^Get:[0-9]+ (\S+) \S+ \S+ (linux-headers-\S+) `).FindAllStringSubmatch(r.Out, -1)
+		if len(gets) == 0 {
+			return fmt.Errorf("apt got no headers package:\n%s", lastLines(r.Out, 30))
+		}
+		server := regexp.MustCompile(`^(http://(ports|archive|security)\.ubuntu\.com/ubuntu(-ports)?|https?://snapshot\.ubuntu\.com/ubuntu/` + oldSnapshot + `)$`)
+		for _, g := range gets {
+			if !server.MatchString(g[1]) {
+				return fmt.Errorf("apt got %s from %s, neither Ubuntu's archive nor the snapshot of %s", g[2], g[1], oldSnapshot)
+			}
+		}
+		var snap []string
+		for _, f := range regexp.MustCompile(`(?m)^devvm-kmod: (\S+ \S+) came from Ubuntu's snapshot service`).FindAllStringSubmatch(r.Out, -1) {
+			snap = append(snap, f[1])
+		}
+		where := "all from Ubuntu's archive"
+		if len(snap) > 0 {
+			where = "from the snapshot service: " + strings.Join(snap, ", ")
+		}
+		s.Note("slim: devvm-kmod's packages for " + oldRel + ": " + where)
 		return nil
 	}, Builds())
 	s.Check("slim: a VM without DKMS modules moves with no network", func() error {
