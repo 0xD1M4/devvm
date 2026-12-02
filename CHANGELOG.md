@@ -162,6 +162,7 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 - Coming from 0.1.0, use a host's full name, such as `jenkins.corp.example.com`, where a VM's tool used a short one, such as `jenkins`, as the proxy no longer adds this machine's DNS search domain ([a name that doesn't resolve](https://next.devvm.dev/docs/using/troubleshooting/#a-name-that-doesnt-resolve), [details](https://next.devvm.dev/docs/releases/0.2.1/#names-are-looked-up-as-theyre-written), [c872cfe](https://github.com/devvmhq/devvm/commit/c872cfe66c349533820c885b2ed11b5db617fc24)).
 - A launch, a `devvm network` change or a `devvm restart` that devvm refuses, such as for a missing `proxy` secret, now leaves a running VM running ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-refused-launch), [4a4aabe](https://github.com/devvmhq/devvm/commit/4a4aabe9a8dd4d85f08b8dbeaf4b3c0ec9aaf3a5)).
 - A `NO_PROXY` entry with an IPv6 zone, or with a port that's 0 or isn't plain decimal, now matches no host ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-no_proxy-address-with-a-zone), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-no_proxy-entrys-port), [#59](https://github.com/devvmhq/devvm/issues/59), [8afdec7](https://github.com/devvmhq/devvm/commit/8afdec7de4bc2fbb5fb02a2f92f7918eae4dd5c4), [a7cc125](https://github.com/devvmhq/devvm/commit/a7cc12521e8d5361a87f179348c3cedff42bac1d)).
+- Every VM on the allowlist tier can now reach `snapshot.ubuntu.com`, Ubuntu's archive as it was at a time, so a slim VM's DKMS modules build again after a kernel move ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
 
 </details>
 <details><summary>If you use more than 17 VMs at once</summary>
@@ -219,7 +220,6 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 <details><summary>If you use DKMS, kernel modules or kernel features in a layer</summary>
 
 - A VM on the slim layout asks before it moves to a new kernel when it has DKMS modules, and names any module that doesn't build for it ([kernel updates](https://next.devvm.dev/docs/using/images/#kernel-updates), [details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
-- That rebuild works on the allowlist tier, as devvm's built-in hosts now allow Ubuntu's snapshot service, `snapshot.ubuntu.com` ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
 - VMs on the slim layout get a subset of the kernel's modules, so set `kernel-modules = "full"` in `config.toml`, or declare a layer's needs on a `# devvm-kernel:` line, for the rest ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-modules)).
 - A layer whose build installs DKMS modules or kernel packages now fails on the slim base, so install them in the project's VM instead ([kernel features a layer needs](https://next.devvm.dev/docs/using/customizing/#kernel-features-a-layer-needs), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-layer-cant-install-kernel-modules)).
 

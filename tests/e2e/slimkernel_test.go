@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,16 +60,19 @@ func (sv kernelRun) pin() kernelPin {
 	return p
 }
 
-// keepPin reads kernel.json and returns what writes it back when it has
-// changed, noting that it did; nothing when there was none to read.
+// keepPin reads kernel.json and returns what writes it back when its
+// bundle or snapshot has changed, noting that it did; nothing when there
+// was none to read. The update back writes the same bundle again, with
+// its own times, which stays.
 func (sv kernelRun) keepPin() func() {
 	file := filepath.Join(sv.s.Paths.Images, "kernel.json")
 	saved, err := os.ReadFile(file)
 	if err != nil {
 		return func() {}
 	}
+	was := sv.pin()
 	return func() {
-		if now, _ := os.ReadFile(file); bytes.Equal(now, saved) {
+		if sv.pin() == was {
 			return
 		}
 		if err := os.WriteFile(file, saved, 0o600); err != nil {
@@ -318,7 +320,7 @@ sudo modprobe e2ehello && sudo modprobe e2eonce`
 		if got := sv.uname(vm); got != oldRel {
 			return fmt.Errorf("it runs %s, not %s", got, oldRel)
 		}
-		if r, _ := s.Devvm(dir, "network"); !strings.HasPrefix(r.Stdout, "allowlist\n") {
+		if r, _ := s.Devvm(dir, "network"); FirstLine(r.Stdout) != "allowlist" {
 			return fmt.Errorf("it isn't on the allowlist tier: %s", lastLines(r.Out, 5))
 		}
 		if r, err := s.InVM(vm, "sudo modprobe e2ehello && lsmod | grep -q '^e2ehello '"); err != nil {

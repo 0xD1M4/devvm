@@ -486,7 +486,21 @@ func TestHarnessKeepPin(t *testing.T) {
 	if err := os.WriteFile(file, []byte(own), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The update back writes the same bundle again, with when it was made
+	// and what it replaced: that's the pin they started from, kept as it is.
 	putBack := sv.keepPin()
+	const again = `{"current": "aaaaaaaaaaaa", "snapshot": "20261128T000000Z", "made": "2026-12-02T10:00:00Z", "replaced": "bbbbbbbbbbbb"}`
+	if err := os.WriteFile(file, []byte(again), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putBack()
+	if got := readText(file); got != again {
+		t.Errorf("the same bundle's pin was written over: %s", got)
+	}
+	if err := os.WriteFile(file, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putBack = sv.keepPin()
 	if err := os.WriteFile(file, []byte(`{"current": "bbbbbbbbbbbb", "snapshot": "`+oldSnapshot+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
