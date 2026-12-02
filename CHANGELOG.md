@@ -219,6 +219,7 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 <details><summary>If you use DKMS, kernel modules or kernel features in a layer</summary>
 
 - A VM on the slim layout asks before it moves to a new kernel when it has DKMS modules, and names any module that doesn't build for it ([kernel updates](https://next.devvm.dev/docs/using/images/#kernel-updates), [details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
+- That rebuild works on the allowlist tier, as devvm's built-in hosts now allow Ubuntu's snapshot service, `snapshot.ubuntu.com` ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
 - VMs on the slim layout get a subset of the kernel's modules, so set `kernel-modules = "full"` in `config.toml`, or declare a layer's needs on a `# devvm-kernel:` line, for the rest ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-modules)).
 - A layer whose build installs DKMS modules or kernel packages now fails on the slim base, so install them in the project's VM instead ([kernel features a layer needs](https://next.devvm.dev/docs/using/customizing/#kernel-features-a-layer-needs), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-layer-cant-install-kernel-modules)).
 

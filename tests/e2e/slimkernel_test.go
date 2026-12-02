@@ -234,8 +234,9 @@ func fileSize(path string) int64 {
 // dkmsMove: vm gets a DKMS module, and one that builds only for its
 // kernel; devvm update builds the kernel of an older snapshot and makes
 // it current. Without a terminal vm's move is refused and it boots the
-// kernel it had; in one, yes moves it, devvm-kmod builds its module for
-// the old kernel from that kernel's snapshot as it boots, and the other's
+// kernel it had; in one, yes moves it, on the allowlist tier, devvm-kmod
+// builds its module for the old kernel from that kernel's snapshot as it
+// boots, through devvm's built-in hosts alone, and the other's
 // failure is named. big, with no DKMS module, moves to it with no
 // network. devvm update back to the run's own snapshot builds the base's
 // bundle again, the same bytes, and vm moves back, its module still there.
@@ -298,10 +299,16 @@ sudo modprobe e2ehello && sudo modprobe e2eonce`
 		}
 		return nil
 	})
-	s.Check("slim: yes moves it, its DKMS module built again for the old kernel as it boots, the failing one named", func() error {
+	s.Check("slim: yes moves it, on the allowlist tier, its DKMS module built again for the old kernel as it boots, the failing one named", func() error {
 		if oldRel == "" {
 			return errNo
 		}
+		// devvm's built-in hosts alone: the snapshot service, whose lists
+		// devvm-kmod's apt reads, is one of them.
+		if r, err := s.Devvm(dir, "network", "allowlist"); err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		defer func() { _, _ = s.Devvm(dir, "network", "open") }()
 		t := time.Now()
 		res, err := sv.yes(dir)
 		took := time.Since(t)
@@ -310,6 +317,9 @@ sudo modprobe e2ehello && sudo modprobe e2eonce`
 		}
 		if got := sv.uname(vm); got != oldRel {
 			return fmt.Errorf("it runs %s, not %s", got, oldRel)
+		}
+		if r, _ := s.Devvm(dir, "network"); !strings.HasPrefix(r.Stdout, "allowlist\n") {
+			return fmt.Errorf("it isn't on the allowlist tier: %s", lastLines(r.Out, 5))
 		}
 		if r, err := s.InVM(vm, "sudo modprobe e2ehello && lsmod | grep -q '^e2ehello '"); err != nil {
 			return fmt.Errorf("its module doesn't load: %w: %s", err, r.Out)

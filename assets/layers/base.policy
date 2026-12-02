@@ -7,6 +7,9 @@ ports.ubuntu.com
 archive.ubuntu.com
 security.ubuntu.com
 esm.ubuntu.com
+# Ubuntu's snapshot of its archive, whose lists a slim VM's DKMS rebuild after a kernel move reads,
+# for the headers of a kernel the archive has dropped
+snapshot.ubuntu.com
 deb.debian.org
 security.debian.org
 # Alpine's packages (--from alpine)

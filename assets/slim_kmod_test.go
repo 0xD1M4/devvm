@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -306,6 +307,35 @@ esac`)
 		purged, _ := os.ReadFile(filepath.Join(h.dir, "purged"))
 		if !ok || strings.TrimSpace(string(purged)) != c.purged {
 			t.Errorf("%s: ok %v, purged %q, want %q:\n%s", c.name, ok, purged, c.purged, out)
+		}
+	}
+}
+
+// Every host devvm-kmod's apt reaches by default is one base.policy
+// allows, so DKMS after a move works on the allowlist tier as it is: the
+// snapshot service, whose lists it reads, and the archives that the cloud
+// image's sources name on arm64 (ports) and amd64 (archive, security).
+func TestDevvmKmodHostsAllowed(t *testing.T) {
+	kmod, err := fs.ReadFile(FS, "slim/devvm-kmod")
+	must(t, err)
+	policy, err := fs.ReadFile(FS, "layers/base.policy")
+	must(t, err)
+	allowed := map[string]bool{}
+	for line := range strings.Lines(string(policy)) {
+		allowed[strings.TrimSpace(line)] = true
+	}
+	hosts := []string{"ports.ubuntu.com", "archive.ubuntu.com", "security.ubuntu.com"}
+	for _, m := range regexp.MustCompile(`https?://([A-Za-z0-9.-]+)/`).FindAllStringSubmatch(string(kmod), -1) {
+		hosts = append(hosts, m[1])
+	}
+	slices.Sort(hosts)
+	hosts = slices.Compact(hosts)
+	if !slices.Contains(hosts, "snapshot.ubuntu.com") {
+		t.Fatalf("devvm-kmod names no snapshot service: %q", hosts)
+	}
+	for _, h := range hosts {
+		if !allowed[h] {
+			t.Errorf("base.policy doesn't allow %s, which devvm-kmod's apt reaches", h)
 		}
 	}
 }
