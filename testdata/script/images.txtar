@@ -99,13 +99,13 @@ exec sh -c 'test -e "$IMAGES/$(cat base.key)"'
 
 # A test build's DEVVM_LAYOUT takes legacy or slim; anything else stops it,
 # naming the variable.
-env DEVVM_LAYOUT=legacy
+env DEVVM_LAYOUT=slim
 exec devvm images --json
 stdout '"layout": "legacy"'
 env DEVVM_LAYOUT=thin
 ! exec devvm images --json
 stderr 'DEVVM_LAYOUT: unknown layout "thin"'
-env DEVVM_LAYOUT=
+env DEVVM_LAYOUT=legacy
 
 -- foo.sh --
 #!/bin/bash

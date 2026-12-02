@@ -51,8 +51,9 @@ type Env struct {
 	// From is the container image base starts from (--from); "" for the
 	// backend's own Ubuntu. Its images are apart from other bases'.
 	From string
-	// Layout is the layout new images get (ImageLayout): a test build's
-	// DEVVM_LAYOUT, legacy otherwise.
+	// Layout is the layout new images get (ImageLayout): the run's
+	// (vm.Env.Layout), slim but for a test build's DEVVM_LAYOUT=legacy;
+	// legacy when it's left unset.
 	Layout state.ImageLayout
 	// Snapshots pins the snapshot of Ubuntu's archive a slim base's
 	// packages come from; nil for Ubuntu's snapshot service as this

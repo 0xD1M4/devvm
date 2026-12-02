@@ -87,7 +87,7 @@ devvm
 - **Network tiers:** new VMs get the allowlist tier by default, so they reach only the hosts you allow ([network tiers](https://devvm.dev/docs/safety/network/)).
 - **Secrets stay home:** on every tier, your secrets, such as your GitHub token and Claude Code token, stay on your machine.
 - **Agents in the sandbox:** you start the agent in the VM's shell, so you never install it on your machine.
-- **Ready in seconds:** every VM is a copy of a base image, and toolchains are shared read-only between VMs ([images](https://devvm.dev/docs/using/images/)).
+- **Ready in seconds:** every VM shares one read-only base image of about 380 MB and keeps only what it writes on a disk of its own, and toolchains are shared read-only between VMs ([images](https://devvm.dev/docs/using/images/)).
 - **No sandbox closes every gap:** a few habits close most of what devvm can't close on its own, so read [Staying safe](https://devvm.dev/docs/safety/) before you trust a VM with a project.
 
 ## Working on a clone

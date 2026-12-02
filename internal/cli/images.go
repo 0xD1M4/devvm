@@ -36,15 +36,14 @@ func newImagesCmd(a *app) *cobra.Command {
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			b, err := a.builder()
-			var imgs []vm.ListedImage
-			var ts []tools.Listed
+			var l vm.ImageListing
 			if err == nil {
 				b.From = fromRef("")
-				var l vm.ImageListing
 				if l, err = listImages(cmd.Context(), a, b); err == nil {
-					imgs, ts, err = l.Images, l.Tools, l.FailUnlisted()
+					err = l.FailUnlisted()
 				}
 			}
+			imgs, ts := l.Images, l.Tools
 			if err != nil {
 				return failed(err, msg.ImagesFailed)
 			}
@@ -57,7 +56,7 @@ func newImagesCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			imagesNotes(u, imgs, ts, nix)
+			imagesNotes(u, l, nix)
 			return nil
 		},
 	}
@@ -147,10 +146,11 @@ func nixCacheOf(u *ui.UI, d paths.Dirs) nixCacheJSON {
 }
 
 // imagesNotes says, after devvm images' tables, how many images aren't
-// current, what the unused tools take, the total, and the Nix cache's
-// use of its cap.
-func imagesNotes(u *ui.UI, imgs []vm.ListedImage, ts []tools.Listed, nix nixCacheJSON) {
-	if n := len(vm.StaleImages(imgs)); n > 0 {
+// current that devvm gc deletes (Collectable), what the unused tools
+// take, the total, and the Nix cache's use of its cap.
+func imagesNotes(u *ui.UI, l vm.ImageListing, nix nixCacheJSON) {
+	imgs, ts := l.Images, l.Tools
+	if n := len(l.Collectable); n > 0 {
 		u.Note(msg.ImagesStaleNote(n))
 	}
 	if size := toolsSize(tools.Unused(ts)); size > 0 {

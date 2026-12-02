@@ -522,11 +522,22 @@ func TestFullFor(t *testing.T) {
 			t.Errorf("%s on %s: %v, want %v", c.name, c.bundle, got, c.want)
 		}
 	}
+	// A current bundle that's gone names its folder, which devvm update
+	// builds again, as a rebuild of base leaves the pin as it is.
+	if err := os.Rename(st.b.Dirs.Kernel(rec.Key), st.b.Dirs.Kernel(rec.Key)+".x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Builds{st.b}).Build(t.Context(), "wg"); msg.IDOf(err) != "kernel_bundle_damaged" || !strings.Contains(msg.NamesOf(err), "folder="+st.b.Dirs.Kernel(rec.Key)+" ") {
+		t.Errorf("a current bundle that's gone: %v", msg.NamesOf(err))
+	}
+	if err := os.Rename(st.b.Dirs.Kernel(rec.Key)+".x", st.b.Dirs.Kernel(rec.Key)); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(st.b.Dirs.KernelPin()); err != nil {
 		t.Fatal(err)
 	}
-	if err := (Builds{st.b}).Build(t.Context(), "wg"); err == nil || !strings.Contains(err.Error(), "no current kernel") {
-		t.Errorf("no current kernel: %v", err)
+	if err := (Builds{st.b}).Build(t.Context(), "wg"); msg.NamesOf(err) != "kernel_none image=base" {
+		t.Errorf("no current kernel: %v", msg.NamesOf(err))
 	}
 }
 

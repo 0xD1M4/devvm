@@ -114,8 +114,8 @@ type Env struct {
 	// place of pastePutWait and pasteCountWait: a test build's; 0 is
 	// those.
 	PasteWait time.Duration
-	// Layout is the layout new images and VMs get (build.Env.Layout): a
-	// test build's DEVVM_LAYOUT, legacy otherwise.
+	// Layout is the layout new images and VMs get (build.Env.Layout):
+	// slim (NewEnv), or a test build's DEVVM_LAYOUT.
 	Layout state.ImageLayout
 	// SnapshotAt and SnapshotURL are the time a slim base's snapshot of
 	// Ubuntu's archive is pinned at and the snapshot service's archive
@@ -206,7 +206,7 @@ func NewEnv(d paths.Dirs, assets fs.FS, self, version string, reg *backend.Regis
 	e := &Env{
 		Dirs: d, Assets: assets, Registry: reg, Tools: tl,
 		Proxy: netpolicy.NewProxy(d, assets, self, store, r),
-		OS:    runtime.GOOS, Version: version,
+		OS:    runtime.GOOS, Version: version, Layout: state.SlimLayout,
 		Host: func() (Host, error) { return ThisHost(reg.Host) }, Exec: execShell, OpenURL: openURL, Environ: os.Environ(),
 		ReadClip: platform.Clipboard{}.ReadClip, CopyText: platform.Clipboard{}.CopyText,
 		Getenv: os.Getenv, HostTZ: hostTZ, GitConfig: gitConfig,

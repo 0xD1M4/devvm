@@ -9,12 +9,24 @@ exec devvm ls
 cmp $DATA/version want/version
 cmp $CFG/version want/version
 
+# Folders an older devvm left at version 1 are migrated to the slim
+# base's 2, and nothing else in them changes.
+cp want/older $DATA/version
+cp want/older $CFG/version
+exec sh $WORK/list.sh $DATA
+cp stdout $WORK/before
+exec devvm ls
+cmp $DATA/version want/version
+cmp $CFG/version want/version
+exec sh $WORK/list.sh $DATA
+cmp stdout $WORK/before
+
 # A newer devvm's folders are refused, before the command runs, and so
 # is a version file devvm can't read; help, completion and the version
 # still run.
 cp want/newer $DATA/version
 ! exec devvm ls
-stderr '^devvm: layout_newer current=1 path=\S+/data/devvm/version version=2$'
+stderr '^devvm: layout_newer current=2 path=\S+/data/devvm/version version=3$'
 ! stdout .
 exec devvm --version
 exec devvm version
@@ -24,7 +36,7 @@ cmp $DATA/version want/newer
 cp want/version $DATA/version
 cp want/newer $CFG/version
 ! exec devvm doctor
-stderr '^devvm: layout_newer current=1 path=\S+/config/devvm/version version=2$'
+stderr '^devvm: layout_newer current=2 path=\S+/config/devvm/version version=3$'
 cp want/corrupt $CFG/version
 ! exec devvm ls
 stderr '^devvm: layout_unchecked reason=\S+/config/devvm/version: not a layout version$'
@@ -64,9 +76,11 @@ exec sh $WORK/list.sh $DATA
 [!darwin] cmp stdout $WORK/data-linux.txt
 
 -- want/version --
+2
+-- want/older --
 1
 -- want/newer --
-2
+3
 -- want/corrupt --
 one
 -- github.token --

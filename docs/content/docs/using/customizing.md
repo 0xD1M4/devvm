@@ -51,6 +51,20 @@ sudo systemctl enable --now mailpit
 
 The version and each download's SHA-256 sit at the top, so `devvm-fetch` refuses a download that doesn't match. `$devvm_arch` names the VM's build in the address, and `devvm_sha mailpit` picks the matching pin, `mailpit_sha256_arm64` or `mailpit_sha256_amd64`, or names the pin the script lacks, so the download fails. On Alpine, it takes `mailpit_sha256_arm64_musl` instead when you pin one, for a tool with a separate musl build. To update Mailpit, change all three and rebuild the image. The downloads come from GitHub's releases, which `base`'s allowlist has, so `mailpit.policy` can stay empty. On a base made `--from` an Alpine container image, start it with OpenRC (`rc-update`, `rc-service`) instead of systemd.
 
+### Kernel features a layer needs
+
+```bash
+# devvm-kernel: CONFIG_WIREGUARD CONFIG_IP_VS
+```
+
+A layer on the slim base runs on devvm's kernel, which every VM on that base boots ([kernel updates](images.md#kernel-updates)), so a layer that needs a kernel feature declares it on a line of its own, as above, with each option's `CONFIG_` name, at most 64 of them. Before devvm builds the layer, it checks each option against the current kernel, so a feature the kernel lacks fails before anything builds. When one is a module that only Ubuntu's full set of modules has, devvm builds that set, and every VM made from the layer boots with it ([kernel modules](images.md#kernel-modules)). The line is part of the script, so a change to it rebuilds the layer. devvm refuses these:
+
+- a `# devvm-kernel:` line that names no option, or anything but options, named by its number;
+- an option the kernel doesn't build, as a module or built in, named with the layer and the kernel;
+- a layer whose build leaves kernel modules or a kernel package in its image, such as a DKMS module or a `linux-headers-*` package, because VMs made from it boot devvm's kernel, not the build's. Install those in the project's VM instead, where DKMS builds its modules for the VM's own kernel.
+
+A layer on a `--from` base keeps the kernel of its own disk, and devvm doesn't read the line there.
+
 ## Base image features
 
 Features are optional extras that devvm builds into [`base`](images.md#base) after base's own setup, so every VM has them.
@@ -59,7 +73,7 @@ Features are optional extras that devvm builds into [`base`](images.md#base) aft
 | --- | --- |
 | `omb` | [oh-my-bash](https://ohmybash.github.io/): a themed prompt, completions and aliases, with auto-update off |
 | `fzf` | fuzzy Ctrl-R history and Ctrl-T file search |
-| `cli-tools` | bat, fd, eza, zoxide (`z`), btop, tree, tldr |
+| `cli-tools` | bat, fd, eza, zoxide (`z`), btop, tree, tldr, which downloads its pages from GitHub the first time you use it in a VM on the slim layout, so the VM's [tier](../safety/network.md#network-tiers) must reach GitHub then |
 
 The desktop that [`devvm desktop`](desktop.md) opens isn't a feature but a [built-in layer](images.md#built-in-layers), `desktop`, so only the VMs you choose it for get it.
 

@@ -20,14 +20,23 @@ import (
 // folders and files the data and config folders hold, and their formats.
 // A change to the layout that an older devvm would misread raises it,
 // with a migration (migrations) from the version before.
-const Layout = 1
+const Layout = 2
 
 // Migration changes devvm's folders from one layout version to the next.
 type Migration func(paths.Dirs) error
 
 // migrations are the migrations from each layout version to the next:
 // the first takes version 1 to 2, so there are Layout-1 of them.
-func migrations() []Migration { return nil }
+func migrations() []Migration {
+	return []Migration{slimMigration}
+}
+
+// slimMigration takes version 1 to 2, the slim base's, and changes no
+// file: every VM and image an older devvm made reads as legacy and works
+// as it did. The version alone goes up, because an older devvm would
+// read a slim VM's vm.json as a legacy VM's and start it without its
+// root and modules disks; it refuses the newer layout instead.
+func slimMigration(paths.Dirs) error { return nil }
 
 // CheckLayout checks the layout versions of devvm's data and config
 // folders (paths.Dirs.Version, ConfigVersion) against this devvm's, at a

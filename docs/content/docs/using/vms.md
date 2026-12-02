@@ -92,7 +92,7 @@ A value the VM's state doesn't have shows as `-`, so a VM whose creation didn't 
 
 ### devvm ls --json
 
-`devvm ls --json` prints the same list as one JSON object, as [output for scripts](command-line.md#output-for-scripts) describes. `vms` has a VM's columns as fields, sorted by name. `image` is the image alone, `tools` is the list of its shared tools, `[]` for none, and `from` is the container image its base started from, which is left out for a base from Ubuntu's cloud image. `layout` is how the VM boots and keeps its disks, `legacy` for every VM, and it's left out for a VM whose creation didn't finish ([a VM's state](../internals/overview.md#a-vms-state)). A value the VM's state doesn't have is `""`.
+`devvm ls --json` prints the same list as one JSON object, as [output for scripts](command-line.md#output-for-scripts) describes. `vms` has a VM's columns as fields, sorted by name. `image` is the image alone, `tools` is the list of its shared tools, `[]` for none, and `from` is the container image its base started from, which is left out for a base from Ubuntu's cloud image. `layout` is how the VM boots and keeps its disks, `slim`, or `legacy` for a VM made `--from` a container image or by a devvm older than 0.2.1 ([VMs on the legacy layout](images.md#vms-on-the-legacy-layout)), and it's left out for a VM whose creation didn't finish ([a VM's state](../internals/overview.md#a-vms-state)). A value the VM's state doesn't have is `""`.
 
 ```json
 {

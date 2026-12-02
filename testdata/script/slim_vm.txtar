@@ -1,4 +1,4 @@
-# A test build's DEVVM_LAYOUT=slim makes a new VM on the slim base
+# devvm makes a new VM on the slim base, its own layout
 # (slim_archive's made-up archive): a clone of base's image with an ID and
 # a root and modules disk of its own, its disk grown from the template.
 # Each start makes both disks again from base's root and its kernel
@@ -9,7 +9,7 @@
 [!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
 env IMAGES=$XDG_DATA_HOME/devvm/images
 slim_archive $WORK/archive
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 mkdir $HOME/src/app
 cd $HOME/src/app
 

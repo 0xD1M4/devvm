@@ -224,8 +224,10 @@ func (t Share) buildKernel(base string) (backend.Kernel, error) {
 		return backend.Kernel{}, err
 	}
 	pin, err := state.ReadKernelPin(t.Dirs)
-	if err != nil {
-		return backend.Kernel{}, fmt.Errorf("the slim base %s's tools build has no current kernel: %w", base, err)
+	if errors.Is(err, fs.ErrNotExist) {
+		return backend.Kernel{}, msg.KernelNone(image.Base)
+	} else if err != nil {
+		return backend.Kernel{}, err
 	}
 	return backend.Kernel{Bundle: pin.Current}, nil
 }

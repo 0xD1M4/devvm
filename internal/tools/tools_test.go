@@ -1011,8 +1011,8 @@ func TestBuildSlimBase(t *testing.T) {
 	}
 	node := e.files(t, "node")
 	f := fake()
-	if err := e.Build(t.Context(), backend.Review{}, f, slim, gnuT, node); err == nil {
-		t.Error("built with no current kernel")
+	if err := e.Build(t.Context(), backend.Review{}, f, slim, gnuT, node); msg.NamesOf(err) != "kernel_none image=base" {
+		t.Errorf("built with no current kernel: %s", msg.NamesOf(err))
 	}
 	if len(f.Calls()) > 0 {
 		t.Errorf("calls = %q", f.Methods())

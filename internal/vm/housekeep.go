@@ -78,11 +78,14 @@ type Unlisted struct {
 
 // ImageListing is what ListImages found: the images on every backend
 // that listed them, the shared tools, and the backends a VM uses that
-// couldn't list.
+// couldn't list; and from ListImages, Collectable, the stale and
+// unfinished images that devvm gc deletes, without those it keeps for the
+// slim layout (SlimGC.Deleted).
 type ImageListing struct {
-	Images   []ListedImage
-	Tools    []tools.Listed
-	Unlisted []Unlisted
+	Images      []ListedImage
+	Tools       []tools.Listed
+	Unlisted    []Unlisted
+	Collectable []ListedImage
 }
 
 // FailUnlisted is the error of the first backend a VM uses that couldn't
@@ -97,12 +100,24 @@ func (l ImageListing) FailUnlisted() error {
 // ListImages lists the images on every backend, and the shared tools for
 // the base new VMs get on b (its backend and From). A backend that can't
 // list is left out, and named in Unlisted when a VM's state names it.
+// Collectable is what gc would delete of the stale images, as it plans it
+// (PlanSlim), or every stale image when that plan fails, as on a
+// kernel.json that can't be read, which gc then names: a listing shows
+// the images whatever gc can do.
 func (h Housekeeping) ListImages(ctx context.Context, b *build.Env) (ImageListing, error) {
 	inv, err := ReadStates(h.Dirs)
 	if err != nil {
 		return ImageListing{}, err
 	}
-	return h.listImages(ctx, b, inv)
+	l, err := h.listImages(ctx, b, inv)
+	if err != nil {
+		return l, err
+	}
+	l.Collectable = StaleImages(l.Images)
+	if slim, err := h.PlanSlim(ctx, inv, l, l.Collectable); err == nil {
+		l.Collectable = slim.Deleted(l.Collectable)
+	}
+	return l, nil
 }
 
 func (h Housekeeping) listImages(ctx context.Context, b *build.Env, inv *Inventory) (ImageListing, error) {

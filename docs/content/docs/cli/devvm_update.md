@@ -7,7 +7,7 @@ Bring this folder's VM up to date, then open a shell in it
 
 ## Synopsis
 
-Move this folder's VM to the newest shared tools, as devvm tools update does, then open a shell in it. When its image changed since devvm made the VM, or the folder's devcontainer.json did, devvm then asks to make the VM again from the image's new build and the file as it is now, keeping its home folder, the project folder and its settings, and everything else on its disk is lost. When its image has an agent, devvm first exports the agents' history, unless you give --no-export.
+First, when Ubuntu has a newer kernel for the VMs on the slim layout, devvm builds it, and every such VM on this machine, in any folder, moves to it at its next start. Then devvm moves this folder's VM to the newest shared tools, as devvm tools update does. When its image or the folder's devcontainer.json changed since devvm made the VM, or the VM is on the legacy layout and wasn't made --from a container image, devvm asks to make it again on the slim layout, keeping its home folder, the project folder and its settings but nothing else on its disk, such as the packages you installed with apt, and exports the agents' history first unless you give --no-export, then opens a shell in it.
 
 ```text
 devvm update [flags]
@@ -16,7 +16,7 @@ devvm update [flags]
 ## Examples
 
 ```text
-  devvm update               # move the VM to the newest tools, and to its image's new build after asking
+  devvm update               # move the VM to the newest tools, and to its image's new build or the slim layout after asking
   devvm update --force       # the same without asking, as a script must
   devvm update --clean-home  # start from the image's home folder too
 ```

@@ -33,6 +33,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	} {
 		t.Setenv(k, "1")
 	}
+	t.Setenv("DEVVM_LAYOUT", "legacy") // a layout a test build would take
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("DEVVM_LIMA_HOME", t.TempDir())
@@ -53,10 +54,11 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	if l, _ := backend.As[*lima.Lima](b); l.KVM != "/dev/kvm" || len(r.Unreviewed) != 0 || l.Templates() == "1" {
 		t.Errorf("KVM %q, let through %v, templates %q", l.KVM, r.Unreviewed, l.Templates())
 	}
-	// New images and VMs get the legacy layout, and a slim base's
-	// snapshot would be Ubuntu's, checked with devvm's own archive key.
+	// New images and VMs get the slim layout, whatever DEVVM_LAYOUT says,
+	// and a slim base's snapshot is Ubuntu's, checked with devvm's own
+	// archive key.
 	env, err := a.vmEnv()
-	if err != nil || env.Layout != state.LegacyLayout || env.SnapshotAt != "" || env.SnapshotURL != "" || env.ArchiveURL != "" || env.Assets != assets.FS {
+	if err != nil || env.Layout != state.SlimLayout || env.SnapshotAt != "" || env.SnapshotURL != "" || env.ArchiveURL != "" || env.Assets != assets.FS {
 		t.Errorf("the layout and the snapshot: %v", err)
 	}
 	if got, want := a.host().CPUs(), (platform.Host{}).CPUs(); got != want {

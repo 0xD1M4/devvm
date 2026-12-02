@@ -141,6 +141,9 @@ Each package's concerns and identifiers: [The packages](docs/content/docs/contri
 - **Linux hosts (QEMU):** mounts are 9p, and a 9p share mounts once per guest. Debian's tmpfs `/tmp` hides anything mounted below it during boot. Project VMs' qcow2 disks are overlays of their image's, so never start an image VM or write its disk after it's built.
 - **Shared tools:** mise rewrites `latest`/`24`/`lts` links in a tool's folder after any install, so those folders are local in the VM; only version folders are mounted.
 - **Lima can report a failed start for a VM that is running but degraded;** starting tolerates it.
+- **Lima reads disks as images at each start:** `vz` converts every additional disk in place (a backing file allowed) and the start parses the main disk, so a header a VM writes can name a host file; slim disks are remade and zero-headed ([the disks Lima attaches](docs/content/docs/contributing/design.md#the-disks-lima-attaches)).
+- **`limactl disk import`** is an APFS clone on macOS that keeps the source's mode (0444: set 0600 after).
+- **`limactl disk delete` needs `--force`** for a disk an instance names: without it, Lima skips the disk and exits 0.
 - **Linux's `pgrep -f` matches the shell running it** (procps), so e2e's patterns are written `[_]proxy`. mise skips minisign on linux/arm64 (no build).
 
 ## Commits and tasks

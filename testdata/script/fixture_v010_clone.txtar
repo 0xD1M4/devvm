@@ -65,18 +65,24 @@ stdout '^clone\.made\.seeded=true$'
 # went over its one repo and the one added, as ever.
 ! stdout 'submodules'
 
-# devvm clone off: the clone checked, then the VM made again mounting
-# the folder.
+# devvm clone off, with devvm's own layout (slim_archive's made-up
+# archive): the clone checked, then the VM made again mounting the
+# folder, on the slim base, as every remake moves a legacy VM.
 exec devvm clone fetch
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=
 exec devvm clone off --force --no-export
 vm_state $WEB_dir/vm.json
 stdout '^clone\.on=false$'
+grep '"layout": "slim"' $WEB_dir/vm.json
 
 # devvm clone on for 0.1.0's scratch: a clone of its own repo, no
-# workspace.
+# workspace, on the slim base too.
 cd $HOME/src/scratch
 exec git commit -q --allow-empty -m one
+! grep '"layout"' $SCRATCH_dir/vm.json
 exec devvm clone on --force --no-export
 vm_state $SCRATCH_dir/vm.json
 stdout '^clone\.on=true$'
 ! stdout 'clone\.workspace'
+grep '"layout": "slim"' $SCRATCH_dir/vm.json

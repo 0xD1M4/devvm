@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -322,7 +323,7 @@ func TestFixtureVMsRead(t *testing.T) {
 }
 
 // A release's defaults read today as it saved them, as its checkDefaults
-// has them, and checking its layout changes nothing.
+// has them, and checking its layout migrates it to today's version.
 func TestFixtureSettings(t *testing.T) {
 	for _, c := range fixtureCopies(t) {
 		t.Run(c.name(), func(t *testing.T) {
@@ -335,8 +336,9 @@ func TestFixtureSettings(t *testing.T) {
 			if err := state.CheckLayout(t.Context(), c.dirs); err != nil {
 				t.Errorf("CheckLayout: %v", err)
 			}
-			if after, _ := os.ReadFile(c.dirs.Version()); string(after) != string(before) || string(before) != c.layout {
-				t.Errorf("layout version %q, then %q, want %q", before, after, c.layout)
+			want := strconv.Itoa(state.Layout) + "\n"
+			if after, _ := os.ReadFile(c.dirs.Version()); string(after) != want || string(before) != c.layout {
+				t.Errorf("layout version %q, then %q, want %q, then %q", before, after, c.layout, want)
 			}
 		})
 	}

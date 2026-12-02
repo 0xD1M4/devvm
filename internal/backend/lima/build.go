@@ -22,8 +22,8 @@ import (
 )
 
 // layoutBuilt refuses what, an image or a VM, in a layout Lima doesn't
-// build or make yet: anything but legacy, which only a test build asks
-// for (DEVVM_LAYOUT); a slim base builds (buildable).
+// build or make here: anything but legacy, for the callers that have
+// let what Lima builds of the slim layout through (buildable, CreateVM).
 func layoutBuilt(what string, layout state.ImageLayout) error {
 	if layout != state.LegacyLayout {
 		return msg.ImageLayoutUnbuilt(Name, layout.String(), what)

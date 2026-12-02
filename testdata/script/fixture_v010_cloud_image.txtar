@@ -84,8 +84,8 @@ exec devvm gc --caches --force
 exec sh -c 'test "$(ls "$OWN")" = "$(cat "$WORK/sum").img"'
 exec sh -c 'test ! -e "$(cat "$WORK/entry")" && test -e "$(cat "$WORK/old-entry")"'
 
-# A test build's slim base (DEVVM_LAYOUT=slim, from slim_archive's
-# made-up archive) builds from the same pinned cloud image, which stays
+# The slim base, devvm's own layout (from slim_archive's made-up
+# archive), builds from the same pinned cloud image, which stays
 # pinned as it was, and the fixture's legacy images and their records
 # stay as they are beside it. 0.1.0's data folder has no snapshot until
 # then.
@@ -96,7 +96,7 @@ cp stdout $WORK/legacy
 exec sh -c 'stub vms | sort'
 cp stdout $WORK/vms
 slim_archive $WORK/archive
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 exec devvm build base
 stdout '^==> snapshot_pinned time=\d{8}T\d{6}Z$'
 stdout '^==> image_ready image=base$'
@@ -147,7 +147,7 @@ stub_calls
 exec devvm space --json
 stdout '"what": "kernels",\n\s+"count": 1,'
 ! stderr 'unreadable|corrupt'
-env DEVVM_LAYOUT=
+env DEVVM_LAYOUT=legacy
 
 -- template.yaml --
 # One of Lima's own templates: an image of Ubuntu's devvm never pins here.

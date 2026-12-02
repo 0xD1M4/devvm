@@ -63,6 +63,7 @@ devvm limactl shell --start devvm-img-<key>
 - The next build of that image deletes the VM and starts over, and `devvm gc` also deletes it.
 - A build whose create or clone fails deletes the image, once devvm has shown the end of the log, because there's nothing in the image to look at.
 - A first build of base also fails when the packages its VM gives back aren't exactly the packages apt downloaded, each named by its own checksum with apt's entry for it. devvm then keeps none of them, so nothing it didn't check reaches its package cache ([base's packages](../internals/images.md#bases-packages)).
+- A build of base on the slim layout fails when the root, the template or the kernel it gives back doesn't pass devvm's checks, and devvm keeps none of them ([what devvm checks](../internals/images.md#what-devvm-checks-of-a-slim-bases-files)). A layer on the slim base fails when its disk could hold a disk image's header, and its build VM stays, stopped, for you to look at, until its next launch builds the layer again.
 
 Either way, the images under it, which are already built, stay. devvm deletes and builds again any image it finds without its record, such as a failed build's or one devvm couldn't clean up after a crash or a power cut.
 
@@ -312,6 +313,32 @@ tail -n 100 ~/.local/share/devvm/lima/<vm>/serialv.log
 ```
 
 The log is `serialv.log`, or another `serial*.log`, in the VM's folder in devvm's Lima home, which is `~/.local/share/devvm/lima/<vm>/` unless you set `DEVVM_LIMA_HOME` ([Lima's limits](../backends/lima.md#limits)). A log that passed 10 MiB while the VM ran has its earlier lines in the same name with `.1` added, and the log then starts with a long run of empty bytes, so `tail` reads it better than an editor does.
+
+## A VM on the slim layout doesn't start
+
+```sh
+devvm stop     # in the VM's folder: stop it, so its next start makes its disks again
+devvm          # start it again in a terminal, where devvm can ask
+devvm update   # make it again on the current base, keeping its home folder
+```
+
+Before every start of a VM on the slim layout, devvm checks the files it boots and makes its root and modules disks again from them ([a slim VM's disks](../internals/lima.md#a-slim-vms-disks)). What it says tells you which of these stopped the start:
+
+- **The VM didn't boot.** Its boot stops, without changing its disk, when the disk is damaged, and devvm names the VM's console log, which says why. Read its end before you start the VM again, as in [a VM won't boot](#a-vm-wont-boot).
+- **The VM isn't stopped,** so devvm can't make its disks again. Run `devvm stop`, then the command again.
+- **Something wrote to the first 1024 bytes of the VM's disk,** where Lima reads a disk image's header. On macOS, devvm asks in a terminal whether to zero them, which leaves the file system as it is, and without a terminal it doesn't start the VM, so run devvm again in one and answer yes. `--force` never answers this question.
+- **A file the VM boots is damaged,** such as its kernel or base's root. devvm names it and what to do: delete the kernel's folder it names and run `devvm update`, or run `devvm rebuild base` and then `devvm update` in the VM's folder. A kernel that differs from the one base's build made names its folder too, which you delete once no base you keep was built with it, or wait an hour and run `devvm rebuild base`, which then pins a newer snapshot of Ubuntu's archive.
+- **Lima's settings for the VM aren't as devvm made them,** or Lima can't read them. devvm names the file, and `devvm update` makes the VM again, while a file Lima can't read also keeps `devvm gc` from deleting any image, kernel or disk of the slim layout until you mend it or delete the VM.
+- **Lima couldn't make or delete the disks.** The run log says why ([a command fails](#a-command-fails)), and the next start tries again.
+
+## Ubuntu's snapshot service doesn't answer
+
+```sh
+curl -sI https://snapshot.ubuntu.com/ubuntu/   # check that this machine reaches the snapshot service
+devvm                                          # then run the command that stopped again, such as devvm
+```
+
+A first build of base, and `devvm update` when it builds a newer kernel, read Ubuntu's archive through its snapshot service, `snapshot.ubuntu.com`, and stop when they can't, naming what they couldn't read. When you're online, the service may be down, so try again later. When devvm refuses what the service sent, such as an old copy, it names why, so check that no proxy or cache in between serves an old copy. A later build of the same base needs no snapshot ([the snapshot](../internals/images.md#the-snapshot)).
 
 ## A VM whose creation didn't finish
 

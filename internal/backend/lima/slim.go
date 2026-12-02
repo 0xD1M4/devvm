@@ -23,8 +23,9 @@ import (
 // it (slimvm.go), as a slim layer's build VM is (slimbuild.go).
 
 // buildable refuses spec in a layout Lima doesn't build: a slim image but
-// a base from Ubuntu and a layer on one (image_layout_unbuilt), which only
-// a test build asks for (DEVVM_LAYOUT).
+// a base from Ubuntu and a layer on one (image_layout_unbuilt), such as a
+// slim --from base, which devvm never asks for, as a --from base keeps
+// the legacy layout.
 func buildable(spec backend.ImageSpec) error {
 	if spec.SlimBase() || spec.SlimLayer() && spec.From == nil {
 		return nil

@@ -149,7 +149,7 @@ func TestVMLayout(t *testing.T) {
 }
 
 // Each layout's name as devvm shows it, and as a test build's DEVVM_LAYOUT
-// gives it: legacy for none.
+// gives it: legacy for none, as a file without the field records.
 func TestParseImageLayout(t *testing.T) {
 	for in, want := range map[string]ImageLayout{"": LegacyLayout, "legacy": LegacyLayout, "slim": SlimLayout} {
 		got, err := ParseImageLayout(in)

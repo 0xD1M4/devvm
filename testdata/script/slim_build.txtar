@@ -1,4 +1,4 @@
-# A test build's DEVVM_LAYOUT=slim builds base in the slim layout. The
+# devvm builds base in the slim layout, its own. The
 # snapshot of Ubuntu's archive is pinned once, from a made-up archive a
 # test key signs (DEVVM_ARCHIVE_KEY in place of Ubuntu's archive key,
 # DEVVM_SNAPSHOT_URL and DEVVM_SNAPSHOT in place of Ubuntu's snapshot
@@ -11,7 +11,7 @@
 env IMAGES=$XDG_DATA_HOME/devvm/images
 
 # Without a snapshot to pin (the sandbox's holds none), nothing builds.
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 ! exec devvm build base
 stdout '^==> origin_pinned origin=release-20261016$'
 stderr '^devvm: snapshot_unreachable url=file://\S+/snapshot/\d{8}T\d{6}Z/dists/resolute/InRelease$'

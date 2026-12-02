@@ -3,8 +3,9 @@
 # Claude Code and Codex, allowlist, ports, .git protected on macOS, the
 # github secret, a link to db and a group; db: publishes 5432; web:
 # --clone and Claude Code; scratch: no network, .git protection off),
-# 0.1.0's defaults, its agent store and logins. Nothing is migrated: the
-# layout version stays, the read-only commands change no file, each
+# 0.1.0's defaults, its agent store and logins. The layout version is
+# migrated to the slim base's, which changes no other file, the
+# read-only commands change no file, each
 # --json has all that 0.1.0's had, and a launch starts the VM as it is,
 # with only the notes an upgrade brings. Then today's commands work on
 # app as 0.1.0 left it: a repo nested in its folder, .git pins on a Linux
@@ -122,29 +123,34 @@ cd $HOME/src/app
 exec devvm doctor
 ! stderr 'vm_state_broken|vm_state_unreadable|corrupt'
 
-# None of that wrote a file: the layout version is 0.1.0's, and every
-# state is as 0.1.0 left it.
-exec diff -r -x logs $WORK/before/data $DATA
-exec diff -r $WORK/before/config $CFG
-grep '\A1\n\z' $DATA/version
-grep '\A1\n\z' $CFG/version
+# None of that wrote a file but the layout versions, migrated from
+# 0.1.0's to the slim base's, and every state is as 0.1.0 left it.
+exec diff -r -x logs -x version $WORK/before/data $DATA
+exec diff -r -x version $WORK/before/config $CFG
+grep '\A1\n\z' $WORK/before/data/version
+grep '\A2\n\z' $DATA/version
+grep '\A2\n\z' $CFG/version
 
 # A slim kernel bundle is current on this machine from here on: 0.1.0's
 # VMs are legacy, which boot their own kernels, so none is asked about,
 # moved or given a kernel section.
 cp $WORK/kernel.json $DATA/images/kernel.json
 
-# A launch: app starts as it is, its Lima config unchanged (an edit
-# would give it new host keys), its .git locked again on macOS. What an upgrade
-# says: base and the tools are newer than the VM's, Codex's login has a
-# field devvm doesn't know, which the VM doesn't get, while Claude Code's
-# account has only fields it knows, and the link's target is stopped.
+# A launch, from here on with devvm's own layout, the slim base's: app
+# starts as it is, its Lima config unchanged (an edit would give it new
+# host keys), its .git locked again on macOS. What an upgrade says: the
+# slim base is new, once, which app moves to with devvm update; base and
+# the tools are newer than the VM's, Codex's login has a field devvm
+# doesn't know, which the VM doesn't get, while Claude Code's account has
+# only fields it knows, and the link's target is stopped.
+env DEVVM_LAYOUT=
 cd $HOME/src/app
 cp $APP_dir/vm.json $WORK/app-before.json
 cp $APP_dir/run/secrets.json $WORK/app-secrets.json
 stub_reset
 exec devvm
 stdout '^==> starting what=devvm-app-[0-9a-f]{14}$'
+stdout '^==> slim_base_new vm=devvm-app-[0-9a-f]{14}$'
 stderr '^devvm: vm_outdated changed=base$'
 stderr '^devvm: newer_tools tools='
 stderr '^devvm: login_fields_withheld agent=Codex file=auth\.json keys=extra_field$'
@@ -194,15 +200,16 @@ stdout '^agent\.made\.started=off_[0-9a-f]{32}$'
 [darwin] stdout '^git\.mode=on$'
 [linux] stdout '^git\.watched\.scanned=true$'
 [darwin] ! stdout '^git\.watched'
-grep '\A1\n\z' $DATA/version
+grep '\A2\n\z' $DATA/version
 
-# scratch and web start too, with the same notes, their Lima configs
-# unchanged but their ssh ports, and nothing said of nested repos or the
-# github secret, which neither has.
+# scratch and web start too, with the same notes but the slim base's,
+# said once, their Lima configs unchanged but their ssh ports, and
+# nothing said of nested repos or the github secret, which neither has.
 cd $HOME/src/scratch
 stub_reset
 exec devvm
 stdout '^==> starting what=devvm-scratch-[0-9a-f]{14}$'
+! stdout slim_base_new
 stderr '^devvm: vm_outdated changed=base$'
 ! stderr 'unreadable|corrupt|layout_|moved|replaced|refused|failed|kernel_'
 ! stderr 'git_nested|no_github_token'
@@ -233,7 +240,7 @@ stdout '^limactl edit --tty=false devvm-web-[0-9a-f]{14} --set \.ssh\.localPort=
 exec devvm agent save --no-input
 stdout '^==> agent_save_nothing vm=devvm-web-[0-9a-f]{14}$'
 ! stderr .
-grep '\A1\n\z' $DATA/version
+grep '\A2\n\z' $DATA/version
 
 # A repo nested in app's folder, which 0.1.0's protection, its own repo's
 # alone, doesn't cover. On macOS, the stop's check says once that devvm

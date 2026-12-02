@@ -35,7 +35,7 @@ This page assumes you've [installed devvm](install.md) and that `devvm doctor` f
    > [!TIP]
    > Keep allowlist, the default, unless the VM needs more. The allowlist [network tier](../safety/network.md) limits the VM to the hosts you allow, and every tier keeps your secrets on your machine. When you don't know yet which hosts the project needs, choose `learn`: the VM reaches any public host while it learns them, and `devvm network lock` then keeps the ones you choose on the allowlist tier ([learning the hosts a VM needs](../safety/network.md#learning-the-hosts-a-vm-needs)).
 
-5. **Wait for the base image.** The first time, devvm builds it with the extras you chose, which takes a few minutes once, and later VMs start in seconds ([images](../using/images.md)).
+5. **Wait for the base image.** The first time, devvm builds it with the extras you chose, which takes a few minutes once, and later VMs start in seconds. That build downloads Ubuntu's cloud image to build in, 943 MB, and about 300 packages ([base](../using/images.md#base)).
 
    ```console
    ==> building image base (e9f517dddef1)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 
@@ -67,6 +68,7 @@ func (e Launch) open(ctx context.Context, o Options, t *target) error {
 		return msg.CloneNeedsNewVM(vm)
 	}
 	builder := e.Builder(b, st.From)
+	sayNewBase(e.Env, st, builder)
 	if err := (build.Builds{Env: builder}).WarnIfOutdated(st.Chain); err != nil {
 		return err
 	}
@@ -99,6 +101,29 @@ func (e Launch) open(ctx context.Context, o Options, t *target) error {
 		return err
 	}
 	return e.Exec(cmd)
+}
+
+// sayNewBase says, at a launch of a legacy VM that devvm would make
+// again on the slim base, that new VMs get the slim base and devvm update
+// moves this one (slim_base_new), or for a clone VM, which the remake
+// refuses, devvm clone off and on (slim_base_new_clone), once on this machine
+// (SlimNotice). A
+// --from VM stays legacy, as its base does, so it says nothing of it. A
+// record that can't be written leaves it to say at the next launch.
+func sayNewBase(e *Env, st *state.VM, b *build.Env) {
+	if st.Layout != state.LegacyLayout || b.ImageLayout() != state.SlimLayout {
+		return
+	}
+	if _, err := os.Lstat(e.Dirs.SlimNotice()); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if isClone(st) {
+		// The remake refuses a clone VM (remake_clone): clone off and on move it.
+		e.Info(msg.SlimBaseNewClone(st.Name()))
+	} else {
+		e.Info(msg.SlimBaseNew(st.Name()))
+	}
+	_ = state.WriteFile(e.Dirs.SlimNotice(), nil) // unwritten, it's said again
 }
 
 // launch takes a VM that exists, made for this folder, through what each

@@ -252,15 +252,24 @@ func (b Images) DeleteKernels(ctx context.Context, u kernel.Unused) (bundles, fu
 // build (layer_kernel_feature_missing). It returns the kernel the layer's
 // build VM boots: the current bundle, with the full set of modules when
 // a layer of name declares an option only that set builds (FullFor),
-// which is built first (FullSet).
+// which is built first (FullSet). With no current bundle the build is
+// refused (kernel_none), and with one that's gone or damaged, naming its
+// folder (kernel_bundle_damaged), which devvm update builds again.
 func (b Builds) layerKernel(ctx context.Context, name image.Name) (backend.Kernel, error) {
 	layers := name.Layers()
 	if len(layers) == 0 {
 		return backend.Kernel{}, nil
 	}
-	rec, ok := kernel.Current(b.Dirs)
-	if !ok {
-		return backend.Kernel{}, errors.New("no current kernel bundle for the slim layer " + name.String())
+	pin, err := state.ReadKernelPin(b.Dirs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return backend.Kernel{}, msg.KernelNone(name.Parent().String())
+	} else if err != nil {
+		return backend.Kernel{}, err
+	}
+	rec, err := kernel.ReadRecord(b.Dirs, pin.Current)
+	if err != nil {
+		// devvm update builds a bundle that's gone, and names one it can't.
+		return backend.Kernel{}, msg.KernelBundleDamaged(b.Dirs.Kernel(pin.Current), err.Error()).Because(err)
 	}
 	layer := layers[len(layers)-1]
 	data, err := b.LayerData(layer)

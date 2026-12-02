@@ -273,6 +273,11 @@ func sandbox(env *testscript.Env, bin, stubs string) error {
 	// A slim base's snapshot: a folder that holds none, never the
 	// network, until slim_archive makes one.
 	env.Setenv("DEVVM_SNAPSHOT_URL", "file://"+filepath.Join(root, "snapshot"))
+	// New images and VMs in the legacy layout, which every VM made before
+	// the slim base keeps, so a script's stub calls are legacy's: a script
+	// of the slim layout, devvm's own, makes slim_archive's made-up
+	// archive and unsets it (env DEVVM_LAYOUT=).
+	env.Setenv("DEVVM_LAYOUT", "legacy")
 	if err := ownCloudImage(root); err != nil {
 		return err
 	}

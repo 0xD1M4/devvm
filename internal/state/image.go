@@ -46,9 +46,10 @@ type Image struct {
 // their disks, which each image's record and each VM's state hold. Its
 // zero value is the legacy layout, a disk of each VM's own booted through
 // cloud-init, from Ubuntu's cloud image or a --from container image, which
-// a file without the field has; the slim layout is a shared root and a
-// disk of each VM's own (design.md's "The slim base"), which only a test
-// build asks for yet (DEVVM_LAYOUT).
+// a file without the field has, which every VM and image keeps that a
+// devvm before the slim base made; the slim layout is a shared root and
+// a disk of each VM's own (design.md's "The slim base"), which new VMs
+// and images get but --from's.
 type ImageLayout string
 
 const (

@@ -234,6 +234,9 @@ These changes are on `main` and go out in the next release.
 4. If a script runs `devvm rm`, or a remake with `--clean-home`, on a VM with opencode, give it `--no-worktree-check` where losing the uncommitted changes in opencode's worktrees is fine, because without a terminal devvm now refuses when they have some, and `devvm rm VM` refuses a stopped VM whose folder is gone unless you give it ([opencode's worktrees](https://next.devvm.dev/docs/using/coding-agents/#opencodes-worktrees), [details](https://next.devvm.dev/docs/releases/0.2.0/#opencodes-worktrees-before-a-vm-goes)).
 5. Behind a company proxy, check that it lets cloud-images.ubuntu.com through, because Ubuntu's cloud image now downloads through it, where Lima's download went around it ([details](https://next.devvm.dev/docs/releases/0.2.0/#ubuntus-cloud-image-in-devvms-folder)).
 6. Optionally, run `devvm gc --caches` once to free the copy that Lima's cache holds of the release your current base was built from, 3.3 GB on a Mac and 862 MB on Linux, unless the installed Lima's own templates use that release, which most do today. `limactl prune` frees the rest, your own downloads included ([details](https://next.devvm.dev/docs/releases/0.2.0/#ubuntus-cloud-image-in-devvms-folder)).
+7. Upgrade only when you won't need to go back, because this release's first run changes devvm's folders so that an older devvm refuses them, and you can't return to 0.2.0 ([a newer devvm changed devvm's folders](https://next.devvm.dev/docs/using/troubleshooting/#a-newer-devvm-changed-devvms-folders), [details](https://next.devvm.dev/docs/releases/0.2.1/#an-older-devvm-refuses-the-data-folder)).
+8. Run `devvm update` in each existing VM's folder when you want to move it to the slim layout, because it keeps working as it is until then. The move keeps the VM's home folder and settings, but the packages you installed with apt, Docker's images and anything else outside your home don't come along. `devvm layer add` and `devvm layer rm` move a VM the same way, and a `--clone` VM moves with `devvm clone off`, which offers to fetch the clone's work first, then `devvm clone on`. A script that runs any of these with `--force` moves each VM the first time it runs, so leave `--force` out until you're ready ([VMs on the legacy layout](https://next.devvm.dev/docs/using/images/#vms-on-the-legacy-layout), [details](https://next.devvm.dev/docs/releases/0.2.1/#moving-a-vm-to-the-slim-layout)).
+9. Give the first VM you make after upgrading from a few minutes to over half an hour, because devvm builds the slim base, downloading Ubuntu's cloud image, about 300 packages and the kernel's packages, and Ubuntu's snapshot service, which serves the kernel's, can be slow ([base](https://next.devvm.dev/docs/using/images/#base), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-first-runs-length)).
 
 ### Fixed
 
@@ -253,6 +256,28 @@ These changes are on `main` and go out in the next release.
 <details><summary>If you use --clone</summary>
 
 - `devvm rm` and `devvm clone off` now stop a `--clone` VM's clone check after 2 minutes or 8 MiB and keep the VM, where a VM that never finished answering kept them waiting until Ctrl+C ([details](https://next.devvm.dev/docs/releases/0.2.0/#a-clone-check-that-never-ends)).
+
+</details>
+<details><summary>If you use DKMS, kernel modules or kernel features in a layer</summary>
+
+- A VM on the slim layout asks before it moves to a new kernel when it has DKMS modules, and names any module that doesn't build for it ([kernel updates](https://next.devvm.dev/docs/using/images/#kernel-updates), [details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
+- VMs on the slim layout get a subset of the kernel's modules, so set `kernel-modules = "full"` in `config.toml`, or declare a layer's needs on a `# devvm-kernel:` line, for the rest ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-modules)).
+- A layer whose build installs DKMS modules or kernel packages now fails on the slim base, so install them in the project's VM instead ([kernel features a layer needs](https://next.devvm.dev/docs/using/customizing/#kernel-features-a-layer-needs), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-layer-cant-install-kernel-modules)).
+
+</details>
+<details><summary>If you use --from</summary>
+
+- A VM made with `--from` stays on the legacy layout, as its base does, so it isn't outdated and `devvm update` leaves it there ([details](https://next.devvm.dev/docs/releases/0.2.1/#bases-from-a-container-image-stay-legacy)).
+
+</details>
+<details><summary>If you use devvm's --json output in scripts</summary>
+
+- `layout` in `devvm ls --json` and `devvm images --json` is now `slim` for new VMs and images, and stays `legacy` for those you had and for `--from` ones ([details](https://next.devvm.dev/docs/releases/0.2.1/#the-slim-layout)).
+
+</details>
+<details><summary>If you use tldr</summary>
+
+- `tldr` downloads its pages from GitHub the first time you run it in a VM on the slim layout, so that VM's network tier must reach GitHub then ([details](https://next.devvm.dev/docs/releases/0.2.1/#tldrs-pages)).
 
 </details>
 <details><summary>Security hardening: a VM can no longer be started unconfined past devvm's checks, and its history export can no longer have opencode run commands unasked in the VM you import it into</summary>

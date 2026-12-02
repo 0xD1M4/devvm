@@ -8,7 +8,7 @@
 [!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
 env IMAGES=$XDG_DATA_HOME/devvm/images
 slim_archive $WORK/archive 20261128T000000Z
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 mkdir $HOME/src/app
 cd $HOME/src/app
 exec devvm --network open

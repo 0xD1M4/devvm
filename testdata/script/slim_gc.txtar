@@ -1,13 +1,14 @@
-# devvm gc and devvm space on a machine with a legacy VM and a slim one (a
-# test build's DEVVM_LAYOUT=slim). gc keeps a stale slim base while a
-# slim VM boots its root, and every kernel bundle a slim VM boots or
-# falls back to, the current one and the full set it uses, the kernel
-# check's record and the package set of each bundle it keeps; it deletes
-# a bundle no VM boots that's over an hour old, with its package set, and
-# the full set of one the VM falls back to that it doesn't use, and with
-# --orphans the slim disks no VM names, a delete that fails saying so. devvm space counts the
-# bundles and what gc frees of them, and the disks as leftovers. Once the
-# slim VM is gone, its old base goes too. The legacy VM stays throughout.
+# devvm gc and devvm space on a machine with a legacy VM (the sandbox's
+# DEVVM_LAYOUT=legacy) and a slim one (devvm's own layout). gc keeps a
+# stale slim base while a slim VM boots its root, and every kernel
+# bundle a slim VM boots or falls back to, the current one and the full
+# set it uses, the kernel check's record and the package set of each
+# bundle it keeps; it deletes a bundle no VM boots that's over an hour
+# old, with its package set, and the full set of one the VM falls back
+# to that it doesn't use, and with --orphans the slim disks no VM names,
+# a delete that fails saying so. devvm space counts the bundles and what
+# gc frees of them, and the disks as leftovers. Once the slim VM is gone,
+# its old base goes too. The legacy VM stays throughout.
 [!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
 env IMAGES=$XDG_DATA_HOME/devvm/images
 slim_archive $WORK/archive
@@ -17,7 +18,7 @@ mkdir $HOME/src/old $HOME/src/app
 cd $HOME/src/old
 exec devvm --network open
 vm_name OLD old
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 cd $HOME/src/app
 exec devvm --network open
 vm_name APP app
@@ -31,6 +32,13 @@ exec sh -c 'test -s "$WORK/oldbase" && test -s "$WORK/cur"'
 exec devvm rebuild base --force
 stderr '^devvm: image_in_use key=[0-9a-f]{12} vms=devvm-app-[0-9a-f]{14}$'
 exec sh -c 'test -f "$IMAGES/$(cat "$WORK/oldbase")/root.erofs"'
+# devvm images lists the old slim base as stale, and its note counts only
+# what gc deletes, never the slim base the VM boots: nothing, as the
+# rebuild deleted the legacy base, which no VM's disk is an overlay of.
+exec devvm images
+! stderr images_stale_note
+cp stdout $WORK/images.out
+exec sh -c 'grep -q "^base .* $(cat "$WORK/oldbase") \+stale " "$WORK/images.out"'
 
 # A bundle no VM boots, over an hour old, with the package set of its
 # build, beside the current one's; a slim disk no VM names; the kernel

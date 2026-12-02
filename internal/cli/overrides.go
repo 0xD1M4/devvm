@@ -52,9 +52,9 @@ type Overrides struct {
 	// lookup fail.
 	Volume string
 	// Layout (DEVVM_LAYOUT) is the layout new images and VMs get
-	// (vm.Env.Layout), in place of legacy: slim, of which Lima builds
-	// only base yet, refusing a slim layer or VM.
-	Layout state.ImageLayout
+	// (vm.Env.Layout), in place of slim: legacy, which the tests of VMs
+	// made before the slim base use; nil when it's unset.
+	Layout *state.ImageLayout
 	// Snapshot (DEVVM_SNAPSHOT) is the time a slim base's snapshot of
 	// Ubuntu's archive is pinned at, and SnapshotURL (DEVVM_SNAPSHOT_URL)
 	// the snapshot service's archive (vm.Env's), in place of the hour
@@ -149,9 +149,13 @@ func readOverrides(getenv func(string) string) (Overrides, error) {
 	if err != nil {
 		return Overrides{}, err
 	}
-	layout, err := state.ParseImageLayout(getenv("DEVVM_LAYOUT"))
-	if err != nil {
-		return Overrides{}, fmt.Errorf("DEVVM_LAYOUT: %w", err)
+	var layout *state.ImageLayout
+	if v := getenv("DEVVM_LAYOUT"); v != "" {
+		l, err := state.ParseImageLayout(v)
+		if err != nil {
+			return Overrides{}, fmt.Errorf("DEVVM_LAYOUT: %w", err)
+		}
+		layout = &l
 	}
 	return Overrides{
 		Overrides: registry.Overrides{

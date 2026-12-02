@@ -8,7 +8,7 @@
 [!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
 env IMAGES=$XDG_DATA_HOME/devvm/images
 slim_archive $WORK/archive
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 mkdir $HOME/src/app
 cd $HOME/src/app
 
@@ -68,7 +68,7 @@ exec sh -c '! cmp -s "$DEVVM_LIMA_HOME/$1/kernel" "$IMAGES/kernels/cccccccccccc/
 grep '"previous": \{\n\s+"bundle": "cccccccccccc"' $APP_dir/vm.json
 
 # A legacy VM: no kernel of devvm's, whatever is current.
-env DEVVM_LAYOUT=
+env DEVVM_LAYOUT=legacy
 mkdir $HOME/src/old
 cd $HOME/src/old
 exec devvm --network open

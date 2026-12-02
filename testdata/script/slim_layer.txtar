@@ -1,5 +1,5 @@
-# A test build's slim layer (DEVVM_LAYOUT=slim, on slim_archive's made-up
-# archive's slim base) builds in a clone of base's image made a slim VM of
+# A slim layer, devvm's own layout (on slim_archive's made-up archive's
+# slim base), builds in a clone of base's image made a slim VM of
 # its own: an ID and root and modules disks named for it, its disk grown
 # to base's, on Linux an overlay of base's, its disks made from base's
 # root and the current kernel bundle before it starts. Its recipe ends
@@ -10,7 +10,7 @@
 # with it, under the same key as in a legacy base.
 [!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
 slim_archive $WORK/archive
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 mkdir $XDG_CONFIG_HOME/devvm/layers
 cp $WORK/foo.sh $XDG_CONFIG_HOME/devvm/layers/foo.sh
 
@@ -61,7 +61,7 @@ stdout '^0$'
 
 # A tool image's key is the same on either base: a legacy VM in a node
 # project gets the images the slim base built, and builds only its agent.
-env DEVVM_LAYOUT=
+env DEVVM_LAYOUT=legacy
 mkdir $HOME/src/old
 cd $HOME/src/old
 cp $WORK/package.json package.json

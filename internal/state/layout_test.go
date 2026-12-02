@@ -20,6 +20,48 @@ func TestMigrations(t *testing.T) {
 	}
 }
 
+// The slim base's migration, from version 1 to 2, changes no file: it
+// only raises the version, so an older devvm refuses a data folder that
+// may hold slim VMs, which it would start without their disks.
+func TestSlimMigration(t *testing.T) {
+	if Layout < 2 {
+		t.Fatalf("layout version %d, want the slim base's 2 or later", Layout)
+	}
+	d := testDirs(t)
+	files := map[string]string{
+		d.Version():       "1\n",
+		d.ConfigVersion(): "1\n",
+		filepath.Join(d.VMDir("0123456789abcd"), "vm.json"): `{"version": 3}` + "\n",
+		d.Settings(): `{"features": []}` + "\n",
+	}
+	for f, data := range files {
+		write(t, f, data)
+	}
+	if err := migrations()[0](d); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, root := range []string{d.Data, d.Config} {
+		err := filepath.WalkDir(root, func(path string, e os.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				got = append(got, path)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != len(files) {
+		t.Errorf("files after the migration: %q", got)
+	}
+	for f, data := range files {
+		if g := read(t, f); g != data {
+			t.Errorf("%s = %q, want %q", f, g, data)
+		}
+	}
+}
+
 // Folders without version files get this devvm's; the same version goes
 // on; an older one is migrated, once, then written; a newer one in
 // either folder is refused, naming its file, and nothing is written.

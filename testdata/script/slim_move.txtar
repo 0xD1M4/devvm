@@ -1,0 +1,105 @@
+# A legacy VM (the sandbox's DEVVM_LAYOUT=legacy, as a devvm before the
+# slim base made it) moves to the slim base, devvm's own layout, with
+# each remake, keeping its home folder. devvm layer add interrupted once
+# the old machine is aside puts it back as it was, legacy, and its next
+# run moves it; devvm layer rm moves another the same way, and so does
+# devvm update, which a new machine that fails to start puts back as it
+# was. The legacy VM's launch says once that new VMs get the slim base.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+mkdir $XDG_CONFIG_HOME/devvm/layers
+cp $WORK/foo.sh $XDG_CONFIG_HOME/devvm/layers/foo.sh
+mkdir $HOME/src/app $HOME/src/web $HOME/src/old
+
+# Three legacy VMs, web on the foo layer, each with a file in its home.
+cd $HOME/src/app
+exec devvm --network open --no-git-protect
+vm_name APP app
+cd $HOME/src/web
+exec devvm --network open --no-git-protect --layers foo
+vm_name WEB web
+cd $HOME/src/old
+exec devvm --network open --no-git-protect
+vm_name OLD old
+exec sh -c 'for v in "$APP" "$WEB" "$OLD"; do mkdir -p "$STUB_DIR/vmhome-$v" && echo ls > "$STUB_DIR/vmhome-$v/.bash_history"; done'
+! grep '"layout"' $APP_dir/vm.json
+! grep '"layout"' $WEB_dir/vm.json
+! grep '"layout"' $OLD_dir/vm.json
+
+# From here, devvm's own layout. A launch of a legacy VM says once that
+# new VMs get the slim base, and that the VM's base changed.
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=
+cd $HOME/src/app
+exec devvm stop
+exec devvm
+stdout '^==> slim_base_new vm=devvm-app-[0-9a-f]{14}$'
+stderr '^devvm: vm_outdated changed=base$'
+exists $XDG_DATA_HOME/devvm/slim-notice
+cd $HOME/src/old
+exec devvm
+! stdout slim_base_new
+stderr '^devvm: vm_outdated changed=base$'
+
+# devvm layer add, interrupted once app's old machine is aside: the old
+# machine comes back as it was, legacy, and the new one's disks go.
+cd $HOME/src/app
+exec sh -c 'echo "clone --tty=false devvm-img" > "$STUB_DIR/interrupt-on"'
+stub_reset
+! exec devvm layer add foo --force --no-export
+stdout '^==> remake_undone vm=devvm-app-[0-9a-f]{14}$'
+stub_calls
+stdout 'limactl rename --tty=false devvm-app-[0-9a-f]{14} devvm-[0-9a-f]{14}-old\n(.*\n)*limactl rename --tty=false devvm-[0-9a-f]{14}-old devvm-app-[0-9a-f]{14}\n'
+! grep '"layout"' $APP_dir/vm.json
+vm_state $APP_dir/vm.json
+stdout '^image=base$'
+! stdout '^remake'
+exec limactl list --json
+! stdout '-old"'
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks 2>/dev/null | grep -c "^devvm-${APP##*-}-" || true'
+stdout '^0$'
+rm $STUB_DIR/interrupt-on
+
+# Again: app is slim, on foo, its home put back and its old machine gone.
+stub_reset
+exec devvm layer add foo --force --no-export
+stdout '^==> remade image=foo vm=devvm-app-[0-9a-f]{14}$'
+grep '"layout": "slim"' $APP_dir/vm.json
+vm_state $APP_dir/vm.json
+stdout '^image=foo$'
+exec tar -tzf $STUB_DIR/home-in.tgz
+stdout '^\.bash_history$'
+stub_calls
+stdout '^limactl clone --tty=false devvm-img-[0-9a-f]{12} devvm-app-[0-9a-f]{14} .* --set \.additionalDisks = \[\{"name":"devvm-[0-9a-f]{14}-[0-9a-f]{8}-root"'
+stdout '^limactl delete -f devvm-[0-9a-f]{14}-old$'
+exec limactl list --json
+! stdout '-old"'
+
+# devvm layer rm moves web, legacy on foo, to the slim base without it.
+cd $HOME/src/web
+rm $STUB_DIR/home-in.tgz
+exec devvm layer rm foo --force --no-export
+grep '"layout": "slim"' $WEB_dir/vm.json
+vm_state $WEB_dir/vm.json
+stdout '^image=base$'
+exec tar -tzf $STUB_DIR/home-in.tgz
+stdout '^\.bash_history$'
+
+# devvm update on old: a new machine whose disks fail at its start is
+# deleted, and old comes back legacy; then it moves.
+cd $HOME/src/old
+exec touch $STUB_DIR/disk-import-fails
+! exec devvm update --force --no-export
+stdout '^==> remake_undone vm=devvm-old-[0-9a-f]{14}$'
+! grep '"layout"' $OLD_dir/vm.json
+rm $STUB_DIR/disk-import-fails
+rm $STUB_DIR/home-in.tgz
+exec devvm update --force --no-export
+grep '"layout": "slim"' $OLD_dir/vm.json
+exec tar -tzf $STUB_DIR/home-in.tgz
+stdout '^\.bash_history$'
+exec limactl list --json
+! stdout '-old"'
+
+-- foo.sh --
+#!/bin/bash
+echo foo

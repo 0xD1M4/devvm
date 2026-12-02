@@ -373,6 +373,10 @@ func (d Dirs) Settings() string { return filepath.Join(d.Data, "settings.json") 
 // AgentKeys lists the keys added to devvm's SSH agent.
 func (d Dirs) AgentKeys() string { return filepath.Join(d.Data, "agent-keys.json") }
 
+// SlimNotice is there once a launch of a legacy VM has said that new VMs
+// get the slim base (slim_base_new), which it says once on a machine.
+func (d Dirs) SlimNotice() string { return filepath.Join(d.Data, "slim-notice") }
+
 // RetentionRun is touched when retention last ran.
 func (d Dirs) RetentionRun() string { return filepath.Join(d.Data, "retention.run") }
 

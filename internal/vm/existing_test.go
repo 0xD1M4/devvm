@@ -17,6 +17,56 @@ import (
 	"github.com/devvmhq/devvm/internal/state"
 )
 
+// A launch of a legacy VM on a run whose new VMs get the slim base says
+// so once on this machine (slim_base_new), and never for a slim VM, a
+// --from VM, which stays legacy, or a run whose new VMs are legacy.
+func TestSayNewBase(t *testing.T) {
+	e, f, _ := upEnv(t, allNative())
+	f.ExecFunc = noDirect
+	legacy := existingVM(t, e, Options{})
+	var said msg.Recorder
+	fake(e).OnInfo = said.Add
+	slim := *legacy
+	slim.Layout = state.SlimLayout
+	for _, c := range []struct {
+		name   string
+		st     *state.VM
+		layout state.ImageLayout
+		from   string
+	}{
+		{"a slim VM", &slim, state.SlimLayout, ""},
+		{"a --from VM", legacy, state.SlimLayout, "alpine:3"},
+		{"a legacy run", legacy, state.LegacyLayout, ""},
+	} {
+		e.Layout = c.layout
+		sayNewBase(e, c.st, e.Builder(f, c.from))
+		if len(said.Names()) > 0 || exists(e.Dirs.SlimNotice()) {
+			t.Errorf("%s: said %q", c.name, said.Names())
+		}
+	}
+	e.Layout = state.SlimLayout
+	for range 2 {
+		sayNewBase(e, legacy, e.Builder(f, ""))
+	}
+	if want := []string{"slim_base_new vm=" + legacy.Name().String()}; !slices.Equal(said.Names(), want) {
+		t.Errorf("said %q, want %q once", said.Names(), want)
+	}
+	// A --clone VM, which devvm update refuses, is told of clone off and on.
+	e, f, _ = upEnv(t, allNative())
+	f.ExecFunc = noDirect
+	clone := existingVM(t, e, Options{})
+	if err := state.SetSection(clone, cloneSection, cloneInVM{On: true}); err != nil {
+		t.Fatal(err)
+	}
+	said.Reset()
+	fake(e).OnInfo = said.Add
+	e.Layout = state.SlimLayout
+	sayNewBase(e, clone, e.Builder(f, ""))
+	if want := []string{"slim_base_new_clone vm=" + clone.Name().String()}; !slices.Equal(said.Names(), want) {
+		t.Errorf("a --clone VM: said %q, want %q", said.Names(), want)
+	}
+}
+
 // With network policy: a running VM isn't started again and keeps its
 // proxy; the self-check runs again on every launch. A stopped one is
 // started confined.

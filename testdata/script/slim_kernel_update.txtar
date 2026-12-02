@@ -10,7 +10,7 @@
 env IMAGES=$XDG_DATA_HOME/devvm/images
 env DEVVM_PICK_ON_PIPE=1
 slim_archive $WORK/archive 20261201T000000Z
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 mkdir $HOME/src/app
 cd $HOME/src/app
 

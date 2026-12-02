@@ -168,7 +168,9 @@ func (a *app) vmEnv() (*vm.Env, error) {
 		e.Folder = a.folder.rule()
 		e.HistoryMax = a.testOverrides().HistoryMax
 		e.PasteWait = time.Duration(a.testOverrides().PasteWait) * time.Second
-		e.Layout = a.testOverrides().Layout
+		if l := a.testOverrides().Layout; l != nil {
+			e.Layout = *l
+		}
 		e.SnapshotAt, e.SnapshotURL = a.testOverrides().Snapshot, a.testOverrides().SnapshotURL
 		e.ArchiveURL = a.testOverrides().ArchiveURL
 		if v := a.testOverrides().Volume; v != "" {

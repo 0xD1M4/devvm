@@ -83,13 +83,13 @@ stdout '^devvm-db-[0-9a-f]{14} '
 stdout '^devvm-web-[0-9a-f]{14} '
 stdout '^devvm-scratch-[0-9a-f]{14} '
 
-# Then a test build's slim base beside 0.1.0's state (DEVVM_LAYOUT=slim,
-# from slim_archive's made-up archive and devvm's own copy of 0.1.0's
-# pinned cloud image), and gc and space with it: the slim base, its
-# kernel bundle and the pins stay, and so does everything of every VM.
+# Then the slim base, devvm's own layout, beside 0.1.0's state (from
+# slim_archive's made-up archive and devvm's own copy of 0.1.0's pinned
+# cloud image), and gc and space with it: the slim base, its kernel
+# bundle and the pins stay, and so does everything of every VM.
 exec sh -c 'mkdir -p "$DATA/images/ubuntu" && echo standin > "$DATA/images/ubuntu/$(cat "$WORK/sum").img"'
 slim_archive $WORK/archive
-env DEVVM_LAYOUT=slim
+env DEVVM_LAYOUT=
 exec devvm build base
 stdout '^==> image_ready image=base$'
 stub_reset

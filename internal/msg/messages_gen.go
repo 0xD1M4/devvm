@@ -2648,7 +2648,7 @@ func ImageInUse(key string, vms string) M {
 	return M{id: "image_in_use", vals: []val{{"key", key}, {"vms", vms}}}
 }
 
-// ImageLayoutUnbuilt is [image_layout_unbuilt]: "{{.what}} can't be made with the {{.layout}} layout, which the {{.backend}} backend doesn't build yet. Unset DEVVM_LAYOUT."
+// ImageLayoutUnbuilt is [image_layout_unbuilt]: "{{.what}} can't be made with the {{.layout}} layout, because the {{.backend}} backend makes legacy images and VMs, and slim ones only on its own Ubuntu base. Unset DEVVM_LAYOUT."
 func ImageLayoutUnbuilt(backend string, layout string, what string) M {
 	return M{id: "image_layout_unbuilt", vals: []val{{"backend", backend}, {"layout", layout}, {"what", what}}}
 }
@@ -2743,22 +2743,22 @@ func Kept(vm vmname.VM) M {
 	return M{id: "kept", vals: []val{{"vm", string(vm)}}}
 }
 
-// KernelBuildFailed is [kernel_build_failed]: "devvm couldn't build the kernel slim VMs move to: {{.reason}}. Each keeps the kernel it has. Run devvm update again once that's fixed."
+// KernelBuildFailed is [kernel_build_failed]: "The newer kernel for VMs on the slim layout didn't build: {{.reason}}. Each keeps the kernel it has. Run devvm update again once that's fixed."
 func KernelBuildFailed(reason string) M {
 	return M{id: "kernel_build_failed", vals: []val{{"reason", reason}}}
 }
 
-// KernelBuilding is [kernel_building]: "building the kernel slim VMs boot, from Ubuntu's archive as it was at {{.time}}"
+// KernelBuilding is [kernel_building]: "building the kernel from Ubuntu's archive at {{.time}}"
 func KernelBuilding(time string) M {
 	return M{id: "kernel_building", vals: []val{{"time", time}}}
 }
 
-// KernelBundleDamaged is [kernel_bundle_damaged]: "The current kernel bundle in {{.folder}} is damaged: {{.why}}. Delete the folder, then run devvm update again, which builds it again."
+// KernelBundleDamaged is [kernel_bundle_damaged]: "The current kernel in {{.folder}} is damaged: {{.why}}. Delete the folder, then run devvm update again, which builds it again."
 func KernelBundleDamaged(folder string, why string) M {
 	return M{id: "kernel_bundle_damaged", vals: []val{{"folder", folder}, {"why", why}}}
 }
 
-// KernelCheckStale is [kernel_check_stale]: "devvm hasn't read Ubuntu's archive for a newer kernel since {{.date}}, so slim VMs may lack a newer kernel's fixes. Check this machine's network, and the ubuntu-mirror in config.toml if you set one."
+// KernelCheckStale is [kernel_check_stale]: "Ubuntu's archive hasn't been checked for a newer kernel since {{.date}}, so VMs on the slim layout may lack a newer kernel's fixes. Check this machine's network, and the ubuntu-mirror in config.toml if you set one."
 func KernelCheckStale(date string) M {
 	return M{id: "kernel_check_stale", vals: []val{{"date", date}}}
 }
@@ -2768,12 +2768,12 @@ func KernelChecksFailed(from string, version string, vm vmname.VM) M {
 	return M{id: "kernel_checks_failed", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelCurrent is [kernel_current]: "Every slim VM on this machine moves to kernel {{.version}} at its next start, and devvm asks first for one with DKMS modules."
+// KernelCurrent is [kernel_current]: "Every VM on the slim layout moves to kernel {{.version}} at its next start, and devvm asks first for one with DKMS modules."
 func KernelCurrent(version string) M {
 	return M{id: "kernel_current", vals: []val{{"version", version}}}
 }
 
-// KernelDamagedKept is [kernel_damaged_kept]: "{{.vm}} stays on kernel {{.from}}, because the bundle of kernel {{.version}} in {{.folder}} is damaged: {{.why}}. Delete the folder, then run devvm update, which builds it again."
+// KernelDamagedKept is [kernel_damaged_kept]: "{{.vm}} stays on kernel {{.from}}, because kernel {{.version}}'s files in {{.folder}} are damaged: {{.why}}. Delete the folder, then run devvm update, which builds it again."
 func KernelDamagedKept(folder string, from string, version string, vm vmname.VM, why string) M {
 	return M{id: "kernel_damaged_kept", vals: []val{{"folder", folder}, {"from", from}, {"version", version}, {"vm", string(vm)}, {"why", why}}}
 }
@@ -2813,7 +2813,7 @@ func KernelFullSetFailedSubset(reason string, version string, vm vmname.VM) M {
 	return M{id: "kernel_full_set_failed_subset", vals: []val{{"reason", reason}, {"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelFullSetNoRecord is [kernel_full_set_no_record]: "devvm can't build the full set of the modules of the kernel bundle in {{.folder}}, because its record can't be read: {{.why}}. Delete the folder if it's still there, then run devvm update, which builds the current kernel again."
+// KernelFullSetNoRecord is [kernel_full_set_no_record]: "The full set of modules for the kernel in {{.folder}} can't be built, because the kernel's record can't be read: {{.why}}. Delete the folder if it's still there, then run devvm update, which builds the current kernel again."
 func KernelFullSetNoRecord(folder string, why string) M {
 	return M{id: "kernel_full_set_no_record", vals: []val{{"folder", folder}, {"why", why}}}
 }
@@ -2823,12 +2823,12 @@ func KernelFullSetSubset(version string, vm vmname.VM) M {
 	return M{id: "kernel_full_set_subset", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelFullSetUnbuildable is [kernel_full_set_unbuildable]: "This devvm can't build the full set of kernel {{.version}}'s modules, because it builds that kernel's bundle in {{.folder}} differently than the devvm that built it. Run devvm update, which builds the kernel again."
+// KernelFullSetUnbuildable is [kernel_full_set_unbuildable]: "This devvm can't build the full set of kernel {{.version}}'s modules, because it builds that kernel, in {{.folder}}, differently than the devvm that built it. Run devvm update, which builds the kernel again."
 func KernelFullSetUnbuildable(folder string, version string) M {
 	return M{id: "kernel_full_set_unbuildable", vals: []val{{"folder", folder}, {"version", version}}}
 }
 
-// KernelGoneKept is [kernel_gone_kept]: "{{.vm}} stays on kernel {{.from}}, because the bundle of kernel {{.version}} is gone from this machine. Run devvm update, which builds it again."
+// KernelGoneKept is [kernel_gone_kept]: "{{.vm}} stays on kernel {{.from}}, because kernel {{.version}}'s files are gone from this machine. Run devvm update, which builds it again."
 func KernelGoneKept(from string, version string, vm vmname.VM) M {
 	return M{id: "kernel_gone_kept", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
 }
@@ -2883,17 +2883,22 @@ func KernelMoving(version string, vm vmname.VM) M {
 	return M{id: "kernel_moving", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelNewer is [kernel_newer]: "Ubuntu has a newer kernel for slim VMs, {{.version}}. Run devvm update to move them to it."
+// KernelNewer is [kernel_newer]: "Ubuntu has a newer kernel, {{.version}}, for the VMs on the slim layout. Run devvm update in any folder to move them all to it."
 func KernelNewer(version string) M {
 	return M{id: "kernel_newer", vals: []val{{"version", version}}}
 }
 
-// KernelNotNewer is [kernel_not_newer]: "Ubuntu's archive at {{.time}} has kernel {{.version}}, which isn't newer than the current kernel {{.current}}, so each slim VM keeps the kernel it has. Run devvm update again in an hour, once the archive's snapshots have the newer one."
+// KernelNone is [kernel_none]: "This machine has no current kernel for a build VM made from {{.image}} to boot, so nothing was built. Run devvm rebuild base, which makes its kernel current."
+func KernelNone(image string) M {
+	return M{id: "kernel_none", vals: []val{{"image", image}}}
+}
+
+// KernelNotNewer is [kernel_not_newer]: "Ubuntu's archive at {{.time}} has kernel {{.version}}, which isn't newer than the current kernel {{.current}}, so each VM keeps the kernel it has. Run devvm update again in an hour, once the archive's snapshots have the newer one."
 func KernelNotNewer(current string, time string, version string) M {
 	return M{id: "kernel_not_newer", vals: []val{{"current", current}, {"time", time}, {"version", version}}}
 }
 
-// KernelOwnDamaged is [kernel_own_damaged]: "{{.vm}} can't stay on kernel {{.from}}, as its bundle is damaged or gone: {{.why}}. devvm moves it to kernel {{.version}} without asking, and builds any DKMS modules it has again for that kernel."
+// KernelOwnDamaged is [kernel_own_damaged]: "{{.vm}} can't stay on kernel {{.from}}, as its files are damaged or gone: {{.why}}. devvm moves it to kernel {{.version}} without asking, and builds any DKMS modules it has again for that kernel."
 func KernelOwnDamaged(from string, version string, vm vmname.VM, why string) M {
 	return M{id: "kernel_own_damaged", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}, {"why", why}}}
 }
@@ -2908,7 +2913,7 @@ func KernelRetry(from string, version string, vm vmname.VM) M {
 	return M{id: "kernel_retry", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelSnapshotBeforeCurrent is [kernel_snapshot_before_current]: "devvm would build the newer kernel from Ubuntu's archive as it was at {{.time}}, before the current kernel's at {{.current}}, so each slim VM keeps the kernel it has. Check this machine's clock, then run devvm update again."
+// KernelSnapshotBeforeCurrent is [kernel_snapshot_before_current]: "The newer kernel would come from Ubuntu's archive as it was at {{.time}}, before the current kernel's at {{.current}}, so each VM keeps the kernel it has. Check this machine's clock, then run devvm update again."
 func KernelSnapshotBeforeCurrent(current string, time string) M {
 	return M{id: "kernel_snapshot_before_current", vals: []val{{"current", current}, {"time", time}}}
 }
@@ -2958,7 +2963,7 @@ func LayerKernelFeatureMissing(layer string, option string, version string) M {
 	return M{id: "layer_kernel_feature_missing", vals: []val{{"layer", layer}, {"option", option}, {"version", version}}}
 }
 
-// LayerKernelOutput is [layer_kernel_output]: "The layer's build in {{.vm}} left kernel modules or a kernel package in the image, which a slim VM's own kernel can't use: its build log names each. Install DKMS modules and kernel packages in the project's VM instead."
+// LayerKernelOutput is [layer_kernel_output]: "The layer's build in {{.vm}} left kernel modules or a kernel package in the image, which the VMs made from it can't use, as they boot devvm's kernel: its build log names each. Install DKMS modules and kernel packages in the project's VM instead."
 func LayerKernelOutput(vm vmname.VM) M {
 	return M{id: "layer_kernel_output", vals: []val{{"vm", string(vm)}}}
 }
@@ -5203,6 +5208,16 @@ func SizeStoredInvalid(key string, value string, vm vmname.VM) M {
 	return M{id: "size_stored_invalid", vals: []val{{"key", key}, {"value", value}, {"vm", string(vm)}}}
 }
 
+// SlimBaseNew is [slim_base_new]: "New VMs get the slim layout, which is smaller and starts faster. Run devvm update in {{.vm}}'s folder to move it, which keeps its home folder but not the packages you installed with apt."
+func SlimBaseNew(vm vmname.VM) M {
+	return M{id: "slim_base_new", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimBaseNewClone is [slim_base_new_clone]: "New VMs get the slim layout, which is smaller and starts faster. To move {{.vm}}, run devvm clone off in its folder, which offers to fetch its clone's work first, then devvm clone on."
+func SlimBaseNewClone(vm vmname.VM) M {
+	return M{id: "slim_base_new_clone", vals: []val{{"vm", string(vm)}}}
+}
+
 // SlimBootFailed is [slim_boot_failed]: "{{.vm}} didn't boot. Its console log, {{.console}}, says why."
 func SlimBootFailed(console string, vm vmname.VM) M {
 	return M{id: "slim_boot_failed", vals: []val{{"console", console}, {"vm", string(vm)}}}
@@ -5213,7 +5228,7 @@ func SlimBundleDamaged(file string, folder string, vm vmname.VM, why string) M {
 	return M{id: "slim_bundle_damaged", vals: []val{{"file", file}, {"folder", folder}, {"vm", string(vm)}, {"why", why}}}
 }
 
-// SlimBundleDiffers is [slim_bundle_differs]: "The kernel bundle kept in {{.dir}} isn't the one base's build made, as its {{.file}} differs or is missing. Delete that folder if no base you keep was built with it, or run devvm rebuild base once the hour has turned, which pins a newer snapshot."
+// SlimBundleDiffers is [slim_bundle_differs]: "The kernel kept in {{.dir}} isn't the one base's build made, as its {{.file}} differs or is missing. Delete that folder if no base you keep was built with it, or wait an hour and run devvm rebuild base, which then pins a newer snapshot of Ubuntu's archive."
 func SlimBundleDiffers(dir string, file string) M {
 	return M{id: "slim_bundle_differs", vals: []val{{"dir", dir}, {"file", file}}}
 }
@@ -5298,12 +5313,12 @@ func SlimVMBusy(vm vmname.VM) M {
 	return M{id: "slim_vm_busy", vals: []val{{"vm", string(vm)}}}
 }
 
-// SlimVMConfigRefused is [slim_vm_config_refused]: "{{.vm}}'s Lima settings in {{.file}} aren't a slim VM's as devvm made them, so it doesn't start: {{.why}}. Run devvm update in its folder to make it again."
+// SlimVMConfigRefused is [slim_vm_config_refused]: "{{.vm}}'s Lima settings in {{.file}} aren't as devvm made them for the slim layout, so it doesn't start: {{.why}}. Run devvm update in its folder to make it again."
 func SlimVMConfigRefused(file string, vm vmname.VM, why string) M {
 	return M{id: "slim_vm_config_refused", vals: []val{{"file", file}, {"vm", string(vm)}, {"why", why}}}
 }
 
-// SlimVMConfigUnreadable is [slim_vm_config_unreadable]: "Lima can't read {{.vm}}'s settings in {{.file}}, so devvm can't tell which images, kernels and disks it uses, and deletes no slim image, kernel bundle or disk while it's there. Mend that file or delete the VM, then run the command again."
+// SlimVMConfigUnreadable is [slim_vm_config_unreadable]: "Lima can't read {{.vm}}'s settings in {{.file}}, so devvm can't tell which images, kernels and disks it uses, and deletes no image, kernel or disk of the slim layout while it's there. Mend that file or delete the VM, then run the command again."
 func SlimVMConfigUnreadable(file string, vm vmname.VM) M {
 	return M{id: "slim_vm_config_unreadable", vals: []val{{"file", file}, {"vm", string(vm)}}}
 }
@@ -5318,12 +5333,12 @@ func SnapshotPinned(time string) M {
 	return M{id: "snapshot_pinned", vals: []val{{"time", time}}}
 }
 
-// SnapshotRefused is [snapshot_refused]: "devvm didn't pin {{.suite}} from Ubuntu's snapshot service at {{.url}}: {{.why}}. Check that nothing between you and the service serves an old copy, then run the command again."
+// SnapshotRefused is [snapshot_refused]: "{{.suite}} from Ubuntu's snapshot service at {{.url}} wasn't pinned: {{.why}}. Check that nothing between you and the service serves an old copy, then run the command again."
 func SnapshotRefused(suite string, url string, why string) M {
 	return M{id: "snapshot_refused", vals: []val{{"suite", suite}, {"url", url}, {"why", why}}}
 }
 
-// SnapshotUnreachable is [snapshot_unreachable]: "devvm couldn't read {{.url}} from Ubuntu's snapshot service, so it can't pin base's packages. Check that you're online. If you are, the service may be down, so try again later."
+// SnapshotUnreachable is [snapshot_unreachable]: "Reading {{.url}} from Ubuntu's snapshot service failed, so base's packages can't be pinned. Check that you're online. If you are, the service may be down, so try again later."
 func SnapshotUnreachable(url string) M {
 	return M{id: "snapshot_unreachable", vals: []val{{"url", url}}}
 }
@@ -6781,6 +6796,7 @@ var specs = map[string]spec{
 	"kernel_move_refused":             {fields: []string{"version", "vm"}},
 	"kernel_moving":                   {fields: []string{"version", "vm"}},
 	"kernel_newer":                    {fields: []string{"version"}},
+	"kernel_none":                     {fields: []string{"image"}},
 	"kernel_not_newer":                {fields: []string{"current", "time", "version"}},
 	"kernel_own_damaged":              {fields: []string{"from", "version", "vm", "why"}},
 	"kernel_pin_waiting":              {},
@@ -7244,6 +7260,8 @@ var specs = map[string]spec{
 	"size_pending_running":            {fields: []string{"size", "vm"}},
 	"size_question":                   {fields: []string{"have_cpus", "have_memory"}},
 	"size_stored_invalid":             {fields: []string{"key", "value", "vm"}},
+	"slim_base_new":                   {fields: []string{"vm"}},
+	"slim_base_new_clone":             {fields: []string{"vm"}},
 	"slim_boot_failed":                {fields: []string{"console", "vm"}},
 	"slim_bundle_damaged":             {fields: []string{"file", "folder", "vm", "why"}},
 	"slim_bundle_differs":             {fields: []string{"dir", "file"}},
