@@ -287,7 +287,7 @@ whole() {
 # file at the first boot, before committing it, goes.
 scrub() {
   local r=$V
-  rm -f "$r"/etc/ssh/ssh_host_* "$r/var/lib/devvm/vm-id" "$r/var/lib/systemd/credential.secret"
+  rm -f "$r"/etc/ssh/ssh_host_* "$r/var/lib/devvm/vm-id" "$r/var/lib/systemd/credential.secret" "$r/var/lib/systemd/random-seed"
   find "$r/etc/ssh/devvm" -mindepth 1 -delete 2>/dev/null || true
   if [[ -z ${DEVVM_SLIM_TEST-} ]]; then
     journalctl --relinquish-var || die "journald didn't stop writing to the disk"

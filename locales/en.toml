@@ -799,7 +799,7 @@ other = "devvm refused the files base's build gave back, so it keeps none of the
 
 [slim_layer_refused]
 description = "image is the layer's image name (base+docker); vm is its build VM, which is kept; why is what's wrong with its disk"
-other = "devvm refused the {{.image}} image that {{.vm}} built, as its disk can't be every VM's start: {{.why}}. Its next launch builds it again."
+other = "devvm refused the {{.image}} image that {{.vm}} built, as its disk can't start the VMs made from it: {{.why}}. Its next launch builds it again."
 
 [slim_bundle_differs]
 description = "dir is the folder of the kernel bundle kept already under the key of the one base's build made; file is the bundle's file that differs from the build's, or is missing there"

@@ -9,7 +9,7 @@ DefaultDependencies=no
 # timeout. After local-fs.target, so no local mount races or hides Lima's shares.
 Wants=dev-disk-by\x2dlabel-cidata.device
 After=dev-disk-by\x2dlabel-cidata.device systemd-remount-fs.service systemd-sysusers.service local-fs.target
-Before=sysinit.target ssh.socket ssh.service systemd-networkd.service systemd-resolved.service systemd-user-sessions.service shutdown.target
+Before=sysinit.target ssh.socket ssh.service systemd-networkd.service systemd-resolved.service systemd-user-sessions.service systemd-random-seed.service shutdown.target
 Conflicts=shutdown.target
 
 [Service]

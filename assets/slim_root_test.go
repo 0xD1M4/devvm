@@ -220,6 +220,7 @@ func layerVM(t *testing.T) string {
 		"var/lib/dbus/machine-id":                  "0123456789abcdef0123456789abcdef\n",
 		"var/log/journal/0123/system.journal":      "x",
 		"var/lib/systemd/credential.secret":        "x",
+		"var/lib/systemd/random-seed":              "x",
 		"usr/share/ca-certificates/mozilla/P.crt":  "-----BEGIN CERTIFICATE-----\nPUBLIC\n-----END CERTIFICATE-----\n",
 		"usr/local/share/ca-certificates/corp.crt": "-----BEGIN CERTIFICATE-----\nCORP\n-----END CERTIFICATE-----\n",
 		"etc/ssl/certs/ca-certificates.crt":        "-----BEGIN CERTIFICATE-----\nPUBLIC\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nCORP\n-----END CERTIFICATE-----\n",
@@ -244,7 +245,7 @@ func TestSlimSealLayer(t *testing.T) {
 	r := filepath.Join(dir, "vm")
 	for _, gone := range []string{
 		"etc/ssh/ssh_host_ed25519_key", "etc/ssh/ssh_host_ed25519_key.pub", "etc/ssh/devvm/authorized_keys",
-		"var/lib/devvm/vm-id", "var/log/journal/0123", "var/lib/systemd/credential.secret",
+		"var/lib/devvm/vm-id", "var/log/journal/0123", "var/lib/systemd/credential.secret", "var/lib/systemd/random-seed",
 	} {
 		if _, err := os.Lstat(filepath.Join(r, gone)); err == nil {
 			t.Errorf("%s is still there", gone)

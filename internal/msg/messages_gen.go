@@ -5228,7 +5228,7 @@ func SlimDisksFailed(vm vmname.VM) M {
 	return M{id: "slim_disks_failed", vals: []val{{"vm", string(vm)}}}
 }
 
-// SlimLayerRefused is [slim_layer_refused]: "devvm refused the {{.image}} image that {{.vm}} built, as its disk can't be every VM's start: {{.why}}. Its next launch builds it again."
+// SlimLayerRefused is [slim_layer_refused]: "devvm refused the {{.image}} image that {{.vm}} built, as its disk can't start the VMs made from it: {{.why}}. Its next launch builds it again."
 func SlimLayerRefused(image string, vm vmname.VM, why string) M {
 	return M{id: "slim_layer_refused", vals: []val{{"image", image}, {"vm", string(vm)}, {"why", why}}}
 }

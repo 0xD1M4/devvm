@@ -10,7 +10,8 @@
 #
 # - the VM's identity: when param.env's devvm_vm_id isn't /var/lib/devvm/vm-id on the VM's disk, as
 #   at the first boot of a disk copied from the template or a layer, new ssh host keys and a new
-#   ext4 UUID, and then the ID (systemd makes the machine ID, from the root's empty file);
+#   ext4 UUID, no random seed or credentials key of the disk's, and then the ID (systemd makes the
+#   machine ID, from the root's empty file);
 # - the hostname and time zone;
 # - Lima's user with useradd -m, which copies /etc/skel, when there's none yet, and its sudo;
 # - its ssh keys in /etc/ssh/devvm/authorized_keys/<user>, root's, which sshd reads beside the
@@ -451,6 +452,9 @@ identity() {
     dev=$(disk_device)
     log "a new VM on this disk: new ssh host keys and file system UUID"
     rm -f "$R"/etc/ssh/ssh_host_*_key "$R"/etc/ssh/ssh_host_*_key.pub
+    # systemd's random seed and credentials key, which a layer's build VM's stop may save after
+    # its seal: never another VM's (the unit runs before systemd-random-seed loads the seed).
+    rm -f "$R/var/lib/systemd/random-seed" "$R/var/lib/systemd/credential.secret"
     ssh-keygen -A -f "${R:-/}" >/dev/null || fail "can't make ssh host keys"
     tune2fs -U random "$dev" >/dev/null || fail "can't give $dev a new UUID"
     write_file "$f" 0644 "$vm_id"$'\n'

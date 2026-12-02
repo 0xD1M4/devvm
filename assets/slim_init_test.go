@@ -248,11 +248,20 @@ func TestDevvmInitIdentity(t *testing.T) {
 		if tc.id != "" {
 			h.put(t, "var/lib/devvm/vm-id", tc.id)
 		}
+		// What a layer's build VM's stop may leave on the disk.
+		for _, f := range []string{"var/lib/systemd/random-seed", "var/lib/systemd/credential.secret"} {
+			h.put(t, f, "the build's\n")
+		}
 		out, ok := h.run(t, slimBash(t), "devvm-init")
 		calls := h.calls(t)
 		renewed := h.read(t, "etc/ssh/ssh_host_ed25519_key") == "new\n"
 		if !ok || hasCall(calls, "tune2fs -U random /dev/vda") != tc.new || renewed != tc.new || h.read(t, "var/lib/devvm/vm-id") != "0123456789abcdef0123456789abcdef\n" {
 			t.Errorf("%s: ok %v, renewed %v, want %v:\n%s\n%s", name, ok, renewed, tc.new, strings.Join(calls, "\n"), out)
+		}
+		for _, f := range []string{"var/lib/systemd/random-seed", "var/lib/systemd/credential.secret"} {
+			if kept := h.read(t, f) == "the build's\n"; kept == tc.new {
+				t.Errorf("%s: %s kept %v", name, f, kept)
+			}
 		}
 	}
 }
