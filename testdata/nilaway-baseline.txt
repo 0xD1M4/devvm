@@ -11,7 +11,6 @@ nilsafe internal/agentlogin/logins.go: - fetch/fetch.go: literal `nil` returned 
 checked internal/backend/lima/cloudimage.go: - lima/cloudimage.go: result 0 of `Lstat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Lstat(...)` to `fi` at lima/cloudimage.go
 checked internal/build/build.go: - build/build.go: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `os.Stat(...)` to `fi` at build/build.go
 checked internal/build/features.go: - build/features.go: result 0 of `Stat()` lacking guarding; called `Mode()` via the assignment(s): - `fs.Stat(...)` to `fi` at build/features.go
-bounds internal/build/images.go: - build/images.go: unassigned variable `labels` sliced into
 bounds internal/build/recipe.go: - image/name.go: literal `nil` returned from `Layers()` in position 0 - build/recipe.go: result 0 of `Layers()` sliced into via the assignment(s): - `name.Layers()` to `layers` at build/recipe.go
 bounds internal/cli/agentlogin.go: - agents/agents.go: unassigned variable `out` returned from `Select()` in position 0 - cli/agentlogin.go: result 0 of `Select()` sliced into via the assignment(s): - `agents.Select(...)` to `keyed` at cli/agentlogin.go
 checked internal/cli/build.go: - cli/build.go: result 0 of `builder()` lacking guarding; accessed field `Backend` via the assignment(s): - `a.builder()` to `b` at cli/build.go

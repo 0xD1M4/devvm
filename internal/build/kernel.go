@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
@@ -176,6 +178,73 @@ func (b Builds) FullSet(ctx context.Context, key string) error {
 	return nil
 }
 
+// DeleteKernels deletes what devvm gc found of the kernel bundles that no
+// VM boots or falls back to (kernel.FindUnused): u's bundles, and the full
+// sets of u's FullSets. It holds the current kernel's lock, under which
+// devvm update makes a bundle current, and reads the pin again under it:
+// the current bundle stays, and so does the one it replaced and anything
+// made in the last hour (kernel.Fresh), as FindUnused keeps them, since
+// gc asks between its plan and this. It passes over a bundle whose own
+// lock another devvm holds, building its full set (FullSet). It returns how
+// many of each it deleted, up to a failure too.
+func (b Images) DeleteKernels(ctx context.Context, u kernel.Unused) (bundles, fullSets int, err error) {
+	unlock, err := Builds(b).LockKernelPin(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer unlock()
+	pin, err := state.ReadKernelPin(b.Dirs)
+	if err != nil {
+		return 0, 0, err
+	}
+	now := time.Now()
+	del := func(key, path string, whole bool) (bool, error) {
+		// The current bundle and the one it just replaced, and a bundle or
+		// full set made since gc's plan, as while it asked.
+		recent := pin.Replaced == key && now.Sub(pin.Made) < kernel.Fresh
+		if key == pin.Current || recent || kernel.Recent(path, now) {
+			return false, nil
+		}
+		free, err := b.lockFree(key)
+		if msg.IDOf(err) == "image_building" {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		defer free()
+		if err := os.RemoveAll(path); err != nil || !whole {
+			return err == nil, err
+		}
+		// Its lock's file, safe while held, as deleteLocked's.
+		lock, err := state.ImageLock(b.Dirs, key)
+		if err == nil {
+			if err = os.Remove(lock); errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+		}
+		return err == nil, err
+	}
+	for _, key := range u.Bundles {
+		done, err := del(key, b.Dirs.Kernel(key), true)
+		if err != nil {
+			return bundles, fullSets, err
+		}
+		if done {
+			bundles++
+		}
+	}
+	for _, key := range u.FullSets {
+		done, err := del(key, b.Dirs.KernelFile(key, paths.KernelFullFile), false)
+		if err != nil {
+			return bundles, fullSets, err
+		}
+		if done {
+			fullSets++
+		}
+	}
+	return bundles, fullSets, nil
+}
+
 // layerKernel checks what the slim layer of name, its top image, declares
 // of the kernel (kernel.Declarations) against the current bundle, before
 // it's built: a line that isn't a declaration is refused
@@ -272,6 +341,8 @@ func (b Builds) buildBundle(ctx context.Context, spec backend.ImageSpec, pin *st
 			pk.taken.discard()
 			return "", err
 		}
+		// The set is the bundle's, which gc keeps it with.
+		pk.taken.set.Kernel = take.bundle
 		if err := pk.taken.commit(ctx, spec.Key, b.LogWriter(), b.Status); err != nil {
 			return "", err
 		}

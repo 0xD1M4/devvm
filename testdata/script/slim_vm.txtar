@@ -77,7 +77,7 @@ exec devvm --network open
 vm_name APP app
 exec touch $STUB_DIR/disk-delete-fails
 ! exec devvm rm --force --no-export
-stderr 'slim_disks_failed'
+stderr 'slim_disks_delete_failed'
 exists $APP_dir/vm.json
 rm $STUB_DIR/disk-delete-fails
 exec touch -t 202001010000 $APP_dir/vm.json

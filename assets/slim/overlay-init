@@ -162,6 +162,59 @@ mount -t overlay overlay -o "lowerdir=$M,upperdir=$k/upper,workdir=$k/work" "$N/
   die "can't mount the modules overlay"
 mountpoint -q "$N/usr/lib/modules/$rel" || die "/usr/lib/modules/$rel isn't a mount point"
 
+# kmod/.booted keeps the folder this boot's modules use and the one the boot before a move used,
+# each with its kernel's release, as "<folder> <release>" lines: a fallback to the previous kernel
+# finds its modules folder, DKMS's builds in it, as it was. The other kernels' folders go, and so
+# does any folder a boot left half made. devvm-kmod purges the other kernels' headers by the
+# releases written to /var/lib/devvm/kmod-kept. None of it stops the boot.
+# A boot with no record keeps every folder, and every kernel's headers. While other kernels'
+# folders are there, which one a fallback needs is unknown: the record's second line is then "? ?",
+# and every boot keeps them all until one that moves to another kernel records the folder it moved
+# from. A boot that can't write the record keeps them all too, as the next boot would read an old
+# one.
+keep_kmod() {
+  local cur=${k##*/} c='' cr='' p='' pr='' f unknown=''
+  if [[ -f $D/kmod/.booted ]]; then
+    { IFS=' ' read -r c cr && IFS=' ' read -r p pr; } < "$D/kmod/.booted" || true
+  fi
+  [[ $c =~ $name && $cr =~ $name ]] || c='' cr=''
+  if [[ -n $c && $p == '?' && $pr == '?' ]]; then
+    unknown=1
+  fi
+  [[ $p =~ $name && $pr =~ $name ]] || p='' pr=''
+  if [[ -z $c ]]; then
+    for f in "$D"/kmod/*; do
+      if [[ -d $f && ${f##*/} != "$cur" && ${f##*/} != *.new ]]; then
+        unknown=1
+      fi
+    done
+  elif [[ $c != "$cur" ]]; then
+    p=$c pr=$cr unknown=''
+  fi
+  [[ -d $D/kmod/$p ]] || p='' pr=''
+  if [[ -n $unknown ]]; then
+    p='?' pr='?'
+  fi
+  if ! { printf '%s %s\n' "$cur" "$rel" ${p:+"$p"} ${p:+"$pr"} > "$D/kmod/.booted.new" &&
+    mv -f "$D/kmod/.booted.new" "$D/kmod/.booted"; }; then
+    log "can't record the modules folder this boot uses, so every modules folder stays"
+    unknown=1
+  fi
+  if [[ -n $unknown || -z $c ]]; then
+    rm -f "$N/var/lib/devvm/kmod-kept"
+    return 0
+  fi
+  for f in "$D"/kmod/*; do
+    [[ -d $f && ${f##*/} != "$cur" && ( -z $p || ${f##*/} != "$p" ) ]] || continue
+    log "deleting the modules folder ${f##*/}, another kernel's"
+    rm -rf "$f" || log "can't delete the modules folder $f"
+  done
+  if ! { mkdir -p "$N/var/lib/devvm" && printf '%s\n' "$rel" ${pr:+"$pr"} > "$N/var/lib/devvm/kmod-kept"; }; then
+    log "can't record the kernels whose headers stay"
+  fi
+}
+keep_kmod
+
 # Without it, the kernel's random pool was ready 2.3 to 5 s into a boot on vz, and systemd's
 # random seed and resolved, and so sysinit.target and ssh, waited for it.
 modprobe -d "$N" virtio_rng || log "can't load virtio_rng: sshd and resolved may wait for entropy"

@@ -1523,6 +1523,11 @@ func DeletedCache(backend string, count int) M {
 	return M{id: "deleted_cache", plural: true, count: count, vals: []val{{"backend", backend}, {"count", strconv.Itoa(count)}}}
 }
 
+// DeletedFullSets is [deleted_full_sets]: "deleted the full sets of modules of {{.count}} kernels"
+func DeletedFullSets(count int) M {
+	return M{id: "deleted_full_sets", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
+}
+
 // DeletedHistory is [deleted_history]: "deleted {{.count}} exports of agents' history"
 func DeletedHistory(count int) M {
 	return M{id: "deleted_history", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
@@ -1531,6 +1536,11 @@ func DeletedHistory(count int) M {
 // DeletedImage is [deleted_image]: "deleted image {{.image}} ({{.key}})"
 func DeletedImage(image string, key string) M {
 	return M{id: "deleted_image", vals: []val{{"image", image}, {"key", key}}}
+}
+
+// DeletedKernels is [deleted_kernels]: "deleted {{.count}} kernel bundles"
+func DeletedKernels(count int) M {
+	return M{id: "deleted_kernels", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
 }
 
 // DeletedLinkSockets is [deleted_link_sockets]: "deleted {{.count}} sockets of link sessions, port forwarders or proxies"
@@ -1571,6 +1581,11 @@ func DeletedToolsNoVM(count int) M {
 // DeletedUnfinishedBuild is [deleted_unfinished_build]: "deleted {{.key}}, left over from a failed build"
 func DeletedUnfinishedBuild(key string) M {
 	return M{id: "deleted_unfinished_build", vals: []val{{"key", key}}}
+}
+
+// DeletedUnnamedDisks is [deleted_unnamed_disks]: "deleted {{.count}} disks that no VM named"
+func DeletedUnnamedDisks(count int) M {
+	return M{id: "deleted_unnamed_disks", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
 }
 
 // Deleting is [deleting]: "deleting {{.what}}"
@@ -2008,6 +2023,11 @@ func GCFailed(reason string) M {
 	return M{id: "gc_failed", vals: []val{{"reason", reason}}}
 }
 
+// GCFullSets is [gc_full_sets]: "The full sets of modules of {{.count}} kernels that no VM uses ({{.size}}): {{.versions}}."
+func GCFullSets(count int, size string, versions string) M {
+	return M{id: "gc_full_sets", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}, {"size", size}, {"versions", versions}}}
+}
+
 // GCHistory is [gc_history]: "{{.count}} exports of agents' history ({{.size}}), the only copy of a deleted VM's:"
 func GCHistory(count int, size string) M {
 	return M{id: "gc_history", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}, {"size", size}}}
@@ -2026,6 +2046,11 @@ func GCImage(image string, key string) M {
 // GCImages is [gc_images]: "Stale and unfinished images:"
 func GCImages() M {
 	return M{id: "gc_images"}
+}
+
+// GCKernels is [gc_kernels]: "{{.count}} kernel bundles that no VM boots or falls back to ({{.size}}): {{.versions}}."
+func GCKernels(count int, size string, versions string) M {
+	return M{id: "gc_kernels", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}, {"size", size}, {"versions", versions}}}
 }
 
 // GCLinkSockets is [gc_link_sockets]: "{{.count}} sockets are left from link sessions, port forwarders or proxies that ended."
@@ -2111,6 +2136,11 @@ func GCToolsNoVM(count int, size string, tools string) M {
 // GCUnfinished is [gc_unfinished]: "  {{.key}}, left over from a failed build"
 func GCUnfinished(key string) M {
 	return M{id: "gc_unfinished", vals: []val{{"key", key}}}
+}
+
+// GCUnnamedDisks is [gc_unnamed_disks]: "{{.count}} disks that no VM names are left ({{.size}})."
+func GCUnnamedDisks(count int, size string) M {
+	return M{id: "gc_unnamed_disks", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}, {"size", size}}}
 }
 
 // GitAppeared is [git_appeared]: "A git repo appeared in this folder after its VM was made. If you didn't make it, check its hooks and config before you run git here."
@@ -5223,9 +5253,29 @@ func SlimDisksCopied(home string, images string, vm vmname.VM) M {
 	return M{id: "slim_disks_copied", vals: []val{{"home", home}, {"images", images}, {"vm", string(vm)}}}
 }
 
+// SlimDisksDeleteFailed is [slim_disks_delete_failed]: "Deleting {{.vm}}'s root and modules disks failed."
+func SlimDisksDeleteFailed(vm vmname.VM) M {
+	return M{id: "slim_disks_delete_failed", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimDisksDeleting is [slim_disks_deleting]: "deleting {{.vm}}'s root and modules disks"
+func SlimDisksDeleting(vm vmname.VM) M {
+	return M{id: "slim_disks_deleting", vals: []val{{"vm", string(vm)}}}
+}
+
 // SlimDisksFailed is [slim_disks_failed]: "Making {{.vm}}'s root and modules disks again failed."
 func SlimDisksFailed(vm vmname.VM) M {
 	return M{id: "slim_disks_failed", vals: []val{{"vm", string(vm)}}}
+}
+
+// SlimDisksUnnamedDeleting is [slim_disks_unnamed_deleting]: "deleting {{.count}} disks that no VM names"
+func SlimDisksUnnamedDeleting(count int) M {
+	return M{id: "slim_disks_unnamed_deleting", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
+}
+
+// SlimDisksUnnamedFailed is [slim_disks_unnamed_failed]: "Deleting the disks that no VM names failed."
+func SlimDisksUnnamedFailed() M {
+	return M{id: "slim_disks_unnamed_failed"}
 }
 
 // SlimLayerRefused is [slim_layer_refused]: "devvm refused the {{.image}} image that {{.vm}} built, as its disk can't start the VMs made from it: {{.why}}. Its next launch builds it again."
@@ -5251,6 +5301,11 @@ func SlimVMBusy(vm vmname.VM) M {
 // SlimVMConfigRefused is [slim_vm_config_refused]: "{{.vm}}'s Lima settings in {{.file}} aren't a slim VM's as devvm made them, so it doesn't start: {{.why}}. Run devvm update in its folder to make it again."
 func SlimVMConfigRefused(file string, vm vmname.VM, why string) M {
 	return M{id: "slim_vm_config_refused", vals: []val{{"file", file}, {"vm", string(vm)}, {"why", why}}}
+}
+
+// SlimVMConfigUnreadable is [slim_vm_config_unreadable]: "Lima can't read {{.vm}}'s settings in {{.file}}, so devvm can't tell which images, kernels and disks it uses, and deletes no slim image, kernel bundle or disk while it's there. Mend that file or delete the VM, then run the command again."
+func SlimVMConfigUnreadable(file string, vm vmname.VM) M {
+	return M{id: "slim_vm_config_unreadable", vals: []val{{"file", file}, {"vm", string(vm)}}}
 }
 
 // SnapshotPinWaiting is [snapshot_pin_waiting]: "waiting for another devvm to finish pinning Ubuntu's archive"
@@ -6453,8 +6508,10 @@ var specs = map[string]spec{
 	"delete_parent_vm":                {fields: []string{"dir", "vm"}},
 	"deleted":                         {fields: []string{"vm"}},
 	"deleted_cache":                   {plural: true, fields: []string{"backend", "count"}},
+	"deleted_full_sets":               {plural: true, fields: []string{"count"}},
 	"deleted_history":                 {plural: true, fields: []string{"count"}},
 	"deleted_image":                   {fields: []string{"image", "key"}},
+	"deleted_kernels":                 {plural: true, fields: []string{"count"}},
 	"deleted_link_sockets":            {plural: true, fields: []string{"count"}},
 	"deleted_mise":                    {plural: true, fields: []string{"count"}},
 	"deleted_nix_cache":               {plural: true, fields: []string{"count", "size"}},
@@ -6463,6 +6520,7 @@ var specs = map[string]spec{
 	"deleted_tools":                   {plural: true, fields: []string{"count"}},
 	"deleted_tools_no_vm":             {plural: true, fields: []string{"count"}},
 	"deleted_unfinished_build":        {fields: []string{"key"}},
+	"deleted_unnamed_disks":           {plural: true, fields: []string{"count"}},
 	"deleting":                        {fields: []string{"what"}},
 	"desktop_failed":                  {fields: []string{"reason"}},
 	"desktop_no_layer":                {fields: []string{"vm"}},
@@ -6550,10 +6608,12 @@ var specs = map[string]spec{
 	"gc_dead_link":                    {fields: []string{"name", "port", "target", "vm"}},
 	"gc_dead_links":                   {plural: true, fields: []string{"count"}},
 	"gc_failed":                       {fields: []string{"reason"}},
+	"gc_full_sets":                    {plural: true, fields: []string{"count", "size", "versions"}},
 	"gc_history":                      {plural: true, fields: []string{"count", "size"}},
 	"gc_history_export":               {fields: []string{"date", "size", "vm"}},
 	"gc_image":                        {fields: []string{"image", "key"}},
 	"gc_images":                       {},
+	"gc_kernels":                      {plural: true, fields: []string{"count", "size", "versions"}},
 	"gc_link_sockets":                 {plural: true, fields: []string{"count"}},
 	"gc_mise":                         {plural: true, fields: []string{"count", "size"}},
 	"gc_names_need_tools":             {fields: []string{"tool"}},
@@ -6571,6 +6631,7 @@ var specs = map[string]spec{
 	"gc_tools_making":                 {plural: true, fields: []string{"count", "tools"}},
 	"gc_tools_no_vm":                  {plural: true, fields: []string{"count", "size", "tools"}},
 	"gc_unfinished":                   {fields: []string{"key"}},
+	"gc_unnamed_disks":                {plural: true, fields: []string{"count", "size"}},
 	"git_appeared":                    {},
 	"git_changed":                     {fields: []string{"paths", "vm"}},
 	"git_changed_more":                {plural: true, fields: []string{"count", "paths", "vm"}},
@@ -7193,12 +7254,17 @@ var specs = map[string]spec{
 	"slim_disk_source_refused":        {fields: []string{"file", "vm", "why"}},
 	"slim_disks":                      {fields: []string{"vm"}},
 	"slim_disks_copied":               {fields: []string{"home", "images", "vm"}},
+	"slim_disks_delete_failed":        {fields: []string{"vm"}},
+	"slim_disks_deleting":             {fields: []string{"vm"}},
 	"slim_disks_failed":               {fields: []string{"vm"}},
+	"slim_disks_unnamed_deleting":     {plural: true, fields: []string{"count"}},
+	"slim_disks_unnamed_failed":       {},
 	"slim_layer_refused":              {fields: []string{"image", "vm", "why"}},
 	"slim_refused":                    {fields: []string{"why"}},
 	"slim_take_failed":                {fields: []string{"vm"}},
 	"slim_vm_busy":                    {fields: []string{"vm"}},
 	"slim_vm_config_refused":          {fields: []string{"file", "vm", "why"}},
+	"slim_vm_config_unreadable":       {fields: []string{"file", "vm"}},
 	"snapshot_pin_waiting":            {},
 	"snapshot_pinned":                 {fields: []string{"time"}},
 	"snapshot_refused":                {fields: []string{"suite", "url", "why"}},

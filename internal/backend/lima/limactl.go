@@ -157,6 +157,10 @@ type instance struct {
 	HostAgentPID int     `json:"hostAgentPID"`
 	DriverPID    int     `json:"driverPID"`
 	Config       *config `json:"config"`
+	// unreadable is set for an instance listed with no config, as Lima
+	// lists one whose lima.yaml it can't load: list gives it an empty one,
+	// so nothing devvm reads of it can be told from one devvm didn't set.
+	unreadable bool
 }
 
 // config is the parts of a VM's Lima config devvm reads.
@@ -525,7 +529,7 @@ func (l *Lima) list(ctx context.Context) ([]instance, error) {
 			return nil, fmt.Errorf("limactl list: %w", err)
 		}
 		if in.Config == nil {
-			in.Config = &config{}
+			in.Config, in.unreadable = &config{}, true
 		}
 		ins = append(ins, in)
 	}

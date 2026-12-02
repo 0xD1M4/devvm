@@ -161,6 +161,20 @@ func TestKernelMakeCurrent(t *testing.T) {
 	}
 	unlock()
 	current("the lock held")
+	// A newer kernel made current records the bundle it replaced, which
+	// gc keeps for a while (state.KernelPin's Replaced).
+	newest := "eeeeeeeeeeee"
+	newBundle(t, e, newest, "7.0.0-47.47") // which makes it current: theirs is again
+	now := state.KernelPin{Current: theirs}
+	if err := state.WriteKernelPin(e.Dirs, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.makeCurrent(t.Context(), builds, now, newest, "20261202T000000Z", true); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if pin, err := state.ReadKernelPin(e.Dirs); err != nil || pin.Current != newest || pin.Replaced != theirs {
+		t.Errorf("made current: %+v, %v; want %s replacing %s", pin, err, newest, theirs)
+	}
 }
 
 // config.toml's kernel-modules = "full" moves a stopped slim VM to its

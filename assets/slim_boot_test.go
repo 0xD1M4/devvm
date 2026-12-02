@@ -288,6 +288,110 @@ func TestShimKeepsItsModulesFolder(t *testing.T) {
 	})
 }
 
+// The shim keeps the modules folder this boot uses and the one the boot
+// before a move used, recorded with their kernels' releases in
+// kmod/.booted, and deletes every other kernel's, and a half-made one;
+// it writes the kernels whose headers stay for devvm-kmod. A boot on the
+// same folder keeps the previous one it had, and a fallback to the
+// previous kernel keeps the one it fell back from.
+func TestShimKeepsTwoModulesFolders(t *testing.T) {
+	cur := modsVersion + "-" + modsKey
+	for _, c := range []struct {
+		name, booted string
+		folders      []string
+		kept         []string
+		wantBooted   string
+		wantKept     string
+		unwritable   bool // the record can't be written
+	}{
+		{
+			name: "a move", booted: "7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n7.0.0-42.42-bbbbbbbbbbbb 7.0.0-42-generic\n",
+			folders: []string{"7.0.0-43.43-aaaaaaaaaaaa", "7.0.0-42.42-bbbbbbbbbbbb", "7.0.0-41.41-cccccccccccc.new"},
+			kept:    []string{"7.0.0-43.43-aaaaaaaaaaaa", cur}, wantBooted: cur + " " + modsRelease + "\n7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n",
+			wantKept: modsRelease + "\n7.0.0-43-generic\n",
+		},
+		{
+			name: "the same kernel again", booted: cur + " " + modsRelease + "\n7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n",
+			folders: []string{cur, "7.0.0-43.43-aaaaaaaaaaaa", "7.0.0-42.42-bbbbbbbbbbbb"},
+			kept:    []string{"7.0.0-43.43-aaaaaaaaaaaa", cur}, wantBooted: cur + " " + modsRelease + "\n7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n",
+			wantKept: modsRelease + "\n7.0.0-43-generic\n",
+		},
+		{
+			name: "a first boot", folders: nil, kept: []string{cur},
+			wantBooted: cur + " " + modsRelease + "\n", wantKept: "",
+		},
+		// No record of the boot before, or one that isn't one: every
+		// folder, and every kernel's headers, stay, and the record says the
+		// previous folder is unknown, so the boots after keep them too,
+		// until one that moves.
+		{
+			name: "a record that isn't one", booted: "../x y\n", folders: []string{"7.0.0-43.43-aaaaaaaaaaaa"},
+			kept: []string{"7.0.0-43.43-aaaaaaaaaaaa", cur}, wantBooted: cur + " " + modsRelease + "\n? ?\n", wantKept: "",
+		},
+		{
+			name: "no record", folders: []string{"7.0.0-43.43-aaaaaaaaaaaa", "7.0.0-42.42-bbbbbbbbbbbb"},
+			kept: []string{"7.0.0-42.42-bbbbbbbbbbbb", "7.0.0-43.43-aaaaaaaaaaaa", cur}, wantBooted: cur + " " + modsRelease + "\n? ?\n", wantKept: "",
+		},
+		{
+			name: "the same kernel after no record", booted: cur + " " + modsRelease + "\n? ?\n",
+			folders: []string{cur, "7.0.0-43.43-aaaaaaaaaaaa", "7.0.0-42.42-bbbbbbbbbbbb"},
+			kept:    []string{"7.0.0-42.42-bbbbbbbbbbbb", "7.0.0-43.43-aaaaaaaaaaaa", cur}, wantBooted: cur + " " + modsRelease + "\n? ?\n", wantKept: "",
+		},
+		{
+			name: "a move after no record", booted: "7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n? ?\n",
+			folders: []string{"7.0.0-43.43-aaaaaaaaaaaa", "7.0.0-42.42-bbbbbbbbbbbb"},
+			kept:    []string{"7.0.0-43.43-aaaaaaaaaaaa", cur}, wantBooted: cur + " " + modsRelease + "\n7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n",
+			wantKept: modsRelease + "\n7.0.0-43-generic\n",
+		},
+		// A record it can't write: every folder stays, as the next boot
+		// reads the old one.
+		{
+			name: "a record it can't write", booted: cur + " " + modsRelease + "\n7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n", unwritable: true,
+			folders: []string{cur, "7.0.0-43.43-aaaaaaaaaaaa", "7.0.0-42.42-bbbbbbbbbbbb"},
+			kept:    []string{".booted.new", "7.0.0-42.42-bbbbbbbbbbbb", "7.0.0-43.43-aaaaaaaaaaaa", cur}, wantBooted: cur + " " + modsRelease + "\n7.0.0-43.43-aaaaaaaaaaaa 7.0.0-43-generic\n",
+			wantKept: "",
+		},
+	} {
+		runShim(t, func() *slimHarness {
+			h := shimHarness(t)
+			for _, f := range c.folders {
+				h.put(t, "dev/vda.tree/kmod/"+f+"/upper/x", "")
+			}
+			if c.booted != "" {
+				h.put(t, "dev/vda.tree/kmod/.booted", c.booted)
+			}
+			if c.unwritable {
+				// A folder where the new record goes: writing it fails.
+				h.put(t, "dev/vda.tree/kmod/.booted.new/x", "")
+			}
+			return h
+		}, func(h *slimHarness, out string, ok bool) {
+			if !ok {
+				t.Fatalf("%s: overlay-init failed:\n%s", c.name, out)
+			}
+			entries, err := os.ReadDir(filepath.Join(h.root, "usr/lib/devvm/mnt/disk/kmod"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range entries {
+				if e.IsDir() {
+					got = append(got, e.Name())
+				}
+			}
+			if !slices.Equal(got, c.kept) {
+				t.Errorf("%s: folders %q, want %q:\n%s", c.name, got, c.kept, out)
+			}
+			if b := h.read(t, "usr/lib/devvm/mnt/disk/kmod/.booted"); b != c.wantBooted {
+				t.Errorf("%s: .booted %q, want %q", c.name, b, c.wantBooted)
+			}
+			if b := h.read(t, "usr/lib/devvm/mnt/root/var/lib/devvm/kmod-kept"); b != c.wantKept {
+				t.Errorf("%s: kmod-kept %q, want %q", c.name, b, c.wantKept)
+			}
+		})
+	}
+}
+
 // The shim powers the VM off, saying why, whenever it can't boot it
 // safely: no VM disk (it never formats one), a damaged disk e2fsck can't
 // mend, two disks it could take, no modules disk or one for another

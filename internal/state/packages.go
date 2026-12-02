@@ -21,6 +21,11 @@ import (
 type PackageSet struct {
 	Recorded time.Time `json:"recorded"`
 	Packages []Package `json:"packages"`
+	// Kernel is, for a kernel bundle's build alone, the key of the bundle
+	// it gave back: devvm gc keeps the set while it keeps the bundle, so
+	// the bundle's full set of modules builds with no network for its
+	// packages. "" for a base's.
+	Kernel string `json:"kernel,omitempty"`
 }
 
 // Package is one package of a set.
@@ -76,6 +81,9 @@ func ReadPackageSet(d paths.Dirs, key string) (PackageSet, error) {
 }
 
 func (s PackageSet) valid() bool {
+	if s.Kernel != "" && !bundleKey.MatchString(s.Kernel) {
+		return false
+	}
 	seen := map[string]bool{}
 	for _, p := range s.Packages {
 		if !p.Valid() || seen[p.SHA256] {

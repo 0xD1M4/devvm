@@ -93,6 +93,9 @@ type Lima struct {
 	// ForceWait is how long a slim VM's forced stop gets on macOS
 	// (slimDisks.stopVM).
 	ForceWait time.Duration
+	// SameVolume reports whether two files are on one volume, where a
+	// disk import clones (sameVolume, when nil).
+	SameVolume func(a, b string) bool
 	// Getenv reads the environment (the proxy settings, USER).
 	Getenv func(string) string
 	// Company is the company proxy builds go through (buildUpstream).
@@ -432,28 +435,50 @@ func (l *images) Images(ctx context.Context) ([]string, error) {
 }
 
 // ImageSize is the disk space of the image's instance folder: its disk
-// and Lima's files. On macOS an image's disk is an APFS clone of its
-// parent's, so the blocks they share count for both.
+// and Lima's files, and a slim base's root and template in its folder of
+// devvm's. On macOS an image's disk is an APFS clone of its parent's, so
+// the blocks they share count for both.
 func (l *images) ImageSize(_ context.Context, key string) (int64, error) {
 	name, err := vmname.Image(key)
 	if err != nil {
 		return 0, msg.NotAnImage(vmname.ImagePrefix + key)
 	}
-	return platform.DiskUsage(l.Dirs.LimaVM(name))
+	n, err := platform.DiskUsage(l.Dirs.LimaVM(name))
+	if err != nil {
+		return 0, err
+	}
+	return n + platform.Du(l.Dirs.SlimRoot(key)) + platform.Du(l.Dirs.SlimTemplate(key)), nil
 }
 
 // DeleteImage deletes an image, under a status line. On Linux hosts, an
-// image whose disk project VMs are overlays of is refused.
+// image whose disk project VMs are overlays of is refused, and so is a
+// slim base whose root another instance boots, its layers' images or its
+// VMs (slimUsers).
 func (l *images) DeleteImage(ctx context.Context, key string) error {
 	name, err := vmname.Image(key)
 	if err != nil {
 		return msg.NotAnImage(vmname.ImagePrefix + key)
 	}
 	defer l.Status(msg.Deleting(name.String()))()
-	if _, err := l.inspect(ctx, name); errors.Is(err, backend.ErrNotFound) {
-		return nil
-	} else if err != nil {
+	_, err = l.inspect(ctx, name)
+	gone := errors.Is(err, backend.ErrNotFound)
+	if err != nil && !gone {
 		return err
+	}
+	// A slim base has its root in its record's folder, which VMs on it
+	// boot, whether its instance is there, gone outside devvm, or has a
+	// config Lima can't read.
+	if exists(l.Dirs.SlimRoot(key)) {
+		users, err := slimDisks{l.Lima}.users(ctx, name, key)
+		if err != nil {
+			return err
+		}
+		if len(users) > 0 {
+			return msg.ImageInUse(key, vmname.Join(users, " "))
+		}
+	}
+	if gone {
+		return nil
 	}
 	if l.overlays() {
 		users, err := l.overlayUsers(ctx, name)
@@ -644,7 +669,7 @@ func (l *machines) Delete(ctx context.Context, vm vmname.VM) error {
 	if err := l.delete(ctx, vm); err != nil {
 		return err
 	}
-	return slimDisks{l.Lima}.drop(ctx, vm, names)
+	return slimDisks{l.Lima}.dropOf(ctx, vm, names)
 }
 
 // delete deletes a VM or an image's instance. A build VM (not a project
@@ -684,7 +709,7 @@ func (l *Lima) delete(ctx context.Context, vm vmname.VM) error {
 	if err := os.RemoveAll(l.Dirs.VM(vm).Dir); err != nil {
 		return err
 	}
-	return slimDisks{l}.drop(ctx, vm, names)
+	return slimDisks{l}.dropOf(ctx, vm, names)
 }
 
 // Rename renames a stopped VM's instance (limactl rename), its disk and

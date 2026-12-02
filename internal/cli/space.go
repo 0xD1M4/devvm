@@ -16,6 +16,7 @@ import (
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/build"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/platform"
@@ -184,6 +185,12 @@ type spaceEnv struct {
 	left vm.LeftoverReport
 	ret  settings.Retention // the retention settings
 	now  time.Time
+	// listed are the images of the backends that answered, and unnamed
+	// what each keeps that no VM names (vm.Unnamed), as backendRows found
+	// them; slim is what gc keeps and deletes of the slim layout, by them.
+	listed  *[]vm.ListedImage
+	unnamed *[]vm.Unnamed
+	slim    vm.SlimGC
 }
 
 // space reads what devvm keeps. Nothing it runs changes anything, and
@@ -213,7 +220,10 @@ func space(ctx context.Context, a *app) (spaceReport, error) {
 	if err != nil {
 		return r, err
 	}
-	e := spaceEnv{b: b, env: env, inv: inv, answered: map[string]bool{}, left: left, ret: def.Retention, now: time.Now()}
+	e := spaceEnv{
+		b: b, env: env, inv: inv, answered: map[string]bool{}, left: left, ret: def.Retention, now: time.Now(),
+		listed: &[]vm.ListedImage{}, unnamed: &[]vm.Unnamed{},
+	}
 	for _, be := range reg.All() {
 		rows, caches, ok := e.backendRows(ctx, be)
 		if !ok {
@@ -226,6 +236,17 @@ func space(ctx context.Context, a *app) (spaceReport, error) {
 		r.Caches = append(r.Caches, caches...)
 		r.Strays = append(r.Strays, strays(ctx, reg.Host, be)...)
 	}
+	// What gc keeps of the slim layout, as gc reads it, within the time a
+	// backend gets: one that doesn't answer keeps everything slim. A
+	// kernel.json that can't be read fails space as it fails gc and every
+	// slim VM's start, naming the file, rather than show what gc can't do.
+	slimCtx, cancel := context.WithTimeout(ctx, spaceTimeout(reg.Host, ""))
+	e.slim, err = (vm.Housekeeping{Env: env}).PlanSlim(slimCtx, inv, vm.ImageListing{Images: *e.listed}, vm.StaleImages(*e.listed))
+	cancel()
+	if err != nil {
+		return r, err
+	}
+	r.Rows = e.keptBySlim(r.Rows)
 	toolRows, err := e.toolRows()
 	if err != nil {
 		return r, err
@@ -261,6 +282,16 @@ func (e spaceEnv) backendRows(ctx context.Context, be backend.Backend) (rows []s
 		return nil, nil, false
 	}
 	e.answered[be.Name()] = true
+	for _, l := range ls {
+		*e.listed = append(*e.listed, vm.ListedImage{Listed: l, Backend: be.Name()})
+	}
+	// Its disks no VM names, leftover state: none counted when it can't
+	// say, as for its VMs' sizes (Usage), since space only shows.
+	if f, ok := backend.As[backend.Forgetter](be); ok {
+		if ds, err := f.Unnamed(ctx); err == nil && len(ds) > 0 {
+			*e.unnamed = append(*e.unnamed, vm.Unnamed{Backend: be.Name(), Disks: ds})
+		}
+	}
 	usage, _ := be.Usage(ctx)
 	vmRow := spaceRow{What: "VMs", Backend: be.Name(), Count: len(vms), Sized: true, Kept: keptOnlyCopy, Rest: "devvm rm"}
 	for _, in := range vms {
@@ -283,6 +314,42 @@ func (e spaceEnv) backendRows(ctx context.Context, be backend.Backend) (rows []s
 		caches = append(caches, cacheRow{Backend: be.Name(), Name: c.Name, Path: c.Path, Count: c.Count, Size: c.Size, Sized: c.Sized})
 	}
 	return nonEmpty(vmRow, imgRow), caches, true
+}
+
+// keptBySlim is rows, with what devvm gc frees of each backend's images
+// less the stale slim images it keeps (vm.SlimGC's Kept).
+func (e spaceEnv) keptBySlim(rows []spaceRow) []spaceRow {
+	for _, l := range *e.listed {
+		if !e.slim.Keeps(l.Key) {
+			continue
+		}
+		for i := range rows {
+			if rows[i].What == "images" && rows[i].Backend == l.Backend {
+				rows[i].GC -= l.Size
+			}
+		}
+	}
+	return rows
+}
+
+// kernelsRow is the kernel bundles slim VMs boot: what devvm gc frees of
+// them is what it deletes (vm.SlimGC's Kernels).
+func (e spaceEnv) kernelsRow() (spaceRow, error) {
+	keys, err := kernel.Bundles(e.b.Dirs)
+	return spaceRow{
+		What: "kernels", Count: len(keys), Size: du(e.b.Dirs.Kernels()), Sized: true, Kept: keptRemade,
+		GC: e.slim.KernelsSize + e.slim.FullSize, Rest: "-",
+	}, err
+}
+
+// slimFiles is the disk the slim bases' roots and templates in their
+// images' folders take, which their images' rows count.
+func (e spaceEnv) slimFiles() int64 {
+	var n int64
+	for _, l := range *e.listed {
+		n += du(e.b.Dirs.SlimRoot(l.Key)) + du(e.b.Dirs.SlimTemplate(l.Key))
+	}
+	return n
 }
 
 // strays are a backend's VMs with devvm's label that this devvm has no
@@ -386,7 +453,11 @@ func (e spaceEnv) dataRows(ctx context.Context) ([]spaceRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	stalePackages, err := build.Images{Env: e.b}.Stale(ctx)
+	stalePackages, err := build.Images{Env: e.b}.Stale(ctx, e.slim.Kernels.Bundles)
+	if err != nil {
+		return nil, err
+	}
+	kernels, err := e.kernelsRow()
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +472,10 @@ func (e spaceEnv) dataRows(ctx context.Context) ([]spaceRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	other := otherState(d) - left.Size - vmLogs.size - cloud.size
+	other := otherState(d) - left.Size - vmLogs.size - cloud.size - kernels.Size - e.slimFiles()
+	// The backends' disks no VM names, in their own folders, not devvm's.
+	n, size := vm.UnnamedSize(*e.unnamed)
+	left.Count, left.Size = left.Count+n, left.Size+size
 	exportsRow := spaceRow{
 		What: "history", Count: len(es), Size: vm.ExportsSize(es), Sized: true, Kept: keptOnlyCopy, Rest: "gc --history",
 		Retain: e.retainOf(settings.RetainHistoryAge, settings.RetainHistoryCount), RetainFrees: vm.ExportsSize(vm.ExportsToRetire(es, e.ret, e.now)),
@@ -417,6 +491,7 @@ func (e spaceEnv) dataRows(ctx context.Context) ([]spaceRow, error) {
 		runsRow,
 		spaceRow{What: "mise", Count: mise.count, Size: mise.size, Sized: true, Kept: keptRemade, GC: dirsSize(oldMise), Rest: "-"},
 		spaceRow{What: "packages", Count: debs.count, Size: debs.size, Sized: true, Kept: keptRemade, GC: stalePackages.Size, Rest: "rebuild base"},
+		kernels,
 		// Not remade: a release Ubuntu removed can't be downloaded again.
 		spaceRow{What: "cloud images", Count: cloud.count, Size: cloud.size, Sized: true, Kept: keptState, Rest: "gc --caches"},
 		nix,
@@ -600,15 +675,9 @@ func entriesIn(dir string, keep func(fs.DirEntry) bool) (counted, error) {
 	return c, nil
 }
 
-// du is the disk a path takes, as platform.DiskUsage counts it: 0 for
-// one that's gone or can't be read.
-func du(path string) int64 {
-	n, err := platform.DiskUsage(path)
-	if err != nil {
-		return 0
-	}
-	return n
-}
+// du is the disk a path takes, 0 for one that's gone or can't be read
+// (platform.Du).
+func du(path string) int64 { return platform.Du(path) }
 
 // writeSpace writes devvm space's tables: devvm's own with a total, bold,
 // then the backends' caches; a value one lacks is -. What devvm keeps only

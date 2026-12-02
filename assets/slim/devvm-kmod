@@ -15,8 +15,11 @@
 # a line naming the modules image they're for, which devvm reads and names in a warning, and the
 # mark goes, so later boots don't try again.
 #
+# Last, it purges the headers of older kernels than this one that the VM no longer keeps (prune).
+#
 #   devvm-kmod        the boot
 #   devvm-kmod build  the work, which the boot runs under timeout
+#   devvm-kmod prune  the older kernels' headers, which the boot runs when a minute is left
 #
 # DEVVM_SLIM_TEST is the tests' harness: its root/ stands for / and its bin/ is the whole PATH.
 set -euo pipefail
@@ -115,10 +118,45 @@ notbuilt() {
   return 0
 }
 
-if [[ ${1-} == build ]]; then
+# prune: the headers of kernels older than this one that the shim keeps no modules folder for
+# (/var/lib/devvm/kmod-kept: this kernel's release, then the previous one's), purged with dpkg,
+# which leaves any another package depends on, as linux-headers-generic does the newest. Headers
+# of a newer kernel than this one, which apt upgrade installed ahead of it, stay. Each kernel's
+# headers take about 320 MB.
+prune() {
+  local kept=$'\n' line cur abi pkg st pkgs=() re_rel='^([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-generic$'
+  local re_pkg='^linux-headers-([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)(-generic)?$'
+  [[ -f $R/var/lib/devvm/kmod-kept ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ ! $line =~ $re_rel ]] || kept+=${BASH_REMATCH[1]}$'\n'
+  done < "$R/var/lib/devvm/kmod-kept"
+  [[ $rel =~ $re_rel ]] || return 0
+  cur=${BASH_REMATCH[1]}
+  while IFS=' ' read -r pkg st; do
+    [[ $st == ii && $pkg =~ $re_pkg ]] || continue
+    abi=${BASH_REMATCH[1]}
+    [[ $kept != *$'\n'"$abi"$'\n'* ]] || continue
+    dpkg --compare-versions "$abi" lt "$cur" || continue
+    pkgs+=("$pkg")
+  done < <(dpkg-query -W -f='${Package} ${db:Status-Abbrev}\n' 'linux-headers-*' 2>/dev/null)
+  ((${#pkgs[@]} > 0)) || return 0
+  log "purging the headers of older kernels: ${pkgs[*]}"
+  if ! DEBIAN_FRONTEND=noninteractive dpkg --purge "${pkgs[@]}"; then
+    log "dpkg couldn't purge all of ${pkgs[*]}: it leaves a package another one depends on"
+    return 1
+  fi
+}
+
+case ${1-} in
+build)
   build
   exit
-fi
+  ;;
+prune)
+  prune
+  exit
+  ;;
+esac
 [[ -e $mark ]] || exit 0
 if status=$(dkms status 2>&1); then
   if [[ -z $status ]]; then
@@ -157,3 +195,13 @@ else
   log "the DKMS modules for $rel aren't all built: $failed says which"
 fi
 rm -f "$mark"
+# The older kernels' headers, which this one's move left: a failure doesn't stop the boot.
+# A timeout that stopped dpkg partway would leave its database for dpkg --configure -a, so it runs
+# under none of its own, and only by 170 s in, which leaves it over a minute before the unit's
+# 4 minutes run out, where a purge of a few packages takes seconds. After a long build, the next
+# move purges them.
+if ((SECONDS <= 170)); then
+  prune || log "the older kernels' headers stay"
+else
+  log "the build took long, so the older kernels' headers stay until the next move"
+fi

@@ -125,6 +125,28 @@ exec sh -c 'cd "$DATA/tools" && for f in *.erofs.json; do case $f in rust-*) ;; 
 cmp stdout $WORK/tools
 exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks 2>/dev/null | wc -l'
 stdout '^ *0$'
+
+# devvm gc and devvm space with the slim base beside 0.1.0's state: the
+# slim base, its kernel bundle, the pins and every fixture VM stay, and
+# gc deletes no VM's disk; space reads every state.
+exec sh -c 'sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$DATA/images/kernel.json"'
+cp stdout $WORK/cur
+stub_reset
+exec devvm gc --orphans --force
+! stderr 'unreadable|corrupt|failed'
+! stdout 'gc_kernels|gc_unnamed_disks'
+exec sh -c 'test -d "$DATA/images/kernels/$(cat "$WORK/cur")" && test -f "$DATA/images/kernel.json" && test -f "$DATA/images/snapshot.json"'
+exec sh -c 'ls "$DATA"/images/*/root.erofs | wc -l'
+stdout '^ *1$'
+cmp $DATA/images/ubuntu.json $WORK/ubuntu.json
+exec sh -c 'stub vms | grep -c "^devvm-\(app\|db\|web\|scratch\)-"'
+stdout '^4$'
+stub_calls
+! stdout 'limactl (delete|disk delete).* devvm-(app|db|web|scratch)-'
+! stdout 'limactl disk delete'
+exec devvm space --json
+stdout '"what": "kernels",\n\s+"count": 1,'
+! stderr 'unreadable|corrupt'
 env DEVVM_LAYOUT=
 
 -- template.yaml --

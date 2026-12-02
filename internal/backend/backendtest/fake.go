@@ -59,6 +59,7 @@ type Fake struct {
 	Format       string            // ToolFormat's answer
 	OriginSteps  []image.Step      // Origin's answer, for any base
 	Pinned       string            // PinOrigin's answer
+	BackingFiles []backend.Backing // Backing's answer
 	// BuildErr, when set, is what each BuildImage fails with, if
 	// anything, after recording the call.
 	BuildErr func(backend.ImageSpec) error
@@ -215,6 +216,17 @@ func (f *housekeeping) Usage(context.Context) (backend.Usage, error) { return ba
 
 // Strays is none.
 func (f *housekeeping) Strays(context.Context) ([]backend.Stray, error) { return nil, nil }
+
+// Backing is BackingFiles, none unless a test sets them, or Errs' error
+// for it.
+func (f *housekeeping) Backing(context.Context) ([]backend.Backing, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Errs["Backing"]; err != nil {
+		return nil, err
+	}
+	return slices.Clone(f.BackingFiles), nil
+}
 
 // DevvmCache is none: the fake has no caches.
 func (f *housekeeping) DevvmCache(context.Context) ([]backend.CacheEntry, error) { return nil, nil }

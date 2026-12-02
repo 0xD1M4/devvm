@@ -21,19 +21,28 @@ func (l *housekeeping) downloadCache() (string, error) {
 	return filepath.Join(l.Dirs.UserCache, "lima", "download", "by-url-sha256"), nil
 }
 
-// Usage is the disk each VM's folder in devvm's Lima home takes (a clone
-// shares its image's blocks on macOS, which du counts for both), and
-// Lima's download cache, by entry.
+// Usage is the disk each VM's folder in devvm's Lima home takes, with a
+// slim VM's root and modules disks (a clone shares its image's blocks on
+// macOS, which du counts for both), and Lima's download cache, by entry.
 func (l *housekeeping) Usage(ctx context.Context) (backend.Usage, error) {
 	u := backend.Usage{VMs: map[vmname.VM]int64{}}
-	vms, err := l.List(ctx)
+	ins, err := l.list(ctx)
 	if err != nil {
 		return u, err
 	}
-	for _, in := range vms {
-		if n, err := platform.DiskUsage(l.Dirs.LimaVM(in.Name)); err == nil {
-			u.VMs[in.Name] = n
+	for _, in := range ins {
+		// Its VMs, as List has them: an image's instance is the image's.
+		if _, ok := in.Name.ImageKey(); ok {
+			continue
 		}
+		n, err := platform.DiskUsage(l.Dirs.LimaVM(in.Name))
+		if err != nil {
+			continue
+		}
+		for _, d := range slimNamed(in) {
+			n += platform.Du(slimDisks{l.Lima}.dir(d))
+		}
+		u.VMs[in.Name] = n
 	}
 	if c, ok := l.cacheUsage(); ok {
 		u.Caches = append(u.Caches, c)

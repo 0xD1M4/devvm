@@ -115,7 +115,7 @@ func (b Images) Delete(ctx context.Context, refs []string) error {
 	if err != nil {
 		return err
 	}
-	var keys, labels []string
+	var ts []target
 	for _, ref := range refs {
 		key, label := ref, ""
 		if image.IsKey(ref) && slices.Contains(built, ref) {
@@ -136,9 +136,14 @@ func (b Images) Delete(ctx context.Context, refs []string) error {
 				return msg.NoImageNamed(label)
 			}
 		}
-		if !slices.Contains(keys, key) {
-			keys, labels = append(keys, key), append(labels, label)
+		if !slices.ContainsFunc(ts, func(t target) bool { return t.img.Key == key }) {
+			ts = append(ts, b.target(key, label))
 		}
+	}
+	// On the slim layout an image before the one it's built on, as
+	// Rebuild deletes them; otherwise in the order given, as ever.
+	if b.ImageLayout() == state.SlimLayout {
+		slices.SortStableFunc(ts, func(x, y target) int { return DeleteOrder(x.img, y.img) })
 	}
 	// Nor while another devvm builds any of them.
 	var unlocks []func()
@@ -147,24 +152,43 @@ func (b Images) Delete(ctx context.Context, refs []string) error {
 			u()
 		}
 	}()
-	for _, key := range keys {
-		unlock, err := b.lockFree(key)
+	for _, t := range ts {
+		unlock, err := b.lockFree(t.img.Key)
 		if err != nil {
 			return err
 		}
 		unlocks = append(unlocks, unlock)
 	}
-	for i, key := range keys {
-		if err := b.deleteLocked(ctx, key, true); err != nil {
+	for _, t := range ts {
+		if err := b.deleteLocked(ctx, t.img.Key, true); err != nil {
 			return err
 		}
-		if labels[i] == "" {
-			b.Info(msg.DeletedUnfinishedBuild(key))
+		if t.label == "" {
+			b.Info(msg.DeletedUnfinishedBuild(t.img.Key))
 		} else {
-			b.Info(msg.DeletedImage(labels[i], key))
+			b.Info(msg.DeletedImage(t.label, t.img.Key))
 		}
 	}
 	return nil
+}
+
+// target is an image Delete deletes, as its record has it, and what it
+// calls it: "" for an unfinished build.
+type target struct {
+	img   Image
+	label string
+}
+
+// target is the image with key, its name and chain from its record, which
+// Delete orders by (DeleteOrder), called label.
+func (b Images) target(key, label string) target {
+	t := target{img: Image{Key: key}, label: label}
+	// A record that can't be read orders it as an unfinished build, first:
+	// that changes only the order.
+	if rec, err := state.ReadImage(b.Dirs, key); err == nil {
+		t.img.Name, t.img.Chain = rec.Name, image.ParseChain(rec.Chain)
+	}
+	return t
 }
 
 // DeleteKey deletes the image with this key, with its record. It refuses

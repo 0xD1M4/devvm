@@ -2,7 +2,8 @@
 // updates"): each slim VM's bundle in its state (InVM), the record of
 // what a bundle was made of (Record), when a VM moves to the current
 // bundle and when it's asked first (Decide), the daily check for a newer
-// kernel, and what layers declare of the kernel.
+// kernel, what layers declare of the kernel, and which bundles no VM
+// boots any more (FindUnused).
 package kernel
 
 import (

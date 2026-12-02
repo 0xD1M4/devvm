@@ -751,6 +751,7 @@ type listed struct {
 	DriverPID     int             `json:"driverPID,omitempty"`
 	VMType        string          `json:"vmType,omitempty"`
 	Config        json.RawMessage `json:"config"`
+	Errors        []string        `json:"errors,omitempty"`
 }
 
 // vmType is the driver list --json shows: QEMU's on a Linux host, and
@@ -787,12 +788,18 @@ func (l *lima) list() int {
 	for _, n := range names {
 		in := st.Instances[n]
 		dir := l.vmDir(n)
-		err := enc.Encode(listed{
+		ls := listed{
 			Name: n, Status: in.Status, Dir: dir, CPUs: in.CPUs, Memory: in.Memory, Disk: in.Disk,
 			SSHLocalPort: 60022, SSHConfigFile: filepath.Join(dir, "ssh.config"),
 			HostAgentPID: in.HostAgentPID, DriverPID: in.DriverPID, VMType: vmType(),
 			Config: json.RawMessage(l.configJSON(n, in)),
-		})
+		}
+		// A lima.yaml Lima can't load: Lima lists the instance as broken,
+		// with no config and why.
+		if l.on("config-unreadable-" + n) {
+			ls.Status, ls.Config, ls.Errors = "Broken", json.RawMessage("null"), []string{"failed to load YAML file"}
+		}
+		err := enc.Encode(ls)
 		if err != nil {
 			return l.status(err)
 		}

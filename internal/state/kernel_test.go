@@ -27,6 +27,22 @@ func TestKernelPin(t *testing.T) {
 	if err := WriteKernelPin(d, KernelPin{Current: "0123456789ab", Snapshot: "latest/../x"}); !errors.As(err, &corrupt) {
 		t.Errorf("a snapshot that isn't a time: %v", err)
 	}
+	// The bundle it replaced is a key too, or none.
+	if err := WriteKernelPin(d, KernelPin{Current: "0123456789ab", Replaced: "../x"}); !errors.As(err, &corrupt) {
+		t.Errorf("a replaced bundle that isn't a key: written, %v", err)
+	}
+	if err := os.WriteFile(d.KernelPin(), []byte(`{"current": "0123456789ab", "replaced": "../x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadKernelPin(d); !errors.As(err, &corrupt) {
+		t.Errorf("a replaced bundle that isn't a key: read, %v", err)
+	}
+	if err := WriteKernelPin(d, KernelPin{Current: "0123456789ab", Replaced: "ba9876543210"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadKernelPin(d); err != nil || got.Replaced != "ba9876543210" {
+		t.Errorf("the bundle it replaced: %+v, %v", got, err)
+	}
 	for _, bad := range []string{"", "../x", "0123456789AB", "0123456789abc"} {
 		var corrupt *CorruptError
 		if err := WriteKernelPin(d, KernelPin{Current: bad}); !errors.As(err, &corrupt) {

@@ -22,6 +22,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/fetch"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/platform"
@@ -769,8 +770,9 @@ func refused(why string) error { return msg.PackagesRefused(why) }
 
 // StalePackages is what of the package cache nothing needs: the sets of
 // keys that are neither base's key as it is now nor an image the backend
-// has, and the package files that no other set names. Their size is the
-// files'. A build's folder of what it gave back (.taken-…) is left alone.
+// has nor a kernel bundle's build whose bundle stays, and the package
+// files that no other set names. Their size is the files'. A build's
+// folder of what it gave back (.taken-…) is left alone.
 type StalePackages struct {
 	Sets  []string // keys
 	Files []string // SHA-256s
@@ -778,8 +780,10 @@ type StalePackages struct {
 }
 
 // Stale returns what of the package cache nothing needs: nothing when the
-// backend can't say which images it has.
-func (b Images) Stale(ctx context.Context) (StalePackages, error) {
+// backend can't say which images it has. A kernel bundle's build's set
+// (state.PackageSet's Kernel) stays while its bundle is on this machine,
+// but for the bundles in gone, which gc deletes with it.
+func (b Images) Stale(ctx context.Context, gone []string) (StalePackages, error) {
 	var s StalePackages
 	keys, err := state.PackageSetKeys(b.Dirs)
 	if err != nil || len(keys) == 0 {
@@ -795,17 +799,25 @@ func (b Images) Stale(ctx context.Context) (StalePackages, error) {
 	}
 	used := map[string]bool{}
 	for _, k := range keys {
-		if k == current || slices.Contains(have, k) {
-			set, err := state.ReadPackageSet(b.Dirs, k)
-			if err != nil {
+		needed := k == current || slices.Contains(have, k)
+		set, err := state.ReadPackageSet(b.Dirs, k)
+		if err != nil {
+			if needed {
 				return s, err
 			}
-			for _, p := range set.Packages {
-				used[p.SHA256] = true
-			}
+			s.Sets = append(s.Sets, k)
 			continue
 		}
-		s.Sets = append(s.Sets, k)
+		if !needed && set.Kernel != "" {
+			needed = !kernel.Gone(b.Dirs, set.Kernel) && !slices.Contains(gone, set.Kernel)
+		}
+		if !needed {
+			s.Sets = append(s.Sets, k)
+			continue
+		}
+		for _, p := range set.Packages {
+			used[p.SHA256] = true
+		}
 	}
 	entries, err := os.ReadDir(b.Dirs.Packages())
 	if err != nil {
@@ -823,7 +835,10 @@ func (b Images) Stale(ctx context.Context) (StalePackages, error) {
 }
 
 // DeletePackages deletes s's sets, then its files, under the cache's lock:
-// no build stores a set meanwhile.
+// no build stores a set meanwhile. A kernel bundle's build's set stays
+// while its bundle is still on this machine, as gc keeps a bundle it
+// planned to delete that became current, or whose full set another devvm
+// builds, replaying that set; the files a set left names stay too.
 func (b Images) DeletePackages(ctx context.Context, s StalePackages) error {
 	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
 		return err
@@ -834,6 +849,11 @@ func (b Images) DeletePackages(ctx context.Context, s StalePackages) error {
 	}
 	defer unlock()
 	for _, k := range s.Sets {
+		// A kernel bundle's build's set whose bundle gc kept after all, as
+		// it became current or another devvm builds its full set, stays.
+		if set, err := state.ReadPackageSet(b.Dirs, k); err == nil && set.Kernel != "" && !kernel.Gone(b.Dirs, set.Kernel) {
+			continue
+		}
 		if err := state.RemovePackageSet(b.Dirs, k); err != nil {
 			return err
 		}

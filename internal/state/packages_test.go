@@ -58,6 +58,20 @@ func TestPackageSet(t *testing.T) {
 	if err := WritePackageSet(d, "0123456789ac", PackageSet{Packages: []Package{p, p}}); err == nil {
 		t.Error("twice: written")
 	}
+	// A kernel bundle's build's set names its bundle by its key, and
+	// nothing else.
+	if err := WritePackageSet(d, "0123456789ad", PackageSet{Packages: []Package{p}, Kernel: "../x"}); err == nil {
+		t.Error("a path for a bundle: written")
+	}
+	if err := WritePackageSet(d, "0123456789ad", PackageSet{Packages: []Package{p}, Kernel: "0123456789ae"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadPackageSet(d, "0123456789ad"); err != nil || got.Kernel != "0123456789ae" {
+		t.Errorf("a bundle's set: %+v, %v", got, err)
+	}
+	if err := RemovePackageSet(d, "0123456789ad"); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(d.PackageSet("0123456789ac"), []byte(`{"packages": [{"name": "x"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

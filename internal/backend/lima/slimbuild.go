@@ -103,7 +103,7 @@ func (b slimBuilds) sealed(ctx context.Context, inst vmname.VM, image string) er
 	// disks a config names), so a run cut short between the two leaves no
 	// disk that no instance names; a config naming deleted disks is
 	// replaced in every clone.
-	if err := slimDisks(b).drop(ctx, inst, names); err != nil {
+	if err := slimDisks(b).dropOf(ctx, inst, names); err != nil {
 		return err
 	}
 	return b.edit(ctx, inst, "--set", ".additionalDisks = []")

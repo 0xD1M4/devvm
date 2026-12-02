@@ -836,6 +836,19 @@ other = "making {{.vm}}'s root and modules disks again"
 [slim_disks_failed]
 other = "Making {{.vm}}'s root and modules disks again failed."
 
+[slim_disks_deleting]
+other = "deleting {{.vm}}'s root and modules disks"
+
+[slim_disks_delete_failed]
+other = "Deleting {{.vm}}'s root and modules disks failed."
+
+[slim_disks_unnamed_deleting]
+one = "deleting {{.count}} disk that no VM names"
+other = "deleting {{.count}} disks that no VM names"
+
+[slim_disks_unnamed_failed]
+other = "Deleting the disks that no VM names failed."
+
 [slim_disks_copied]
 description = "home is devvm's Lima home; images is devvm's images folder"
 other = "{{.vm}}'s root and modules disks are full copies at each start, because devvm's Lima home {{.home}} is on another volume than {{.images}}. Starts are faster with DEVVM_LIMA_HOME on the same volume."
@@ -846,6 +859,10 @@ other = "{{.vm}} isn't stopped, so devvm can't make its root and modules disks a
 [slim_vm_config_refused]
 description = "file is the VM's lima.yaml; why is what devvm found wrong with its disks or what it boots"
 other = "{{.vm}}'s Lima settings in {{.file}} aren't a slim VM's as devvm made them, so it doesn't start: {{.why}}. Run devvm update in its folder to make it again."
+
+[slim_vm_config_unreadable]
+description = "file is the VM's lima.yaml, which Lima can't load"
+other = "Lima can't read {{.vm}}'s settings in {{.file}}, so devvm can't tell which images, kernels and disks it uses, and deletes no slim image, kernel bundle or disk while it's there. Mend that file or delete the VM, then run the command again."
 
 [slim_disk_source_refused]
 description = "file is a slim base's root or modules image on this machine; why is what devvm found wrong with it"
@@ -1199,6 +1216,32 @@ other = "{{.count}} sockets are left from link sessions, port forwarders or prox
 [deleted_link_sockets]
 one = "deleted {{.count}} socket of a link session, a port forwarder or a proxy"
 other = "deleted {{.count}} sockets of link sessions, port forwarders or proxies"
+
+[gc_unnamed_disks]
+one = "{{.count}} disk that no VM names is left ({{.size}})."
+other = "{{.count}} disks that no VM names are left ({{.size}})."
+
+[deleted_unnamed_disks]
+one = "deleted {{.count}} disk that no VM named"
+other = "deleted {{.count}} disks that no VM named"
+
+[gc_kernels]
+description = "versions lists the kernels' package versions, each with its bundle's key, as \"7.0.0-44.44 (0a1b2c3d4e5f), 7.0.0-45.45 (5f4e3d2c1b0a)\""
+one = "{{.count}} kernel bundle that no VM boots or falls back to ({{.size}}): {{.versions}}."
+other = "{{.count}} kernel bundles that no VM boots or falls back to ({{.size}}): {{.versions}}."
+
+[deleted_kernels]
+one = "deleted {{.count}} kernel bundle"
+other = "deleted {{.count}} kernel bundles"
+
+[gc_full_sets]
+description = "versions lists the kernels' package versions, each with its bundle's key, as \"7.0.0-44.44 (0a1b2c3d4e5f), 7.0.0-45.45 (5f4e3d2c1b0a)\""
+one = "The full set of modules of {{.count}} kernel that no VM uses ({{.size}}): {{.versions}}."
+other = "The full sets of modules of {{.count}} kernels that no VM uses ({{.size}}): {{.versions}}."
+
+[deleted_full_sets]
+one = "deleted the full set of modules of {{.count}} kernel"
+other = "deleted the full sets of modules of {{.count}} kernels"
 
 [gc_backend_skipped]
 description = "backend is a backend a VM's state names, which couldn't list its images"

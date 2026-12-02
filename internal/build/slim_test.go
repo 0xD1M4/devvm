@@ -445,6 +445,34 @@ func TestSlimSnapshotPins(t *testing.T) {
 	}
 }
 
+// devvm rebuild on the slim layout deletes what it leaves stale children
+// first: a build that didn't finish, as a refused slim layer's is, before
+// the old base it may be built on.
+func TestSlimRebuildChildrenFirst(t *testing.T) {
+	st := newSlimTest(t)
+	if err := st.build(t); err != nil {
+		t.Fatal(err)
+	}
+	old, err := st.b.Key(image.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.f.ImageKeys = append(st.f.ImageKeys, "000000000000")
+	st.b.Force = true
+	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
+		t.Fatal(err)
+	}
+	var deleted []string
+	for _, c := range st.f.Calls() {
+		if c.Method == "DeleteImage" {
+			deleted = append(deleted, c.Args[0].(string))
+		}
+	}
+	if want := []string{"000000000000", old}; !slices.Equal(deleted, want) {
+		t.Errorf("deleted %q, want %q", deleted, want)
+	}
+}
+
 // What a slim base's build gives back is refused, and nothing of it kept,
 // when a file is missing, twice, another kind or over its cap; when a
 // disk has a header in its first 1024 bytes, another label, no room for its

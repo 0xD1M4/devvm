@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -807,6 +808,21 @@ type Image struct {
 	Building bool
 }
 
+// DeleteOrder orders images for deleting, an image before those it's
+// built on, for slices.SortStableFunc: unfinished builds first, as a
+// refused slim layer's build is one, then the longest chains. A slim
+// layer's disk is an overlay of its parent's on Linux, and its instance
+// boots its base's root, so its parent can't go before it.
+func DeleteOrder(a, b Image) int {
+	depth := func(i Image) int {
+		if i.Name == "" {
+			return math.MaxInt
+		}
+		return len(i.Chain)
+	}
+	return cmp.Compare(depth(b), depth(a))
+}
+
 // List returns the backend's images, with their records.
 func (b Images) List(ctx context.Context) ([]Image, error) {
 	keys, err := b.Backend.Images(ctx)
@@ -910,6 +926,9 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 	}
 	if imgs, err = Images(b).List(ctx); err != nil {
 		return err
+	}
+	if b.ImageLayout() == state.SlimLayout {
+		slices.SortStableFunc(imgs, DeleteOrder)
 	}
 	for _, img := range imgs {
 		// One another devvm is building isn't left over.

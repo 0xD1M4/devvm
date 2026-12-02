@@ -1137,6 +1137,12 @@ func TestHost(t *testing.T) {
 	if out := s.ok("", "qemu-img", "info", "-U", "--output=json", filepath.Join(s.dir, "e", "disk")); out != `{"format":"qcow2","backing-filename":"/l/img/disk"}`+"\n" {
 		t.Errorf("an overlay's info %q", out)
 	}
+	// One that isn't an instance's disk names it in its own bytes, which a
+	// copy keeps.
+	s.ok("", "qemu-img", "create", "-q", "-f", "qcow2", "-b", "/l/images/root.erofs", "-F", "raw", filepath.Join(s.dir, "f", "disk.qcow2"))
+	if out := s.ok("", "qemu-img", "info", "-U", "--output=json", filepath.Join(s.dir, "f", "disk.qcow2")); out != `{"format":"qcow2","backing-filename":"/l/images/root.erofs"}`+"\n" {
+		t.Errorf("a datadisk overlay's info %q", out)
+	}
 	s.env["STUB_SW_VERS"] = "15.0"
 	s.env["STUB_UNAME_S"] = "Linux"
 	if s.ok("", "sw_vers", "-productVersion") != "15.0\n" || s.ok("", "uname", "-s") != "Linux\n" {

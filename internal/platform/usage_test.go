@@ -32,4 +32,11 @@ func TestDiskUsage(t *testing.T) {
 	if _, err := DiskUsage(filepath.Join(dir, "nope")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a missing path: err = %v, want fs.ErrNotExist", err)
 	}
+	// Du is the same, and 0 for a missing path.
+	if got := Du(dir); got != two {
+		t.Errorf("Du = %d, want %d", got, two)
+	}
+	if got := Du(filepath.Join(dir, "nope")); got != 0 {
+		t.Errorf("Du of a missing path = %d", got)
+	}
 }

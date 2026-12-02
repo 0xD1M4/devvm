@@ -85,8 +85,7 @@ func (l *housekeeping) limaEntries(c limaCache, keep recorded) ([]backend.CacheE
 	for _, e := range entries {
 		p := filepath.Join(dir, e.Name())
 		if url, ok := c.devvmEntry(p, keep, tmpl); ok {
-			n, _ := platform.DiskUsage(p)
-			out = append(out, backend.CacheEntry{What: "Ubuntu's cloud image " + ubuntu.ReleaseDate(url), Path: p, Size: n})
+			out = append(out, backend.CacheEntry{What: "Ubuntu's cloud image " + ubuntu.ReleaseDate(url), Path: p, Size: platform.Du(p)})
 		}
 	}
 	return out, nil
@@ -150,9 +149,8 @@ func (l limaCache) ownImages(kept map[string]bool) ([]backend.CacheEntry, error)
 	for _, e := range entries {
 		p := filepath.Join(l.dirs.UbuntuImages(), e.Name())
 		if l.ownEntry(p, kept) {
-			n, _ := platform.DiskUsage(p)
 			sum, _, _ := strings.Cut(e.Name(), ".")
-			out = append(out, backend.CacheEntry{What: "devvm's copy of Ubuntu's cloud image " + sum[:12], Path: p, Size: n})
+			out = append(out, backend.CacheEntry{What: "devvm's copy of Ubuntu's cloud image " + sum[:12], Path: p, Size: platform.Du(p)})
 		}
 	}
 	return out, nil

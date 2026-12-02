@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/state"
 )
@@ -108,5 +109,44 @@ func TestDelete(t *testing.T) {
 	b.From = "node:24"
 	if err := (Images{b}).Delete(ctx, []string{"base"}); msg.IDOf(err) != "no_image_named_from" {
 		t.Errorf("another base's: %v, want no_image_named_from", err)
+	}
+}
+
+// On the slim layout, Delete deletes an image before the one it's built
+// on, whatever order they're given in, an unfinished build first, as a
+// slim layer's disk is an overlay of its parent's on Linux; DeleteOrder is
+// that order. A legacy one deletes them in the order given, as it did.
+func TestDeleteChildrenFirst(t *testing.T) {
+	for _, layout := range []state.ImageLayout{state.LegacyLayout, state.SlimLayout} {
+		b, f := testEnv(t)
+		ctx := t.Context()
+		if err := (Builds{b}).Build(ctx, "foo"); err != nil {
+			t.Fatal(err)
+		}
+		base, _ := b.Key("base")
+		foo, _ := b.Key("foo")
+		f.ImageKeys = append(f.ImageKeys, "000000000000")
+		b.Layout = layout
+		if err := (Images{b}).Delete(ctx, []string{base, foo, "000000000000"}); err != nil {
+			t.Fatal(err)
+		}
+		var deleted []string
+		for _, c := range f.Calls() {
+			if c.Method == "DeleteImage" {
+				deleted = append(deleted, c.Args[0].(string))
+			}
+		}
+		want := []string{base, foo, "000000000000"}
+		if layout == state.SlimLayout {
+			want = []string{"000000000000", foo, base}
+		}
+		if !slices.Equal(deleted, want) {
+			t.Errorf("%s: deleted %q, want %q", layout, deleted, want)
+		}
+	}
+	base, foo := "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+	layer := Image{Name: "base+foo", Chain: image.Chain{{Name: "base", Key: base}, {Name: "base+foo", Key: foo}}}
+	if DeleteOrder(Image{}, layer) >= 0 || DeleteOrder(layer, Image{Name: "base", Chain: layer.Chain[:1]}) >= 0 {
+		t.Error("DeleteOrder: not children first")
 	}
 }

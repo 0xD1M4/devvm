@@ -164,7 +164,8 @@ func (e kernelUpdate) makeCurrent(ctx context.Context, builds build.Builds, read
 			return kernelRefusal{msg.KernelNotNewer(was.PackageVersion, at, now.PackageVersion)}
 		}
 	}
-	if err := state.WriteKernelPin(e.Dirs, state.KernelPin{Current: key, Snapshot: at, Made: time.Now().UTC().Truncate(time.Second)}); err != nil {
+	made := state.KernelPin{Current: key, Snapshot: at, Made: time.Now().UTC().Truncate(time.Second), Replaced: pin.Current}
+	if err := state.WriteKernelPin(e.Dirs, made); err != nil {
 		return err
 	}
 	e.Info(msg.KernelCurrent(kernel.Version(e.Dirs, key)))

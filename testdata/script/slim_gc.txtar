@@ -1,0 +1,108 @@
+# devvm gc and devvm space on a machine with a legacy VM and a slim one (a
+# test build's DEVVM_LAYOUT=slim). gc keeps a stale slim base while a
+# slim VM boots its root, and every kernel bundle a slim VM boots or
+# falls back to, the current one and the full set it uses, the kernel
+# check's record and the package set of each bundle it keeps; it deletes
+# a bundle no VM boots that's over an hour old, with its package set, and
+# the full set of one the VM falls back to that it doesn't use, and with
+# --orphans the slim disks no VM names, a delete that fails saying so. devvm space counts the
+# bundles and what gc frees of them, and the disks as leftovers. Once the
+# slim VM is gone, its old base goes too. The legacy VM stays throughout.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+slim_archive $WORK/archive
+mkdir $HOME/src/old $HOME/src/app
+
+# A legacy VM, then a slim one.
+cd $HOME/src/old
+exec devvm --network open
+vm_name OLD old
+env DEVVM_LAYOUT=slim
+cd $HOME/src/app
+exec devvm --network open
+vm_name APP app
+exec devvm stop
+exec sh -c 'sed -n "s/^  \"chain\": \"base=\([0-9a-f]*\)\",$/\1/p" "$1/vm.json" > "$WORK/oldbase"' sh $APP_dir
+exec sh -c 'sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$IMAGES/kernel.json" > "$WORK/cur"'
+exec sh -c 'test -s "$WORK/oldbase" && test -s "$WORK/cur"'
+
+# base built again: the old slim base is stale, and the slim VM boots its
+# root, so it stays (image_in_use).
+exec devvm rebuild base --force
+stderr '^devvm: image_in_use key=[0-9a-f]{12} vms=devvm-app-[0-9a-f]{14}$'
+exec sh -c 'test -f "$IMAGES/$(cat "$WORK/oldbase")/root.erofs"'
+
+# A bundle no VM boots, over an hour old, with the package set of its
+# build, beside the current one's; a slim disk no VM names; the kernel
+# check's record.
+exec sh -c 'cp -R "$IMAGES/kernels/$(cat "$WORK/cur")" "$IMAGES/kernels/999999999999" && touch -t 202001010000 "$IMAGES/kernels/999999999999"'
+# A bundle the VM falls back to, as its previous one, with a full set of
+# modules the VM doesn't use, both over an hour old.
+exec sh -c 'cp -R "$IMAGES/kernels/$(cat "$WORK/cur")" "$IMAGES/kernels/888888888888" && chmod u+w "$IMAGES/kernels/888888888888" && echo x > "$IMAGES/kernels/888888888888/modules-full.erofs" && touch -t 202001010000 "$IMAGES/kernels/888888888888" "$IMAGES/kernels/888888888888/modules-full.erofs"'
+json_set $APP_dir/vm.json kernel.previous.bundle=888888888888
+json_set $XDG_DATA_HOME/devvm/packages/sets/aaaaaaaaaaaa.json recorded=2026-11-28T00:00:00Z packages:=[] kernel=999999999999
+exec sh -c 'printf "{\"recorded\": \"2026-11-28T00:00:00Z\", \"packages\": [], \"kernel\": \"%s\"}\n" "$(cat "$WORK/cur")" > "$XDG_DATA_HOME/devvm/packages/sets/bbbbbbbbbbbb.json"'
+mkdir $DEVVM_LIMA_HOME/_disks/devvm-build-01234567-root
+exec sh -c 'echo data > "$DEVVM_LIMA_HOME/_disks/devvm-build-01234567-root/datadisk"'
+cp $WORK/check.json $IMAGES/kernel-check.json
+
+# devvm space: the bundles and what gc frees of them, the disk a leftover.
+exec devvm space
+stdout '^kernels +3 +\S+ +remade +\S+ +- +-$'
+stdout '^leftover state +1 +\S+ +leftover +- +gc --orphans +-$'
+
+# gc: the old slim base stays, listed nowhere; the bundle no VM boots
+# goes, with its set; the current one stays, with its set, and so do
+# the pins and the check's record, the disk no VM names (without
+# --orphans) and both VMs.
+stub_reset
+exec devvm gc --force
+stdout '^gc_kernels count=1 size=\S+ versions=\S+ \(999999999999\)$'
+stdout '^gc_full_sets count=1 size=\S+ versions=\S+ \(888888888888\)$'
+stdout '^==> deleted_kernels count=1$'
+stdout '^==> deleted_full_sets count=1$'
+exists $IMAGES/kernels/888888888888/kernel
+! exists $IMAGES/kernels/888888888888/modules-full.erofs
+cp stdout $WORK/gc.out
+exec sh -c '! grep -q "^gc_image image=base key=$(cat "$WORK/oldbase")$" "$WORK/gc.out"'
+exec sh -c 'test -f "$IMAGES/$(cat "$WORK/oldbase")/root.erofs" && test -d "$IMAGES/kernels/$(cat "$WORK/cur")"'
+! exists $IMAGES/kernels/999999999999
+! exists $XDG_DATA_HOME/devvm/packages/sets/aaaaaaaaaaaa.json
+exists $XDG_DATA_HOME/devvm/packages/sets/bbbbbbbbbbbb.json
+exists $IMAGES/kernel.json
+exists $IMAGES/kernel-check.json
+exists $IMAGES/snapshot.json
+exists $DEVVM_LIMA_HOME/_disks/devvm-build-01234567-root
+stub_calls
+! stdout 'limactl (delete|disk delete).* devvm-(app|old)-'
+
+# gc --orphans: a disk delete that fails says so, and the disk stays;
+# then the disk no VM names goes, and the slim VM's own stay.
+exec touch $STUB_DIR/disk-delete-fails
+! exec devvm gc --orphans --force
+stderr 'slim_disks_unnamed_failed'
+rm $STUB_DIR/disk-delete-fails
+exists $DEVVM_LIMA_HOME/_disks/devvm-build-01234567-root
+stub_reset
+exec devvm gc --orphans --force
+stdout '^gc_unnamed_disks count=1 size=\S+$'
+stdout '^==> deleted_unnamed_disks count=1$'
+! exists $DEVVM_LIMA_HOME/_disks/devvm-build-01234567-root
+exec sh -c 'ls "$DEVVM_LIMA_HOME/_disks" | wc -l'
+stdout '^ *2$'
+
+# Once the slim VM is gone, its old base goes.
+exec devvm rm --force --no-export
+exec devvm gc --force
+cp stdout $WORK/gc.out
+exec sh -c 'grep -q "^==> deleted_image image=base key=$(cat "$WORK/oldbase")$" "$WORK/gc.out"'
+exec sh -c 'test ! -e "$IMAGES/$(cat "$WORK/oldbase")"'
+exec sh -c 'test -d "$IMAGES/kernels/$(cat "$WORK/cur")"'
+
+# The legacy VM is still there.
+cd $HOME/src/old
+exec devvm ls
+stdout '^devvm-old-[0-9a-f]{14} '
+
+-- check.json --
+{"newest": "7.0.0-45.45", "checked": "2026-11-28T00:00:00Z", "tried": "2026-11-28T00:00:00Z"}

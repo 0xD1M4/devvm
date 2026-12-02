@@ -158,6 +158,25 @@ func TestFakePresetErrors(t *testing.T) {
 	}
 }
 
+// Backing is BackingFiles, a copy, or its preset error.
+func TestFakeBacking(t *testing.T) {
+	f := New("fake", nil)
+	f.BackingFiles = []backend.Backing{{VM: "devvm-p-0123456789abcd", File: "/x/root.erofs"}}
+	got, err := f.Backing(t.Context())
+	if err != nil || !slices.Equal(got, f.BackingFiles) {
+		t.Fatalf("Backing: %v, %v", got, err)
+	}
+	got[0].File = "changed"
+	if f.BackingFiles[0].File != "/x/root.erofs" {
+		t.Error("Backing handed out its own slice")
+	}
+	boom := errors.New("boom")
+	f.Errs = map[string]error{"Backing": boom}
+	if _, err := f.Backing(t.Context()); !errors.Is(err, boom) {
+		t.Errorf("Backing: %v, want %v", err, boom)
+	}
+}
+
 // DeleteToolsLeft is recorded, returns ToolsLeft once, and returns its
 // preset error: the fake's builds leave no VM to delete.
 func TestFakeDeleteToolsLeft(t *testing.T) {

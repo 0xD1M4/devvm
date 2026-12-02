@@ -20,6 +20,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend/backendtest"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/state"
 )
 
@@ -84,6 +85,11 @@ type deb struct{ name, file string }
 func (d deb) sum() string { return sumOf(d.file) }
 
 func (d deb) entry() string { return d.entryAt("1.0-1ubuntu1") }
+
+// pkg is d as a set records it.
+func (d deb) pkg() state.Package {
+	return state.Package{Name: d.name, Version: "1.0-1ubuntu1", Arch: "arm64", SHA256: d.sum(), Size: int64(len(d.file)), Entry: d.entry()}
+}
 
 // entryAt is d's entry as version.
 func (d deb) entryAt(version string) string {
@@ -674,7 +680,7 @@ func TestStalePackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	images := Images{b}
-	s, err := images.Stale(ctx)
+	s, err := images.Stale(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +696,7 @@ func TestStalePackages(t *testing.T) {
 	if _, err := os.Stat(b.Dirs.PackageFile(shared.sum())); err != nil {
 		t.Errorf("the shared file: %v", err)
 	}
-	if s, err := images.Stale(ctx); err != nil || len(s.Sets)+len(s.Files) != 0 {
+	if s, err := images.Stale(ctx, nil); err != nil || len(s.Sets)+len(s.Files) != 0 {
 		t.Errorf("after: %+v, %v", s, err)
 	}
 	// A file gc planned to delete that a set has named since stays, and a
@@ -731,8 +737,105 @@ func TestStalePackages(t *testing.T) {
 	}
 	f.Errs = map[string]error{"Images": os.ErrPermission}
 	write(t, b.Dirs.PackageSet("0123456789ab"), `{"packages": []}`)
-	if s, err := images.Stale(ctx); err != nil || len(s.Sets) != 0 {
+	if s, err := images.Stale(ctx, nil); err != nil || len(s.Sets) != 0 {
 		t.Errorf("unlisted: %+v, %v", s, err)
+	}
+}
+
+// A kernel bundle's build's set stays, with the files it names, while its
+// bundle is on this machine and gc doesn't delete it; with the bundle gone,
+// or going, it goes. A base's set that no image has still goes.
+func TestStalePackagesKernels(t *testing.T) {
+	b, _ := testEnv(t)
+	ctx := t.Context()
+	const bundle, buildKey, baseKey = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"
+	kept, shared := deb{"linux-modules", "the kernel's modules"}, deb{"libc6", "libc's file"}
+	for k, set := range map[string]state.PackageSet{
+		buildKey: {Kernel: bundle, Packages: []state.Package{kept.pkg(), shared.pkg()}},
+		baseKey:  {Packages: []state.Package{shared.pkg()}},
+	} {
+		if err := state.WritePackageSet(b.Dirs, k, set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []deb{kept, shared} {
+		write(t, b.Dirs.PackageFile(d.sum()), d.file)
+	}
+	write(t, b.Dirs.KernelFile(bundle, paths.KernelRecordFile), "x")
+	images := Images{b}
+	// Planned with the bundle going, which gc then kept (current since, or
+	// a full set being built): the set and its files stay.
+	planned, err := images.Stale(ctx, []string{bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := images.DeletePackages(ctx, planned); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.ReadPackageSet(b.Dirs, buildKey); err != nil {
+		t.Errorf("the kept bundle's set went: %v", err)
+	}
+	if _, err := os.Stat(b.Dirs.PackageFile(kept.sum())); err != nil {
+		t.Errorf("the kept bundle's file went: %v", err)
+	}
+	if err := state.WritePackageSet(b.Dirs, baseKey, state.PackageSet{Packages: []state.Package{shared.pkg()}}); err != nil {
+		t.Fatal(err)
+	}
+	// In order: the last deletes the bundle.
+	for _, c := range []struct {
+		name      string
+		gone      []string
+		noBundle  bool
+		sets      []string
+		filesGone bool
+	}{
+		{"its bundle kept", nil, false, []string{baseKey}, false},
+		{"its bundle going", []string{bundle}, false, []string{buildKey, baseKey}, true},
+		{"its bundle gone", nil, true, []string{buildKey, baseKey}, true},
+	} {
+		name := c.name
+		if c.noBundle {
+			if err := os.RemoveAll(b.Dirs.Kernel(bundle)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := images.Stale(ctx, c.gone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(s.Sets)
+		want := slices.Sorted(slices.Values(c.sets))
+		if !slices.Equal(s.Sets, want) || (len(s.Files) == 2) != c.filesGone {
+			t.Errorf("%s: stale %+v, want sets %v and the kernel's files gone %v", name, s, want, c.filesGone)
+		}
+	}
+}
+
+// A package set that can't be read is stale when no image needs it, but
+// one that base's current key or an image the backend has needs fails gc's
+// plan rather than letting its files go.
+func TestStalePackagesUnreadable(t *testing.T) {
+	b, f := testEnv(t)
+	ctx := t.Context()
+	current, err := b.Key(image.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const old, held = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+	write(t, b.Dirs.PackageSet(old), "not a set")
+	s, err := Images{b}.Stale(ctx, nil)
+	if err != nil || !slices.Equal(s.Sets, []string{old}) {
+		t.Errorf("an unreadable set no image needs: %+v, %v", s, err)
+	}
+	for _, k := range []string{current, held} {
+		write(t, b.Dirs.PackageSet(k), "not a set")
+		f.ImageKeys = []string{held}
+		if s, err := (Images{b}).Stale(ctx, nil); err == nil {
+			t.Errorf("an unreadable set %s needs: %+v", k, s)
+		}
+		if err := os.Remove(b.Dirs.PackageSet(k)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

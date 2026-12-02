@@ -17,6 +17,10 @@ type KernelPin struct {
 	Current  string    `json:"current"`
 	Snapshot string    `json:"snapshot,omitempty"`
 	Made     time.Time `json:"made,omitzero"`
+	// Replaced is the bundle Current replaced when it was made current,
+	// which a start that read the pin before may still be moving to:
+	// devvm gc keeps it for a while after Made.
+	Replaced string `json:"replaced,omitempty"`
 }
 
 // bundleKey is a kernel bundle's key's shape (image.Bundle's Key).
@@ -47,5 +51,6 @@ func WriteKernelPin(d paths.Dirs, p KernelPin) error {
 // valid reports whether p's fields have their shapes: a key, which names
 // a folder, and a snapshot's time, or none.
 func (p KernelPin) valid() bool {
-	return bundleKey.MatchString(p.Current) && (p.Snapshot == "" || snapshotTime.MatchString(p.Snapshot))
+	return bundleKey.MatchString(p.Current) && (p.Snapshot == "" || snapshotTime.MatchString(p.Snapshot)) &&
+		(p.Replaced == "" || bundleKey.MatchString(p.Replaced))
 }

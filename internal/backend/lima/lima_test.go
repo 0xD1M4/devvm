@@ -60,8 +60,10 @@ type fakeRunner struct {
 	stdout map[string]string
 	exit   map[string]int
 	// labelled counts the commands Run was given with a step, which a
-	// phase's count numbers.
+	// phase's count numbers, and steps is each one's step, by its
+	// command line.
 	labelled int
+	steps    map[string]string
 }
 
 func (f *fakeRunner) record(cmd *exec.Cmd) error {
@@ -99,6 +101,10 @@ func (f *fakeRunner) Run(_ context.Context, step msg.M, cmd *exec.Cmd) error {
 	if step.ID() != "" {
 		f.mu.Lock()
 		f.labelled++
+		if f.steps == nil {
+			f.steps = map[string]string{}
+		}
+		f.steps[strings.Join(cmd.Args, " ")] = msg.NamesOf(step)
 		f.mu.Unlock()
 	}
 	return f.record(cmd)

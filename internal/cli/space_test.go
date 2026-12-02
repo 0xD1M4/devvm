@@ -117,6 +117,31 @@ func TestLeftoverFolders(t *testing.T) {
 	}
 }
 
+// What gc frees of a backend's images leaves out the stale slim images
+// it keeps, and the slim bases' roots and templates, which their images'
+// rows count, are summed for state to leave out.
+func TestSpaceSlim(t *testing.T) {
+	d := paths.Dirs{Data: t.TempDir()}
+	const kept, gone = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+	for _, f := range []string{d.SlimRoot(kept), d.SlimTemplate(kept)} {
+		if err := state.WriteFile(f, []byte(strings.Repeat("x", 9000))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := []vm.ListedImage{
+		{Listed: build.Listed{Image: build.Image{Key: kept}, Size: 100}, Backend: "lima"},
+		{Listed: build.Listed{Image: build.Image{Key: gone}, Size: 30}, Backend: "lima"},
+	}
+	e := spaceEnv{b: &build.Env{Dirs: d}, listed: &listed, slim: vm.SlimGC{Kept: []string{kept}}}
+	rows := e.keptBySlim([]spaceRow{{What: "images", Backend: "lima", GC: 130}, {What: "images", Backend: "other", GC: 7}})
+	if rows[0].GC != 30 || rows[1].GC != 7 {
+		t.Errorf("GC %d and %d, want 30 and 7", rows[0].GC, rows[1].GC)
+	}
+	if n := e.slimFiles(); n < 18000 {
+		t.Errorf("slimFiles = %d, want the root's and the template's", n)
+	}
+}
+
 // The table: rows, a total, and the caches apart; what a row lacks is -.
 func TestWriteSpace(t *testing.T) {
 	r := spaceReport{

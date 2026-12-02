@@ -256,6 +256,12 @@ func (f forgetful) Forget(_ context.Context, vm vmname.VM) error {
 	return nil
 }
 
+// Unnamed is none.
+func (f forgetful) Unnamed(context.Context) ([]backend.Unnamed, error) { return nil, nil }
+
+// ForgetUnnamed deletes nothing.
+func (f forgetful) ForgetUnnamed(context.Context, []string) (int, error) { return 0, nil }
+
 // As finds a registry's backend's optional role behind its guard, which
 // a type assertion doesn't.
 func TestAs(t *testing.T) {

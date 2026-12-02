@@ -232,7 +232,7 @@ func TestSlimDeleteZeroesFirst(t *testing.T) {
 	stubs.Touch(t, "disk-delete-fails")
 	stubs.Reset(t)
 	err := l.Delete(ctx, slimVMName)
-	if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.Names() != "slim_disks_failed vm="+slimVMName.String() {
+	if le, ok := errors.AsType[*backend.LoggedError](err); !ok || le.Msg.Names() != "slim_disks_delete_failed vm="+slimVMName.String() {
 		t.Errorf("got %v", err)
 	}
 	if got := stubCalls(t, stubs); len(got) < 2 || got[0] != "limactl stop "+slimVMName.String() || got[1] != "limactl delete -f "+slimVMName.String() {
@@ -670,18 +670,22 @@ func TestSlimZeroesCopiesFirst(t *testing.T) {
 			}
 		}
 	}
-	if err := (slimDisks{l}).drop(t.Context(), slimVMName, names); err != nil {
+	if err := (slimDisks{l}).dropOf(t.Context(), slimVMName, names); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(heads, []bool{true, true}) {
 		t.Errorf("zeroed before the delete: %v", heads)
+	}
+	// Its status line says it deletes them.
+	if got := f.steps["limactl disk delete --tty=false --force "+strings.Join(names, " ")]; got != "slim_disks_deleting vm="+slimVMName.String() {
+		t.Errorf("the delete's status line: %q, of %v", got, f.steps)
 	}
 	// Linux's copies are overlays whose headers devvm wrote: left.
 	l, f, _ = testLima(t, "linux")
 	for _, n := range names {
 		writeTestFile(t, slimDisks{l}.file(n), string(qcow2Head()))
 	}
-	if err := (slimDisks{l}).drop(t.Context(), slimVMName, names); err != nil {
+	if err := (slimDisks{l}).dropOf(t.Context(), slimVMName, names); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(slimDisks{l}.file(names[0])); !bytes.Equal(b, qcow2Head()) || len(f.lines()) != 1 {

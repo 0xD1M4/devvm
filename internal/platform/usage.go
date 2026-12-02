@@ -31,3 +31,13 @@ func DiskUsage(path string) (int64, error) {
 	})
 	return n, err
 }
+
+// Du is DiskUsage for a count that shows or sums what's there: 0 for a
+// path that's gone or can't be read.
+func Du(path string) int64 {
+	n, err := DiskUsage(path)
+	if err != nil {
+		return 0
+	}
+	return n
+}

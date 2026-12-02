@@ -307,7 +307,11 @@ func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k back
 	if err := backend.CheckDiskSource(s.sources[0]); err != nil {
 		return msg.SlimDiskSourceRefused(s.sources[0], vm, err.Error()).Because(err)
 	}
-	if d.OS == "darwin" && !sameVolume(s.sources[0], d.Dirs.Lima) {
+	same := d.SameVolume
+	if same == nil {
+		same = sameVolume
+	}
+	if d.OS == "darwin" && !same(s.sources[0], d.Dirs.Lima) {
 		d.Warn(msg.SlimDisksCopied(d.Dirs.Lima, d.Dirs.Images(), vm))
 	}
 	// The kernel bundle's files: one that's damaged is built again by
@@ -329,7 +333,7 @@ func (d slimDisks) remake(ctx context.Context, in instance, stopped bool, k back
 	if err := d.placeKernel(vm, s); err != nil {
 		return err
 	}
-	if err := d.drop(ctx, vm, s.names); err != nil {
+	if err := d.drop(ctx, msg.SlimDisks(vm), msg.SlimDisksFailed(vm), s.names); err != nil {
 		return err
 	}
 	for i, name := range s.names {
@@ -449,12 +453,12 @@ func openWritable(path string) (*safefile.File, error) {
 	return safefile.Open(path, safefile.Opts{Write: true})
 }
 
-// drop deletes a VM's slim disks, names, in one limactl disk delete,
-// which --force makes delete a disk a VM's config names or a stale lock
-// holds (a start that was killed), each one's first bytes zeroed first on
-// macOS, where Lima parses it as it deletes it: nothing for none. A
-// missing one is skipped.
-func (d slimDisks) drop(ctx context.Context, vm vmname.VM, names []string) error {
+// drop deletes slim disks, names, in one limactl disk delete, under step's
+// status line, failing with failed: --force makes it delete a disk a
+// VM's config names or a stale lock holds (a start that was killed), each
+// one's first bytes zeroed first on macOS, where Lima parses it as it
+// deletes it. Nothing for none. A missing one is skipped.
+func (d slimDisks) drop(ctx context.Context, step, failed msg.M, names []string) error {
 	if len(names) == 0 {
 		return nil
 	}
@@ -462,10 +466,16 @@ func (d slimDisks) drop(ctx context.Context, vm vmname.VM, names []string) error
 		return err
 	}
 	args := slices.Concat([]string{"disk", "delete", "--tty=false", "--force"}, names)
-	if err := d.Runner.Run(ctx, msg.SlimDisks(vm), d.limactl(ctx, args...)); err != nil {
-		return backend.Logged(msg.SlimDisksFailed(vm))
+	if err := d.Runner.Run(ctx, step, d.limactl(ctx, args...)); err != nil {
+		return backend.Logged(failed)
 	}
 	return nil
+}
+
+// dropOf deletes vm's slim disks, names (drop), saying so: a VM's or a
+// build VM's that's deleted, or whose disks go.
+func (d slimDisks) dropOf(ctx context.Context, vm vmname.VM, names []string) error {
+	return d.drop(ctx, msg.SlimDisksDeleting(vm), msg.SlimDisksDeleteFailed(vm), names)
 }
 
 // zeroHeads writes zeros over the first bytes of each of the disks names,
@@ -602,5 +612,5 @@ func (l *housekeeping) Forget(ctx context.Context, vm vmname.VM) error {
 		}
 		mine = slices.DeleteFunc(mine, func(n string) bool { return slices.Contains(slimNamed(in), n) })
 	}
-	return slimDisks{l.Lima}.drop(ctx, vm, mine)
+	return slimDisks{l.Lima}.dropOf(ctx, vm, mine)
 }

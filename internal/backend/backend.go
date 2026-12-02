@@ -198,6 +198,16 @@ type Housekeeping interface {
 	// DeleteCache deletes entries DevvmCache listed, each checked again
 	// first: one that isn't devvm's any more stays.
 	DeleteCache(ctx context.Context, entries []CacheEntry) error
+	// Backing lists the files outside the backend's own folders that its
+	// instances, images' and VMs', read while they run or at their next
+	// start: a slim base's root, which every slim VM and image on it
+	// boots, the kernel bundle its config's kernel came from, and where
+	// its disks are overlays (Lima on Linux) every disk's backing file.
+	// devvm gc keeps every slim base whose root is one and every kernel
+	// bundle one is in; an image whose disk is one stays as the backend
+	// refuses to delete it. It changes nothing; none for a backend whose
+	// instances read no such file.
+	Backing(ctx context.Context) ([]Backing, error)
 }
 
 // Run is how a VM runs now, as its backend says (Machines.Running).

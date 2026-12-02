@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/backendtest"
@@ -19,6 +20,7 @@ import (
 	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
+	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/ubuntu"
 )
@@ -86,7 +88,8 @@ func TestKernelBuild(t *testing.T) {
 	if _, err := os.Stat(st.b.Dirs.KernelFile(key, paths.KernelFullFile)); err == nil {
 		t.Error("kept a full set nobody asked for")
 	}
-	if set, err := state.ReadPackageSet(st.b.Dirs, spec.Key); err != nil || len(set.Packages) == 0 {
+	// Its packages, recorded as the bundle's, which gc keeps them with.
+	if set, err := state.ReadPackageSet(st.b.Dirs, spec.Key); err != nil || len(set.Packages) == 0 || set.Kernel != key {
 		t.Errorf("its packages: %+v, %v", set, err)
 	}
 	if _, err := state.ReadImage(st.b.Dirs, spec.Key); err == nil {
@@ -554,4 +557,104 @@ func TestKernelBuildRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// DeleteKernels deletes the bundles and full sets gc found unused, with
+// a whole bundle's lock file, but never the current bundle, read again
+// under its lock, the one it replaced in the last hour, one made in the
+// last hour, nor one whose own lock another devvm holds.
+func TestDeleteKernels(t *testing.T) {
+	b, _ := testEnv(t)
+	const cur, old, held, full, replaced, young, unlocked = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd", "eeeeeeeeeeee", "ffffffffffff", "abababababab"
+	then := time.Now().Add(-2 * time.Hour)
+	for _, k := range []string{cur, old, held, full, replaced, young, unlocked} {
+		write(t, b.Dirs.KernelFile(k, paths.KernelRecordFile), "x")
+		write(t, b.Dirs.KernelFile(k, paths.KernelFullFile), "x")
+		if k != young {
+			for _, p := range []string{b.Dirs.Kernel(k), b.Dirs.KernelFile(k, paths.KernelFullFile)} {
+				if err := os.Chtimes(p, then, then); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	// replaced was current until a moment ago.
+	if err := state.WriteKernelPin(b.Dirs, state.KernelPin{Current: cur, Made: time.Now(), Replaced: replaced}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := state.ImageLock(b.Dirs, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := platform.LockFile(t.Context(), lock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	oldLock, _ := state.ImageLock(b.Dirs, old)
+	write(t, oldLock, "")
+	// unlocked's lock file was never made: its bundle goes all the same.
+	bundles, fullSets, err := Images{b}.DeleteKernels(t.Context(), kernel.Unused{Bundles: []string{cur, old, held, replaced, young, unlocked}, FullSets: []string{full, cur}})
+	if err != nil || bundles != 2 || fullSets != 1 {
+		t.Fatalf("DeleteKernels = %d, %d, %v", bundles, fullSets, err)
+	}
+	switch {
+	case !kernel.Gone(b.Dirs, old) || exists(oldLock) || !kernel.Gone(b.Dirs, unlocked):
+		t.Error("an unused bundle, or its lock file, stayed")
+	case kernel.Gone(b.Dirs, cur) || !kernel.HasFullSet(b.Dirs, cur):
+		t.Error("the current bundle, or its full set, went")
+	case kernel.Gone(b.Dirs, held):
+		t.Error("a bundle whose lock is held went")
+	case kernel.Gone(b.Dirs, replaced) || kernel.Gone(b.Dirs, young):
+		t.Error("the bundle the current one just replaced, or one made in the last hour, went")
+	case kernel.HasFullSet(b.Dirs, full) || kernel.Gone(b.Dirs, full):
+		t.Error("the full set stayed, or its bundle went")
+	}
+}
+
+// DeleteKernels deletes nothing when it can't read the pin under its
+// lock, as it can't tell which bundle is current; and a bundle or full
+// set it can't delete stops it there, saying how many it deleted.
+func TestDeleteKernelsFails(t *testing.T) {
+	b, _ := testEnv(t)
+	const cur, old, other = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"
+	then := time.Now().Add(-2 * time.Hour)
+	for _, k := range []string{cur, old, other} {
+		write(t, b.Dirs.KernelFile(k, paths.KernelRecordFile), "x")
+		write(t, b.Dirs.KernelFile(k, paths.KernelFullFile), "x")
+		for _, p := range []string{b.Dirs.Kernel(k), b.Dirs.KernelFile(k, paths.KernelFullFile)} {
+			if err := os.Chtimes(p, then, then); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(t, b.Dirs.KernelPin(), "not a pin")
+	u := kernel.Unused{Bundles: []string{old}, FullSets: []string{other}}
+	if n, m, err := (Images{b}).DeleteKernels(t.Context(), u); err == nil || n+m != 0 || kernel.Gone(b.Dirs, old) || !kernel.HasFullSet(b.Dirs, other) {
+		t.Errorf("a pin it can't read: %d, %d, %v", n, m, err)
+	}
+	if err := state.WriteKernelPin(b.Dirs, state.KernelPin{Current: cur, Made: then}); err != nil {
+		t.Fatal(err)
+	}
+	// other's folder read-only: its full set can't go, after old went.
+	if err := os.Chmod(b.Dirs.Kernel(other), 0o500); err != nil { //nolint:gosec // G302: a folder, read-only to its owner
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(b.Dirs.Kernel(other), 0o700) }) //nolint:gosec // G302: a folder, writable again for its cleanup
+	if n, m, err := (Images{b}).DeleteKernels(t.Context(), u); err == nil || n != 1 || m != 0 || !kernel.HasFullSet(b.Dirs, other) {
+		t.Errorf("a full set it can't delete: %d, %d, %v", n, m, err)
+	}
+	// The kernels' folder read-only: no bundle can go.
+	if err := os.Chmod(b.Dirs.Kernels(), 0o500); err != nil { //nolint:gosec // G302: a folder, read-only to its owner
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(b.Dirs.Kernels(), 0o700) }) //nolint:gosec // G302: a folder, writable again for its cleanup
+	if n, m, err := (Images{b}).DeleteKernels(t.Context(), kernel.Unused{Bundles: []string{other}}); err == nil || n+m != 0 || kernel.Gone(b.Dirs, other) {
+		t.Errorf("a bundle it can't delete: %d, %d, %v", n, m, err)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }

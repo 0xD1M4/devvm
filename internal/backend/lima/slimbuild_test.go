@@ -382,8 +382,9 @@ func TestSlimLayerOverlays(t *testing.T) {
 	if got := stubCalls(t, stubs); !slices.Contains(got, "qemu-img create -q -f qcow2 -b "+l.disk(inst)+" -F qcow2 "+l.disk(slimVMName)) {
 		t.Errorf("no qcow2 overlay: %q", got)
 	}
+	// The layer's image and the VM boot the base's root, as on macOS.
 	err := l.DeleteImage(ctx, slimKey)
-	if got := msg.NamesOf(err); got != "image_in_use key="+slimKey+" vms="+inst.String() {
+	if got := msg.NamesOf(err); got != "image_in_use key="+slimKey+" vms="+inst.String()+" "+slimVMName.String() {
 		t.Errorf("the base under a layer: %q", got)
 	}
 	stubs.Write(t, "backing-"+inst.String(), "/etc/shadow")

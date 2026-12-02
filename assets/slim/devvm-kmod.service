@@ -1,7 +1,8 @@
 # DKMS's modules for a new kernel or module set (/usr/lib/devvm/devvm-kmod), only on a VM with DKMS
 # and only at a boot whose modules folder the shim made new. It runs before Lima's boot.sh, so the
 # VM is ready once they're built, and a unit that needs a DKMS module at boot is ordered after it.
-# devvm-kmod gives its work 230 s, and the 4 minutes here are a backstop, well inside Lima's 10.
+# devvm-kmod gives the build 230 s, and starts the older kernels' headers' purge only by 170 s
+# in, so it has over a minute of the 4 minutes here, a backstop well inside Lima's 10.
 [Unit]
 Description=DKMS modules for this VM's kernel
 After=devvm-init.service network.target systemd-networkd.service systemd-resolved.service

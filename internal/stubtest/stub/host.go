@@ -174,30 +174,42 @@ func editor(c *call) int {
 // says the disk's format, as JSON: raw for a file that's there without
 // qcow2's magic (a slim base's disk, which the limactl stub copies),
 // else qcow2, backed by the file named in $STUB_DIR/backing-<instance>
-// (the disk's folder's name), if any; create makes the file, qcow2's
-// magic alone, and when it names a backing file (-b) that's in an
-// instance's folder, records it as that instance's, as qemu-img's header
-// would.
+// (the disk's folder's name), if any, else by the one its own bytes name
+// after the magic; create makes the file, qcow2's magic and the backing
+// file it names (-b), as qemu-img's header would, so a copy the limactl
+// stub imports keeps it, and when that file is an instance's disk,
+// records the backing file as that instance's too.
 func qemuImg(c *call) int {
 	c.log()
 	switch c.arg(0) {
 	case "info":
-		format := "qcow2"
-		if b, err := readFile(c.last()); err == nil && !strings.HasPrefix(string(b), qcow2Magic) {
-			format = "raw"
+		format, backing := "qcow2", ""
+		if b, err := readFile(c.last()); err == nil {
+			if after, ok := strings.CutPrefix(string(b), qcow2Magic); ok {
+				backing = after
+			} else {
+				format = "raw"
+			}
+		}
+		if b, ok := c.text("backing-" + filepath.Base(filepath.Dir(c.last()))); ok {
+			backing = b
 		}
 		info := `{"format":"` + format + `"}`
-		if b, ok := c.text("backing-" + filepath.Base(filepath.Dir(c.last()))); ok {
-			info = `{"format":"` + format + `","backing-filename":"` + b + `"}`
+		if backing != "" {
+			info = `{"format":"` + format + `","backing-filename":"` + backing + `"}`
 		}
 		c.print(info + "\n")
 	case "create":
-		if i := slices.Index(c.args, "-b"); i >= 0 && i+1 < len(c.args) && filepath.Base(c.last()) == "disk" {
-			if err := c.put("backing-"+filepath.Base(filepath.Dir(c.last())), []byte(c.args[i+1])); err != nil {
+		var backing string
+		if i := slices.Index(c.args, "-b"); i >= 0 && i+1 < len(c.args) {
+			backing = c.args[i+1]
+		}
+		if backing != "" && filepath.Base(c.last()) == "disk" {
+			if err := c.put("backing-"+filepath.Base(filepath.Dir(c.last())), []byte(backing)); err != nil {
 				return c.status(err)
 			}
 		}
-		return c.status(writeFile(c.last(), []byte(qcow2Magic)))
+		return c.status(writeFile(c.last(), []byte(qcow2Magic+backing)))
 	}
 	return 0
 }

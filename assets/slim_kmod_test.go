@@ -144,6 +144,44 @@ func TestDevvmKmodFailures(t *testing.T) {
 	}
 }
 
+// After a move, devvm-kmod purges the headers of kernels older than the
+// VM's own that the shim no longer keeps a modules folder for, both of
+// each kernel's packages in one dpkg --purge; the previous kernel's stay,
+// and so do a newer kernel's, a meta package and one only configured.
+// With no record of the kernels kept, or no DKMS modules, it purges
+// nothing, and a purge that fails doesn't stop the boot.
+func TestDevvmKmodPrunes(t *testing.T) {
+	headers := "linux-headers-7.0.0-42 ii \nlinux-headers-7.0.0-42-generic ii \nlinux-headers-7.0.0-43 ii \nlinux-headers-7.0.0-43-generic ii \n" +
+		"linux-headers-7.0.0-44 ii \nlinux-headers-7.0.0-44-generic ii \nlinux-headers-7.0.0-45-generic ii \nlinux-headers-7.0.0-41 rc \nlinux-headers-generic ii \n"
+	for _, c := range []struct {
+		name   string
+		change func(h *slimHarness)
+		purged string
+	}{
+		{"a move", func(*slimHarness) {}, "--purge linux-headers-7.0.0-42 linux-headers-7.0.0-42-generic"},
+		{"no record of what's kept", func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.root, "var/lib/devvm/kmod-kept"))) }, ""},
+		{"no DKMS modules", func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.dir, "dkms.status"))) }, ""},
+		{"a purge that fails", func(h *slimHarness) { h.put(t, "../purge.rc", "1") }, "--purge linux-headers-7.0.0-42 linux-headers-7.0.0-42-generic"},
+	} {
+		h := kmodHarness(t)
+		h.put(t, "usr/src/linux-headers-"+modsRelease+"/Makefile", "")
+		h.put(t, "var/lib/devvm/kmod-kept", modsRelease+"\n7.0.0-43-generic\n")
+		h.put(t, "../headers", headers)
+		h.fake(t, "dpkg-query", `case "$*" in *'${Package}'*) /bin/cat "$T/headers" ;; *) [ -f "$T/headers.installed" ] && echo "install ok installed" ;; esac`)
+		h.fake(t, "dpkg", `case $1 in
+--compare-versions) [ "${2##*-}" -lt "${4##*-}" ] ;;
+--purge) echo "$@" > "$T/purged"; [ ! -f "$T/purge.rc" ] || exit "$(/bin/cat "$T/purge.rc")" ;;
+*) echo arm64 ;;
+esac`)
+		c.change(h)
+		out, ok := h.run(t, slimBash(t), "devvm-kmod")
+		purged, _ := os.ReadFile(filepath.Join(h.dir, "purged"))
+		if !ok || strings.TrimSpace(string(purged)) != c.purged {
+			t.Errorf("%s: ok %v, purged %q, want %q:\n%s", c.name, ok, purged, c.purged, out)
+		}
+	}
+}
+
 // fileExists reports whether path names anything, a dangling link included.
 func fileExists(path string) bool {
 	_, err := os.Lstat(path)
