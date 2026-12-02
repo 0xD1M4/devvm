@@ -165,9 +165,19 @@ func TestSlimBundleDownloads(t *testing.T) {
 		"neither, the archive last": {
 			"Err:1 " + live + "linux-image-generic arm64 7.0.0-44.44", "100", 75, "Ubuntu's archive didn't give the kernel's packages", "",
 		},
-		"neither, apt.sh's mirror list last": {
-			"Err:1 mirror+file:/var/cache/devvm/packages/mirrors-1 resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44", "100", 75,
-			"Ubuntu's archive didn't give the kernel's packages", "",
+		// The mirror method itself failed, on this machine: no server was tried.
+		"apt.sh's mirror list failed": {
+			"Err:1 mirror+file:/var/cache/devvm/packages/mirrors-1 resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44", "100", 1,
+			"apt didn't download the kernel's packages", "Ubuntu's archive didn't",
+		},
+		// The snapshot by another scheme, as a redirect gives it, is still the snapshot.
+		"the snapshot's, by another scheme": {
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nGet:1 http" + strings.TrimPrefix(url, "https") + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44 [2482 B]",
+			"0", 0, "devvm: linux-image-generic 7.0.0-44.44 came from Ubuntu's snapshot service", "",
+		},
+		"neither, the snapshot last by another scheme": {
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 http" + strings.TrimPrefix(url, "https") + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44",
+			"100", 76, "Ubuntu's snapshot service didn't give the kernel's packages", "Ubuntu's archive didn't",
 		},
 		"no source tried": {
 			"E: Unable to locate package linux-image-generic", "100", 1, "apt didn't download the kernel's packages", "snapshot service",

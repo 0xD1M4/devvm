@@ -182,24 +182,28 @@ enter() {
 # before it) where it has the file, else from the snapshot service, naming each package the snapshot
 # gave. When apt gets one from neither, the source it tried last says which failed: the snapshot
 # service (76, as sources), or Ubuntu's archive or the mirror (75, as apt.sh's); a failure that
-# reached no source, such as a package no list has, fails as the script.
+# reached no source, such as a package no list has, or the mirror method's own failure on this
+# machine (an Err: line naming apt.sh's mirror+file: list), fails as the script. The snapshot is
+# matched by its address without the scheme, so a redirect to https still counts as the snapshot.
 download() {
   local w=$1 snap
   shift
   snap=$(sed -n 's/^URIs: *//p' "$V/etc/apt/sources.list.d/$snapsrc" 2>/dev/null || true)
-  snap=${snap%/}
+  snap=${snap%/} snap=${snap#*://}
   if ! (cd "$w/debs" && apt-get download "$@") 2>&1 | tee "$w/download.log"; then
-    if [[ -n $snap ]] && awk -v u="$snap" '$1 ~ /^Err:/ && $2 == u { f = 1 } END { exit !f }' "$w/download.log"; then
+    if [[ -n $snap ]] && awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) }
+      $1 ~ /^Err:/ && s == u { f = 1 } END { exit !f }' "$w/download.log"; then
       echo "devvm: Ubuntu's snapshot service didn't give the kernel's packages (above)" >&2
       exit 76
     fi
-    if awk -v u="$snap" '$1 ~ /^Err:/ && $2 != u && $2 ~ /^(https?|mirror\+(file|https?)):/ { f = 1 } END { exit !f }' "$w/download.log"; then
+    if awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) }
+      $1 ~ /^Err:/ && s != u && $2 ~ /^(https?|mirror\+https?):/ { f = 1 } END { exit !f }' "$w/download.log"; then
       echo "devvm: Ubuntu's archive didn't give the kernel's packages (above)" >&2
       exit 75
     fi
     die "apt didn't download the kernel's packages (above)"
   fi
-  [[ -z $snap ]] || awk -v u="$snap" '$1 ~ /^Get:/ && $2 == u && NF >= 7 {
+  [[ -z $snap ]] || awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) } $1 ~ /^Get:/ && s == u && NF >= 7 {
     print "devvm: " $5 " " $7 " came from Ubuntu'"'"'s snapshot service, as Ubuntu'"'"'s archive didn'"'"'t give it" }' "$w/download.log" >&2
 }
 
