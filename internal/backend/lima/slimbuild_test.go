@@ -248,6 +248,9 @@ func TestSlimLayerHead(t *testing.T) {
 	// there leaves no disk that no instance names, and a second try
 	// empties its config.
 	inst, names = slimLayerVM(t, l, stubs)
+	// Lima pinned the build VM's host key, which its clones mustn't get.
+	pin := filepath.Join(l.Dirs.LimaVM(inst), knownHosts)
+	writeTestFile(t, pin, "[127.0.0.1]:60022 ssh-ed25519 AAAA\n")
 	l.Runner = &stubRecorder{fail: "edit"}
 	if err := (slimBuilds{l}).sealed(t.Context(), inst, "base+foo"); err == nil {
 		t.Error("a failed edit passed")
@@ -256,6 +259,9 @@ func TestSlimLayerHead(t *testing.T) {
 		if _, err := os.Lstat(slimDisks{l}.dir(n)); err == nil {
 			t.Errorf("%s is still there after a failed edit", n)
 		}
+	}
+	if _, err := os.Lstat(pin); err == nil {
+		t.Error("the image keeps Lima's pin of its build VM's host key")
 	}
 	l.Runner = stubtest.ExecRunner{}
 	if err := (slimBuilds{l}).sealed(t.Context(), inst, "base+foo"); err != nil {

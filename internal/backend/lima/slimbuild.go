@@ -2,7 +2,11 @@ package lima
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
@@ -21,6 +25,10 @@ import (
 // instance names none; on macOS the layer's disk, which every VM made
 // from it starts from, must have a zero head, as Lima parses a main disk
 // at every start. A tool's build VM is deleted with its disks (delete).
+
+// knownHosts is the file in a Lima instance's folder in which Lima pins
+// its guest's ssh host key.
+const knownHosts = "ssh.known_hosts"
 
 // slimBuilds is what Lima does with slim build VMs, on the Lima it's part
 // of: a type of its own, as slimDisks is.
@@ -64,8 +72,9 @@ func (b slimBuilds) layerSteps(spec backend.ImageSpec) int {
 // sealed ends a slim layer's build, its VM inst stopped and sealed: on
 // macOS, its disk's first bytes must be zero, or the image is refused
 // (slim_layer_refused), kept for inspection until the next build deletes
-// it; then its disks go, emptied from its config first, so the image
-// names none. Nothing for a legacy layer.
+// it; then Lima's pin of the build VM's host key goes, and its disks,
+// deleted before its config is emptied of them, so the image names none.
+// Nothing for a legacy layer.
 func (b slimBuilds) sealed(ctx context.Context, inst vmname.VM, image string) error {
 	in, err := b.inspect(ctx, inst)
 	if err != nil {
@@ -83,6 +92,12 @@ func (b slimBuilds) sealed(ctx context.Context, inst vmname.VM, image string) er
 		if err != nil {
 			return msg.SlimLayerRefused(image, inst, err.Error()).Because(err)
 		}
+	}
+	// Lima's pin of the build VM's host key, which every clone would copy
+	// and devvm-init makes anew in each, so Lima's hostagent would refuse
+	// it: each clone pins its own at its first start.
+	if err := os.Remove(filepath.Join(b.Dirs.LimaVM(inst), knownHosts)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	// Deleted first (drop zeroes their first bytes, and --force deletes
 	// disks a config names), so a run cut short between the two leaves no
