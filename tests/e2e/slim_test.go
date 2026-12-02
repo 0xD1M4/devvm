@@ -143,7 +143,7 @@ func imagesSlimLayer(s *S, slim []string) {
 	key := CaptureLine(built.Out, `^==> building_image image=`+layer+` key=([0-9a-f]*)$`)
 	defer func() {
 		if key != "" {
-			_, _ = s.Devvm(s.sb.work, "images", "rm", key)
+			_, _ = s.Devvm(s.sb.work, "images", "rm", "--force", key)
 		}
 	}()
 	s.Check("on macOS the layer's disk has its first 1024 bytes zero, and its image names no disk", func() error {

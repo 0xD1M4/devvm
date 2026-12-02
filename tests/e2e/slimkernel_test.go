@@ -150,7 +150,7 @@ func (sv kernelRun) layerKernel() {
 		// The refused build's VM stays, with no record, for the next build:
 		// gone here, its disks with the run's.
 		if key := CaptureLine(res.Out, `^==> building_image image=e2ezfs key=([0-9a-f]*)$`); key != "" {
-			defer func() { _, _ = s.Devvm(s.sb.work, "images", "rm", key) }()
+			defer func() { _, _ = s.Devvm(s.sb.work, "images", "rm", "--force", key) }()
 		}
 		if err == nil || !strings.Contains(res.Out, "layer_kernel_output") {
 			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 10))
