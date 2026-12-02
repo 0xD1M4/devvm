@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,8 +34,13 @@ type kernelRun struct{ *slimVMs }
 
 // kernelUpdates runs the section's kernel checks on its two VMs: vm in
 // dir, which gets DKMS modules, and big in bigDir, which has none. Each
-// VM ends on the base's own bundle, which is current again.
+// VM ends on the base's own bundle, which is current again. The pin they
+// started from is put back whatever they did, as the image cache, and
+// kernel.json with it, outlives a run: a check that failed before the
+// update back would otherwise leave the older snapshot's kernel current,
+// and the next run's checks would start from it.
 func (sv kernelRun) kernelUpdates(dir, vm, bigDir, big string) {
+	defer sv.keepPin()()
 	sv.layerKernel()
 	sv.dropLayers()
 	sv.dkmsMove(dir, vm, bigDir, big)
@@ -53,6 +59,26 @@ func (sv kernelRun) pin() kernelPin {
 	var p kernelPin
 	_ = json.Unmarshal([]byte(readText(filepath.Join(sv.s.Paths.Images, "kernel.json"))), &p)
 	return p
+}
+
+// keepPin reads kernel.json and returns what writes it back when it has
+// changed, noting that it did; nothing when there was none to read.
+func (sv kernelRun) keepPin() func() {
+	file := filepath.Join(sv.s.Paths.Images, "kernel.json")
+	saved, err := os.ReadFile(file)
+	if err != nil {
+		return func() {}
+	}
+	return func() {
+		if now, _ := os.ReadFile(file); bytes.Equal(now, saved) {
+			return
+		}
+		if err := os.WriteFile(file, saved, 0o600); err != nil {
+			sv.s.Note("slim: the kernel pin wasn't put back: " + err.Error())
+			return
+		}
+		sv.s.Note("slim: the kernel pin the checks started from was put back")
+	}
 }
 
 // bundleRelease is the kernel release the bundle with key boots.

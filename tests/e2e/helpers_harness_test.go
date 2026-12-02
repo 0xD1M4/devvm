@@ -466,3 +466,32 @@ func TestHarnessKeepProxyLogs(t *testing.T) {
 		t.Errorf("no logs, yet printed %q", none.String())
 	}
 }
+
+// The slim section's kernel checks put back the kernel pin they started
+// from, as a failed update back would leave an older snapshot's current
+// for the next run; with no pin, they write none.
+func TestHarnessKeepPin(t *testing.T) {
+	s := harnessS(t)
+	sv := kernelRun{&slimVMs{s: s}}
+	file := filepath.Join(s.Paths.Images, "kernel.json")
+	if err := os.MkdirAll(s.Paths.Images, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	none := sv.keepPin()
+	none()
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("with none to keep, a pin was written: %v", err)
+	}
+	const own = `{"current": "aaaaaaaaaaaa", "snapshot": "20261128T000000Z"}`
+	if err := os.WriteFile(file, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putBack := sv.keepPin()
+	if err := os.WriteFile(file, []byte(`{"current": "bbbbbbbbbbbb", "snapshot": "`+oldSnapshot+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putBack()
+	if got := readText(file); got != own {
+		t.Errorf("the pin is %s, not the one the checks started from", got)
+	}
+}
