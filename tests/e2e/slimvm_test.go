@@ -33,6 +33,9 @@ import (
 // leads devvm-init nowhere, its disk takes little of the host's at 100
 // GiB and 200 GiB, every device it presents has a driver, the kernel
 // features VMs use work, and a port it publishes reaches this machine. A
+// VM on the docker layer runs a container and passes Docker's check of
+// the kernel's config, a port its container publishes reaches this
+// machine, and bubblewrap runs beside it. A
 // VM whose disk's superblock is gone powers off at once, its disk as it
 // was, and the start names its console log. It notes the first boot, the
 // cold start and what making the disks again costs.
@@ -73,6 +76,7 @@ func slimSection(s *S) {
 	sv.coldStart(dir, vm)
 	sv.kernelChecks(vm)
 	sv.port(vm)
+	sv.docker()
 	sv.ownCopies(vm)
 	sv.plantedHeader(dir, vm)
 	sv.fifoHeader(dir, vm)
@@ -246,6 +250,90 @@ func (sv *slimVMs) port(vm string) {
 		}
 		return nil
 	})
+}
+
+// checkConfig is Docker's check-config.sh at the docker layer's engine's
+// tag, and its SHA-256.
+const (
+	checkConfigURL = "https://raw.githubusercontent.com/moby/moby/docker-v29.10.0/contrib/check-config.sh"
+	checkConfigSum = "07dd6666c6f1edb3c8f6e534aeb0926683967e4dca358c4e7df53582713f7f4d"
+)
+
+// docker: a slim VM on the docker layer, whose engine's data is on the
+// VM's own disk: Docker's check-config.sh finds every feature it needs
+// in the kernel's config, a real container runs, a port a container
+// publishes reaches this machine, and bubblewrap runs a sandbox.
+func (sv *slimVMs) docker() {
+	s := sv.s
+	var vm, dir string
+	s.Check("slim: a VM on the docker layer runs a container", func() error {
+		if sv.bundle == "" {
+			return errNo
+		}
+		var err error
+		if dir, err = s.NewProject("slim-docker"); err != nil {
+			return err
+		}
+		var res Res
+		vm, res, err = s.launch(Cmd{Args: []string{s.sb.devvm, "--network", "open", "--agents", "none", "--layers", "docker"}, Dir: dir, Stdin: "exit\n", Env: sv.env})
+		if err != nil {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		if r, err := s.InVM(vm, "findmnt -no FSTYPE /var/lib/docker && sudo docker run --rm "+curlImage+" --version"); err != nil ||
+			!Matches(r.Stdout, `^ext4$`) || !Matches(r.Stdout, `^curl 8\.`) {
+			return fmt.Errorf("%w: %s", err, lastLines(r.Out, 10))
+		}
+		return nil
+	}, Builds())
+	s.Check("slim: Docker's check-config.sh finds every feature it needs in the kernel's config", func() error {
+		if vm == "" {
+			return errNo
+		}
+		config := readText(filepath.Join(s.Paths.Images, "kernels", sv.bundle, "config"))
+		if config == "" {
+			return errors.New("no kernel config")
+		}
+		if r, err := s.Run(Cmd{Args: []string{"limactl", "shell", "--workdir", "/", vm, "sh", "-c", "cat > /tmp/e2e-kconfig"}, Stdin: config}); err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		r, err := s.InVM(vm, `set -e
+curl -fsSL -o /tmp/check-config.sh `+checkConfigURL+`
+echo "`+checkConfigSum+`  /tmp/check-config.sh" | sha256sum -c --quiet
+sh /tmp/check-config.sh /tmp/e2e-kconfig`)
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, lastLines(r.Out, 30))
+		}
+		return nil
+	})
+	p := s.Port(47191)
+	s.Check("slim: a port a container publishes reaches this machine", func() error {
+		if vm == "" {
+			return errNo
+		}
+		if r, err := s.InVM(vm, fmt.Sprintf(`sudo docker run -d --rm --name e2epub --user 0 -p %d:5000 --entrypoint sh %s -c 'while :; do echo e2epub | nc -l -p 5000; done' >/dev/null`, p, curlImage)); err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		if !ReachesWithin(s, 60*time.Second, Local(p)) {
+			return fmt.Errorf("%d isn't forwarded", p)
+		}
+		return nil
+	})
+	s.Check("slim: bubblewrap runs a sandbox beside Docker", func() error {
+		if vm == "" {
+			return errNo
+		}
+		r, err := s.InVM(vm, `set -e
+sudo apt-get update -q >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q bubblewrap >/dev/null
+bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all --die-with-parent sh -c 'echo bwrap-ok'`)
+		if err != nil || !Matches(r.Stdout, `^bwrap-ok$`) {
+			return fmt.Errorf("%w: %s", err, lastLines(r.Out, 10))
+		}
+		return nil
+	})
+	if dir != "" {
+		_, _ = s.Devvm(dir, "rm", "--force", "--no-export")
+	}
 }
 
 // sums are files' SHA-256s.

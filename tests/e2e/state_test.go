@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,11 +229,16 @@ func (s *S) Launch(dir, input string, args ...string) (string, Res, error) {
 }
 
 // launch runs c, a launch of devvm in c.Dir: the VM devvm made for the
-// folder, recorded for the run's cleanup.
+// folder, recorded for the run's cleanup. With --slim, a VM that isn't
+// slim, but a --from one, fails it.
 func (s *S) launch(c Cmd) (string, Res, error) {
 	res, err := s.Run(c)
 	vm := s.Paths.VMOf(c.Dir)
 	OwnVM(s, vm)
+	if st := readText(filepath.Join(s.Paths.VMDir(vm), "vm.json")); err == nil && vm != "" && s.sb.o.slim &&
+		!strings.Contains(st, `"layout": "slim"`) && !strings.Contains(st, `"from": "`) {
+		err = fmt.Errorf("e2e --slim: %s isn't a slim VM", vm)
+	}
 	return vm, res, err
 }
 

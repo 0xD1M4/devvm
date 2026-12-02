@@ -35,6 +35,10 @@ func TestHarnessOptions(t *testing.T) {
 		{args: []string{"--slots=2", "--slot=1"}, wantErr: "--slots runs from slot 0"},
 		{args: []string{"--slots", "10"}, wantErr: "1 to 9"},
 		{args: []string{"--newest-base", "--slot=1"}, wantErr: "sandbox of its own"},
+		{args: []string{"--slim"}, sel: []string{"desktop"}},
+		{args: []string{"--slim", "--only", "desktop"}, sel: []string{"desktop"}, every: false},
+		{args: []string{"--slim", "--only", "gc"}, wantErr: "--slim runs"},
+		{args: []string{"--slim", "--from"}, wantErr: "--slim runs slim VMs"},
 	} {
 		fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 		registerFlags(fs)

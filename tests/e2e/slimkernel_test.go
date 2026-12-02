@@ -36,6 +36,7 @@ type kernelRun struct{ *slimVMs }
 // VM ends on the base's own bundle, which is current again.
 func (sv kernelRun) kernelUpdates(dir, vm, bigDir, big string) {
 	sv.layerKernel()
+	sv.dropLayers()
 	sv.dkmsMove(dir, vm, bigDir, big)
 	sv.fallBack(bigDir, big)
 	sv.fullSet(bigDir, big)
@@ -87,35 +88,41 @@ func (sv kernelRun) uname(vm string) string {
 	return strings.TrimSpace(r.Stdout)
 }
 
+// e2eLayers are the slim section's layers of its own: three that
+// declare kernel options, and one that installs a DKMS module.
+func e2eLayers() map[string]string {
+	return map[string]string{
+		"e2ewg":    "#!/bin/bash\n# devvm-kernel: CONFIG_WIREGUARD CONFIG_TUN\necho e2ewg\n",
+		"e2esound": "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\necho e2esound\n",
+		"e2ekasan": "#!/bin/bash\n# devvm-kernel: CONFIG_KASAN\necho e2ekasan\n",
+		// zfs-dkms registers its module with DKMS, which has no headers
+		// to build it with: the layer's check refuses what it left
+		// either way.
+		"e2ezfs": "#!/bin/bash\nsudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends zfs-dkms || true\n",
+	}
+}
+
 // layerKernel: a layer's devvm-kernel lines are checked against the
 // current kernel before anything of it builds, on this machine: WireGuard,
-// which the subset has, passes; an option only the full set builds has the
-// full set built first; one the kernel doesn't build is refused, naming
-// it. Lima builds no slim layer yet, so each that passes is then refused.
+// which the subset has, passes and builds, and a VM on it makes a
+// WireGuard link; an option only the full set builds has the full set
+// built first, and builds; one the kernel doesn't build is refused,
+// naming it. A layer that installs zfs-dkms, a DKMS module for the build
+// VM's kernel, is refused by its check of the kernel's files, naming it.
 func (sv kernelRun) layerKernel() {
 	s := sv.s
-	s.Check("slim: a layer's devvm-kernel lines, checked before it builds", func() error {
+	s.Check("slim: a layer's devvm-kernel lines, checked before it builds, and the layers that pass built", func() error {
 		if sv.bundle == "" {
 			return errNo
 		}
 		if err := os.MkdirAll(s.Paths.Layers, 0o700); err != nil {
 			return err
 		}
-		layers := map[string]string{
-			"e2ewg":    "CONFIG_WIREGUARD CONFIG_TUN",
-			"e2esound": "CONFIG_SND_DUMMY",
-			"e2ekasan": "CONFIG_KASAN",
-		}
-		for name, opts := range layers {
-			if err := os.WriteFile(filepath.Join(s.Paths.Layers, name+".sh"), []byte("#!/bin/bash\n# devvm-kernel: "+opts+"\necho "+name+"\n"), 0o600); err != nil {
+		for name, script := range e2eLayers() {
+			if err := os.WriteFile(filepath.Join(s.Paths.Layers, name+".sh"), []byte(script), 0o600); err != nil {
 				return err
 			}
 		}
-		defer func() {
-			for name := range layers {
-				_ = os.Remove(filepath.Join(s.Paths.Layers, name+".sh"))
-			}
-		}()
 		full := filepath.Join(s.Paths.Images, "kernels", sv.pin().Current, "modules-full.erofs")
 		// The image cache outlives a run, and with it the full set an
 		// earlier run built: this check builds its own.
@@ -123,21 +130,70 @@ func (sv kernelRun) layerKernel() {
 			return fmt.Errorf("%w: %s", err, r.Out)
 		}
 		res, err := sv.devvm(s.sb.work, "build", "e2ewg")
-		if err == nil || strings.Contains(res.Out, "layer_kernel") || !strings.Contains(res.Out, "image_layout_unbuilt") || Exists(full) {
+		if err != nil || strings.Contains(res.Out, "layer_kernel") || !res.Has("==> image_ready image=e2ewg") || Exists(full) {
 			return fmt.Errorf("WireGuard: %w\n%s", err, lastLines(res.Out, 10))
 		}
 		t := time.Now()
 		res, err = sv.devvm(s.sb.work, "build", "e2esound")
-		if err == nil || strings.Contains(res.Out, "layer_kernel") || !Exists(full) {
+		if err != nil || strings.Contains(res.Out, "layer_kernel") || !Exists(full) {
 			return fmt.Errorf("the full set: %w\n%s", err, lastLines(res.Out, 10))
 		}
-		s.Note(fmt.Sprintf("slim: the full set of modules built in %s, %d MB", time.Since(t).Round(time.Second), fileSize(full)>>20))
+		s.Note(fmt.Sprintf("slim: the full set of modules and its layer built in %s, %d MB", time.Since(t).Round(time.Second), fileSize(full)>>20))
 		res, err = sv.devvm(s.sb.work, "build", "e2ekasan")
 		if err == nil || !res.Has("devvm: layer_kernel_feature_missing layer=e2ekasan option=CONFIG_KASAN version="+CaptureLine(readText(filepath.Join(s.Paths.Images, "kernels", sv.pin().Current, "bundle.txt")), `^package-version (\S+)$`)) {
 			return fmt.Errorf("KASAN: %w\n%s", err, lastLines(res.Out, 10))
 		}
 		return nil
 	}, Builds())
+	s.Check("slim: a layer that installs zfs-dkms is refused, naming what it left", func() error {
+		res, err := sv.devvm(s.sb.work, "build", "e2ezfs")
+		// The refused build's VM stays, with no record, for the next build:
+		// gone here, its disks with the run's.
+		if key := CaptureLine(res.Out, `^==> building_image image=e2ezfs key=([0-9a-f]*)$`); key != "" {
+			defer func() { _, _ = s.Devvm(s.sb.work, "images", "rm", key) }()
+		}
+		if err == nil || !strings.Contains(res.Out, "layer_kernel_output") {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 10))
+		}
+		runlog := CaptureLine(res.Out, `^ *log_details file=(.*)$`)
+		if b, _ := os.ReadFile(runlog); !Matches(string(b), `devvm-layer-check: the layer left /var/lib/dkms/zfs, a module registered with DKMS`) {
+			return errors.New("the run log names no zfs module")
+		}
+		return nil
+	}, Builds(), Tail(10))
+	s.Check("slim: a VM on the WireGuard layer makes a WireGuard link", func() error {
+		dir, err := s.NewProject("slim-wg")
+		if err != nil {
+			return err
+		}
+		vm, res, err := s.launch(Cmd{Args: []string{s.sb.devvm, "--network", "open", "--agents", "none", "--layers", "e2ewg"}, Dir: dir, Stdin: "exit\n", Env: sv.env})
+		if err != nil {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		defer func() { _, _ = s.Devvm(dir, "rm", "--force", "--no-export") }()
+		if r, err := s.InVM(vm, "sudo ip link add wg-e2e type wireguard && sudo ip link del wg-e2e && echo e2ewg-ok"); err != nil || !HasLine(strings.TrimSpace(r.Stdout), "e2ewg-ok") {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		return nil
+	}, Builds())
+}
+
+// dropLayers deletes the section's layers' scripts, and the images of
+// those that built.
+func (sv kernelRun) dropLayers() {
+	for name := range e2eLayers() {
+		_ = os.Remove(filepath.Join(sv.s.Paths.Layers, name+".sh"))
+	}
+	m, _ := filepath.Glob(filepath.Join(sv.s.Paths.Images, "????????????", "record.json"))
+	for _, f := range m {
+		for name := range e2eLayers() {
+			if strings.Contains(readText(f), `"name": "`+name+`"`) {
+				key := filepath.Base(filepath.Dir(f))
+				_, _ = sv.s.Limactl("delete", "-f", "devvm-img-"+key)
+				_ = os.RemoveAll(filepath.Dir(f))
+			}
+		}
+	}
 }
 
 // fileSize is path's size, 0 when it isn't there.

@@ -20,8 +20,16 @@ type options struct {
 	newest bool     // base from Ubuntu's newest cloud image, in a sandbox of its own
 	golden bool     // also capture the golden fixtures
 	reuse  bool     // keep the VMs Reuse launches between runs
+	slim   bool     // the sections on slim VMs (DEVVM_LAYOUT=slim)
 	slots  int      // the sections spread over this many slots
 	slot   int      // this run's slot
+}
+
+// slimSections are the sections --slim runs on slim VMs, the ones whose
+// checks hold for either layout: images, gc, from and slim make the
+// layouts they check themselves.
+func slimSections() []string {
+	return []string{"project", "clone", "tools", "network", "desktop", "nix", "link"}
 }
 
 // The flags' names, given after go test's -args as --only images and so on.
@@ -33,6 +41,7 @@ const (
 	flagNewest = "newest-base"
 	flagGolden = "golden"
 	flagReuse  = "reuse"
+	flagSlim   = "slim"
 	flagSlots  = "slots"
 	flagSlot   = "slot"
 )
@@ -46,6 +55,7 @@ func registerFlags(fs *flag.FlagSet) {
 	fs.Bool(flagNewest, false, "base from Ubuntu's newest cloud image and packages, in a sandbox of its own")
 	fs.Bool(flagGolden, false, "also capture the golden fixtures the test stubs are checked against")
 	fs.Bool(flagReuse, false, "keep the VMs a section reuses between runs, and reuse them")
+	fs.Bool(flagSlim, false, "the sections on slim VMs (DEVVM_LAYOUT=slim): "+strings.Join(slimSections(), ", ")+" by default")
 	fs.Int(flagSlots, 1, "the chosen sections spread over this many slots (1-9), run at once")
 	fs.Int(flagSlot, 0, "run in this slot's sandbox (0-9)")
 }
@@ -58,7 +68,7 @@ func readOptions(fs *flag.FlagSet, secs []section) (options, error) {
 	num := func(name string) int { n, _ := strconv.Atoi(get(name)); return n }
 	o := options{
 		clean: on(flagClean), every: on(flagEvery), newest: on(flagNewest), golden: on(flagGolden),
-		reuse: on(flagReuse), slots: num(flagSlots), slot: num(flagSlot),
+		reuse: on(flagReuse), slim: on(flagSlim), slots: num(flagSlots), slot: num(flagSlot),
 	}
 	if o.slots < 1 || o.slots > 9 || o.slot < 0 || o.slot > 9 || (o.slots > 1 && o.slot != 0) {
 		return o, errors.New("--slots is 1 to 9, --slot 0 to 9, and --slots runs from slot 0")
@@ -67,6 +77,11 @@ func readOptions(fs *flag.FlagSet, secs []section) (options, error) {
 	o.sel, o.chosen, err = choose(get(flagOnly), on(flagFrom), o.newest, secs)
 	if err != nil {
 		return o, err
+	}
+	if o.slim {
+		if err := o.slimOnly(get(flagOnly), on(flagFrom), secs); err != nil {
+			return o, err
+		}
 	}
 	if o.newest {
 		if o.slots != 1 || o.slot != 0 {
@@ -118,11 +133,36 @@ func choose(only string, from, newest bool, secs []section) ([]string, bool, err
 	return sel, chosen, nil
 }
 
+// slimOnly narrows a --slim run's sections to slimSections, all of secs'
+// when --only chose none, and refuses another section, --from and
+// --newest-base, whose bases are legacy.
+func (o *options) slimOnly(only string, from bool, secs []section) error {
+	if from || o.newest {
+		return errors.New("--slim runs slim VMs, not --from's or --newest-base's")
+	}
+	if only == "" {
+		o.sel, o.chosen = nil, false
+		for _, s := range secs {
+			if slices.Contains(slimSections(), s.name) {
+				o.sel = append(o.sel, s.name)
+			}
+		}
+		return nil
+	}
+	for _, s := range o.sel {
+		if !slices.Contains(slimSections(), s) {
+			return fmt.Errorf("--slim runs %s, not %s", strings.Join(slimSections(), ", "), s)
+		}
+	}
+	return nil
+}
+
 // wants is whether the run chose the section.
 func (o options) wants(name string) bool { return slices.Contains(o.sel, name) }
 
 // tier is the timings' tier: features when base has every feature, and
-// -newest for a newest base's run, which builds everything.
+// -newest for a newest base's run, which builds everything, and -slim
+// for slim VMs'.
 func (o options) tier() string {
 	t := "plain"
 	if o.every {
@@ -130,6 +170,9 @@ func (o options) tier() string {
 	}
 	if o.newest {
 		t += "-newest"
+	}
+	if o.slim {
+		t += "-slim"
 	}
 	return t
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -104,6 +105,111 @@ func imagesSlim(s *S) {
 		}
 		return slimFiles(images, key)
 	}, Builds(), Tail(20))
+	imagesSlimLayer(s, slim)
+}
+
+// imagesSlimLayer builds a slim layer on the slim base: its seal runs
+// last in its build VM, whose disks go once it's built, and on macOS its
+// disk's first 1024 bytes are zero. Two VMs made from it each get their
+// own ssh host keys, machine ID and file system UUID, and the journal of
+// their first boot alone. The layer and its image go at the end.
+func imagesSlimLayer(s *S, slim []string) {
+	var built Res
+	layer := "e2eslimid"
+	s.Check("a slim layer builds in a slim build VM, its seal last, its disks gone after it", func() error {
+		// A line of its own each run, so it builds and seals every time.
+		if _, err := s.Layer(layer+".sh", fmt.Sprintf("#!/bin/bash\n# run %d\necho slim layer\n", time.Now().UnixNano())); err != nil {
+			return err
+		}
+		var err error
+		if built, err = s.Run(Cmd{Args: []string{s.sb.devvm, "build", layer}, Env: slim}); err != nil {
+			return err
+		}
+		runlog := CaptureLine(built.Out, `^ *log_details file=(.*)$`)
+		b, err := os.ReadFile(runlog)
+		switch {
+		case err != nil:
+			return err
+		case !Matches(string(b), `^\+ limactl shell .* sudo bash -s -- seal-layer$`):
+			return errors.New("the seal didn't run")
+		case !Matches(string(b), `^\+ limactl edit .*additionalDisks = \[\]`):
+			return errors.New("its config's disks weren't emptied")
+		}
+		if left, _ := filepath.Glob(filepath.Join(s.sb.lima, "_disks", "devvm-build-*")); len(left) > 0 {
+			return fmt.Errorf("its build left %q", left)
+		}
+		return nil
+	}, Builds(), Tail(20))
+	key := CaptureLine(built.Out, `^==> building_image image=`+layer+` key=([0-9a-f]*)$`)
+	defer func() {
+		if key != "" {
+			_, _ = s.Devvm(s.sb.work, "images", "rm", key)
+		}
+	}()
+	s.Check("on macOS the layer's disk has its first 1024 bytes zero, and its image names no disk", func() error {
+		if key == "" {
+			return errNo
+		}
+		inst := filepath.Join(s.sb.lima, "devvm-img-"+key)
+		if Matches(readText(filepath.Join(inst, "lima.yaml")), `devvm-build-`) {
+			return errors.New("its image names its build's disks")
+		}
+		if runtime.GOOS != "darwin" {
+			return nil
+		}
+		f, err := os.Open(filepath.Join(inst, "disk"))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		head := make([]byte, 1024)
+		if _, err := io.ReadFull(f, head); err != nil {
+			return err
+		}
+		if !bytes.Equal(head, make([]byte, 1024)) {
+			return errors.New("its disk's first 1024 bytes aren't zero")
+		}
+		return nil
+	})
+	var ids [2]string
+	s.Check("two VMs from one slim layer each have their own host keys, machine ID and UUID, and one boot's journal", func() error {
+		if key == "" {
+			return errNo
+		}
+		for i := range ids {
+			dir, err := s.NewProject(fmt.Sprintf("slim-layer-%d", i))
+			if err != nil {
+				return err
+			}
+			vm, res, err := s.launch(Cmd{Args: []string{s.sb.devvm, "--network", "open", "--agents", "none", "--layers", layer}, Dir: dir, Stdin: "exit\n", Env: slim})
+			if err != nil {
+				return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+			}
+			r, err := s.InVM(vm, `set -e
+sudo cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f2
+cat /etc/machine-id
+sudo blkid -s UUID -o value "$(sudo blkid -L devvm-disk)"
+echo "boots $(sudo journalctl --list-boots -q --no-pager | wc -l)"`)
+			if err != nil {
+				return fmt.Errorf("%w: %s", err, r.Out)
+			}
+			ids[i] = strings.TrimSpace(r.Stdout)
+			if !HasLine(ids[i], "boots 1") {
+				return fmt.Errorf("%s's journal: %q", vm, ids[i])
+			}
+			_, _ = s.Devvm(dir, "rm", "--force", "--no-export")
+		}
+		a, b := strings.Split(ids[0], "\n"), strings.Split(ids[1], "\n")
+		if len(a) != 4 || len(b) != 4 {
+			return fmt.Errorf("read %q and %q", ids[0], ids[1])
+		}
+		for i, what := range []string{"host key", "machine ID", "UUID"} {
+			if a[i] == "" || a[i] == b[i] {
+				return fmt.Errorf("both VMs have the %s %q", what, a[i])
+			}
+		}
+		return nil
+	})
 }
 
 // slimKey is the key of the slim base this host has, from its record,
