@@ -125,6 +125,9 @@ func (t Share) Build(ctx context.Context, rv backend.Review, b backend.Backend, 
 	if err := t.buildsFor(base, tg); err != nil {
 		return err
 	}
+	if _, err := t.buildKernel(base); err != nil {
+		return err
+	}
 	// The company proxy the build goes through, with config.toml's
 	// password saved, before anything starts.
 	if t.Proxy != nil {
@@ -211,6 +214,22 @@ func (t Share) buildsFor(base string, tg Target) error {
 	return nil
 }
 
+// buildKernel is the kernel the build VM of a tool image boots in the
+// image with key base: for a slim base, the current kernel bundle's
+// subset (state.KernelPin), which its first build made current, and
+// none for a legacy one.
+func (t Share) buildKernel(base string) (backend.Kernel, error) {
+	rec, err := state.ReadImage(t.Dirs, base)
+	if err != nil || rec.Layout != state.SlimLayout {
+		return backend.Kernel{}, err
+	}
+	pin, err := state.ReadKernelPin(t.Dirs)
+	if err != nil {
+		return backend.Kernel{}, fmt.Errorf("the slim base %s's tools build has no current kernel: %w", base, err)
+	}
+	return backend.Kernel{Bundle: pin.Current}, nil
+}
+
 // buildOne builds one tool image in a throwaway VM with a folder of its
 // own, for tg, then moves it into the share. One VM and folder for each
 // tool: whatever a tool's installer does in its VM, as root or not, it
@@ -267,10 +286,14 @@ func (t Share) buildOne(ctx context.Context, b backend.Backend, base string, tg 
 		}
 		args = append(args, url, strings.TrimPrefix(sum, "sha512:"))
 	}
+	kernel, err := t.buildKernel(base)
+	if err != nil {
+		return err
+	}
 	spec := backend.ToolsSpec{
 		Name: Label([]string{file}), Base: base, Out: out, OutAt: ShareAt, Args: args, Format: tg.Format,
 		Net: backend.NetInternet, Script: backend.Script{Name: "build.sh", Data: script}, Trust: ca,
-		Slot: at.at, Slots: at.n, Size: at.size, Hold: t.holdShare,
+		Slot: at.at, Slots: at.n, Size: at.size, Hold: t.holdShare, Kernel: kernel,
 	}
 	if err := b.BuildTools(ctx, spec); err != nil {
 		return err

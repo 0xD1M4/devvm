@@ -20,6 +20,9 @@
 #   lists URL    this VM's lists down to the snapshot's at URL, which apt.sh end then gives back: a
 #                kernel bundle's build alone, which makes no root, runs sources, tools, bundle and this
 #   seal         the checks that the root holds nothing of the build or of anyone
+#   seal-layer   as root in a slim layer's build VM, its last step and not a base's: what its boot
+#                made of its identity out of its disk (scrub), then the seal's checks of that disk,
+#                but for the build's user and home folder, which a layer keeps
 #   image GIB    the root as an lz4hc EROFS image labelled devvm-root, with devvm/base-key, and the
 #                template, an ext4 file system of GIB GiB labelled devvm-disk, in out/
 #   out          a tar stream of out/ on standard output, the template sparse
@@ -277,16 +280,60 @@ whole() {
   return 1
 }
 
+# scrub: what a slim layer's build VM's boot made of its identity, out of its own disk, which is the
+# layer's: its ssh host keys, devvm-init's keys and its record of the VM's ID, the machine ID, the
+# journal and systemd's credentials key, so each VM made from the layer gets its own at its first
+# boot. journald stops writing to the disk first, and the machine ID systemd mounted over the empty
+# file at the first boot, before committing it, goes.
+scrub() {
+  local r=$V
+  rm -f "$r"/etc/ssh/ssh_host_* "$r/var/lib/devvm/vm-id" "$r/var/lib/systemd/credential.secret"
+  find "$r/etc/ssh/devvm" -mindepth 1 -delete 2>/dev/null || true
+  if [[ -z ${DEVVM_SLIM_TEST-} ]]; then
+    journalctl --relinquish-var || die "journald didn't stop writing to the disk"
+    while mountpoint -q /etc/machine-id; do
+      umount /etc/machine-id || die "can't unmount the machine ID's mount"
+    done
+  fi
+  find "$r/var/log/journal" -mindepth 1 -delete 2>/dev/null || true
+  : > "$r/etc/machine-id"
+  [[ -L $r/var/lib/dbus/machine-id || ! -e $r/var/lib/dbus/machine-id ]] || : > "$r/var/lib/dbus/machine-id"
+  sync
+}
+
+# all_shipped: whether every CA in the system's bundle of the root is one that a file of the root's
+# own ships, in /usr/share/ca-certificates or, but devvm's, /usr/local/share/ca-certificates: a slim
+# layer's, whose build took your CAs out again, with nothing left to compare the bundle with.
+all_shipped() {
+  local ours c have
+  [[ -f $ROOT/etc/ssl/certs/ca-certificates.crt ]] || return 0
+  have=$(find "$ROOT/usr/share/ca-certificates" "$ROOT/usr/local/share/ca-certificates" -type f -name '*.crt' ! -name 'devvm-*' \
+    -exec cat {} + 2>/dev/null | certlines || true)
+  ours=$(certlines "$ROOT/etc/ssl/certs/ca-certificates.crt")
+  while IFS= read -r c; do
+    [[ -z $c ]] || grep -qxF -- "$c" <<<"$have" || return 1
+  done <<<"$ours"
+}
+
+# seal [layer]: the checks that the root holds nothing of the build or of anyone; with layer, a slim
+# layer's build VM's own disk, scrubbed first, which keeps the build's user and home folder.
 seal() {
-  local r=$ROOT bad=0 u f c ours shipped
+  local layer=${1:-} r=$ROOT what="the root" bad=0 u f c ours shipped
+  if [[ -n $layer ]]; then
+    ROOT=$V r=$V what="the layer's disk"
+    scrub
+  fi
   no() {
-    echo "devvm: the root holds $*" >&2
+    echo "devvm: $what holds $*" >&2
     bad=1
   }
-  [[ -z $(ls -A "$r/home" 2>/dev/null) ]] || no "something in /home"
-  while IFS= read -r u; do no "the user $u"; done < <(awk -F: '$3 >= 1000 && $3 != 65534 { print $1 }' "$r/etc/passwd")
+  if [[ -z $layer ]]; then
+    [[ -z $(ls -A "$r/home" 2>/dev/null) ]] || no "something in /home"
+    while IFS= read -r u; do no "the user $u"; done < <(awk -F: '$3 >= 1000 && $3 != 65534 { print $1 }' "$r/etc/passwd")
+  fi
   [[ -z $(ls -A "$r/root/.ssh" 2>/dev/null) ]] || no "something in /root/.ssh"
   [[ -z $(ls -A "$r/etc/ssh/devvm" 2>/dev/null) ]] || no "something in /etc/ssh/devvm"
+  [[ ! -e $r/var/lib/devvm/vm-id && ! -L $r/var/lib/devvm/vm-id ]] || no "devvm-init's record of a VM's ID"
   [[ -z $(ls -A "$r/etc/skel/.ssh" 2>/dev/null) ]] || no "something in /etc/skel/.ssh"
   ! compgen -G "$r/etc/ssh/ssh_host_*" >/dev/null || no "ssh host keys"
   [[ ! -s $r/etc/machine-id && ! -s $r/var/lib/dbus/machine-id ]] || no "a machine ID"
@@ -301,7 +348,10 @@ seal() {
   ! compgen -G "$r/etc/ssl/certs/devvm-*" >/dev/null || no "a CA of the build's in /etc/ssl/certs"
   # Your CAs, which this VM trusts while it builds: none left in the root's bundle, but one the
   # root's own ca-certificates ships too; and every link in its /etc/ssl/certs whole in the root.
-  if [[ -f $r/etc/ssl/certs/ca-certificates.crt ]] && compgen -G "$V/usr/local/share/ca-certificates/devvm-*.crt" >/dev/null; then
+  # A layer's bundle holds only CAs its root ships.
+  if [[ -n $layer ]]; then
+    all_shipped || no "a CA in /etc/ssl/certs/ca-certificates.crt that none of its files ships"
+  elif [[ -f $r/etc/ssl/certs/ca-certificates.crt ]] && compgen -G "$V/usr/local/share/ca-certificates/devvm-*.crt" >/dev/null; then
     ours=$(certlines "$r/etc/ssl/certs/ca-certificates.crt")
     shipped=$(find "$r/usr/share/ca-certificates" -type f -name '*.crt' -exec cat {} + 2>/dev/null | certlines || true)
     while IFS= read -r c; do
@@ -365,5 +415,9 @@ case ${1:-} in
     [[ $# == 1 ]] || die "usage: build.sh $1"
     "$1"
     ;;
-  *) die "usage: build.sh sources|tools|root|enter|bundle|finish|leave|lists|seal|image|out" ;;
+  seal-layer)
+    [[ $# == 1 ]] || die "usage: build.sh $1"
+    seal layer
+    ;;
+  *) die "usage: build.sh sources|tools|root|enter|bundle|finish|leave|lists|seal|seal-layer|image|out" ;;
 esac

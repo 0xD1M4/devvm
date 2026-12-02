@@ -96,29 +96,7 @@ func (s kernels) fullSetUnbuildable(t *target, bundle string) bool {
 // asks nothing: its build checked them against the bundle it was built
 // with.
 func (s kernels) fullFor(t *target, bundle string) bool {
-	layers := image.Name(t.st.Image).Layers()
-	if len(layers) == 0 {
-		return false
-	}
-	f, err := kernel.ReadFeatures(s.Dirs, bundle)
-	if err != nil {
-		return false
-	}
-	b := s.Builder(t.b, t.st.From)
-	for _, layer := range layers {
-		data, err := b.LayerData(layer)
-		if err != nil {
-			continue
-		}
-		opts, err := kernel.Declarations(data)
-		if err != nil {
-			continue
-		}
-		if _, full := f.Need(opts); full {
-			return true
-		}
-	}
-	return false
+	return build.FullFor(s.Builder(t.b, t.st.From), image.Name(t.st.Image), bundle)
 }
 
 // move decides the kernel t's slim VM, stopped, boots at this start

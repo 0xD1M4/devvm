@@ -2613,7 +2613,7 @@ func ImageFrom(from string, image string) M {
 	return M{id: "image_from", vals: []val{{"from", from}, {"image", image}}}
 }
 
-// ImageInUse is [image_in_use]: "Image {{.key}} can't be deleted, because these VMs use its disk: {{.vms}}."
+// ImageInUse is [image_in_use]: "Image {{.key}} can't be deleted, because these VMs or images use its disk: {{.vms}}."
 func ImageInUse(key string, vms string) M {
 	return M{id: "image_in_use", vals: []val{{"key", key}, {"vms", vms}}}
 }
@@ -5228,6 +5228,11 @@ func SlimDisksFailed(vm vmname.VM) M {
 	return M{id: "slim_disks_failed", vals: []val{{"vm", string(vm)}}}
 }
 
+// SlimLayerRefused is [slim_layer_refused]: "devvm refused the {{.image}} image that {{.vm}} built, as its disk can't be every VM's start: {{.why}}. Its next launch builds it again."
+func SlimLayerRefused(image string, vm vmname.VM, why string) M {
+	return M{id: "slim_layer_refused", vals: []val{{"image", image}, {"vm", string(vm)}, {"why", why}}}
+}
+
 // SlimRefused is [slim_refused]: "devvm refused the files base's build gave back, so it keeps none of them: {{.why}}."
 func SlimRefused(why string) M {
 	return M{id: "slim_refused", vals: []val{{"why", why}}}
@@ -7189,6 +7194,7 @@ var specs = map[string]spec{
 	"slim_disks":                      {fields: []string{"vm"}},
 	"slim_disks_copied":               {fields: []string{"home", "images", "vm"}},
 	"slim_disks_failed":               {fields: []string{"vm"}},
+	"slim_layer_refused":              {fields: []string{"image", "vm", "why"}},
 	"slim_refused":                    {fields: []string{"why"}},
 	"slim_take_failed":                {fields: []string{"vm"}},
 	"slim_vm_busy":                    {fields: []string{"vm"}},

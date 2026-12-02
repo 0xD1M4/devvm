@@ -1,0 +1,76 @@
+# A test build's slim layer (DEVVM_LAYOUT=slim, on slim_archive's made-up
+# archive's slim base) builds in a clone of base's image made a slim VM of
+# its own: an ID and root and modules disks named for it, its disk grown
+# to base's, on Linux an overlay of base's, its disks made from base's
+# root and the current kernel bundle before it starts. Its recipe ends
+# with the check of the kernel's files and the seal, and once it's
+# stopped its config names no disk and Lima has none of them. A VM on the
+# layer is a slim VM, on Linux an overlay of the layer's disk. A shared
+# tool builds in a slim build VM of base the same way, whose disks go
+# with it, under the same key as in a legacy base.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=slim
+mkdir $XDG_CONFIG_HOME/devvm/layers
+cp $WORK/foo.sh $XDG_CONFIG_HOME/devvm/layers/foo.sh
+
+exec devvm build foo
+stdout '^==> image_ready image=base$'
+stdout '^==> image_ready image=foo$'
+! stderr 'refused|failed'
+stub_calls
+stdout '^limactl clone --tty=false --mount-none devvm-img-([0-9a-f]{12}) devvm-img-[0-9a-f]{12} --set \.param\.devvm_vm_id="[0-9a-f]{32}" --set \.additionalDisks = \[\{"name":"devvm-build-[0-9a-f]{8}-root","format":false,"mount":false\},\{"name":"devvm-build-[0-9a-f]{8}-mods","format":false,"mount":false\}\] --disk=100$'
+[linux] stdout '^qemu-img create -q -f qcow2 -b \S+/devvm-img-[0-9a-f]{12}/disk -F raw \S+/devvm-img-[0-9a-f]{12}/disk$'
+[darwin] stdout '^limactl disk delete --tty=false --force devvm-build-[0-9a-f]{8}-root devvm-build-[0-9a-f]{8}-mods\nlimactl disk import --tty=false devvm-build-[0-9a-f]{8}-root \S+/images/[0-9a-f]{12}/root\.erofs\nlimactl disk import --tty=false devvm-build-[0-9a-f]{8}-mods \S+/images/kernels/[0-9a-f]{12}/modules\.erofs\n'
+[linux] stdout '^limactl disk delete --tty=false --force devvm-build-[0-9a-f]{8}-root devvm-build-[0-9a-f]{8}-mods\nqemu-img create -q -f qcow2 -b \S+/images/[0-9a-f]{12}/root\.erofs -F raw \S+\nlimactl disk import --tty=false devvm-build-[0-9a-f]{8}-root \S+\nqemu-img create -q -f qcow2 -b \S+/images/kernels/[0-9a-f]{12}/modules\.erofs -F raw \S+\nlimactl disk import --tty=false devvm-build-[0-9a-f]{8}-mods \S+\n'
+# Its steps: its script, the kernel's check, then the seal, as root, last.
+stdout '^limactl shell --start=false devvm-img-[0-9a-f]{12} bash -s\n(.*\n)*limactl shell --start=false --workdir / devvm-img-[0-9a-f]{12} sudo bash -s\n(.*\n)*limactl shell --start=false --workdir / devvm-img-[0-9a-f]{12} sudo bash -s -- seal-layer\n(limactl list .*\n)*limactl stop devvm-img-[0-9a-f]{12}\n(limactl list .*\n)*limactl disk delete --tty=false --force devvm-build-[0-9a-f]{8}-root devvm-build-[0-9a-f]{8}-mods\nlimactl edit --tty=false devvm-img-[0-9a-f]{12} --set \.additionalDisks = \[\]$'
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks 2>/dev/null | wc -l'
+stdout '^ *0$'
+exec sh -c 'grep -l "\"name\": \"foo\"" "$XDG_DATA_HOME"/devvm/images/*/record.json | xargs cat'
+stdout '"layout": "slim"'
+
+# A VM on the layer: a slim VM of its own, on Linux an overlay of the
+# layer's qcow2 disk.
+mkdir $HOME/src/app
+cd $HOME/src/app
+stub_reset
+exec devvm --network open --layers foo
+! stderr 'refused|failed'
+vm_name APP app
+grep '"layout": "slim"' $APP_dir/vm.json
+stub_calls
+stdout '^limactl clone --tty=false devvm-img-[0-9a-f]{12} devvm-app-[0-9a-f]{14} .* --set \.additionalDisks = \[\{"name":"devvm-[0-9a-f]{14}-[0-9a-f]{8}-root",'
+[linux] stdout '^qemu-img create -q -f qcow2 -b \S+/devvm-img-[0-9a-f]{12}/disk -F qcow2 \S+/devvm-app-[0-9a-f]{14}/disk$'
+stdout '^limactl start --tty=false devvm-app-[0-9a-f]{14}$'
+
+# A shared tool builds in a slim build VM of base, whose disks go with it.
+mkdir $HOME/src/web
+cd $HOME/src/web
+cp $WORK/package.json package.json
+stub_reset
+exec devvm --network open --no-git-protect --agents none
+stdout '^==> building_tools tools=node '
+! stderr 'refused|failed'
+stub_calls
+stdout '^limactl clone --tty=false --mount-none --set \.mounts = \[.*\] devvm-img-[0-9a-f]{12} devvm-tools-build --set \.param\.devvm_vm_id="[0-9a-f]{32}" --set \.additionalDisks = \[\{"name":"devvm-build-[0-9a-f]{8}-root",.*\] --disk=100$'
+stdout '^limactl disk import --tty=false devvm-build-[0-9a-f]{8}-mods '
+stdout '^limactl stop devvm-tools-build\n(limactl list .*\n)*limactl delete -f devvm-tools-build\nlimactl disk delete --tty=false --force devvm-build-[0-9a-f]{8}-root devvm-build-[0-9a-f]{8}-mods$'
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks | grep -c build || true'
+stdout '^0$'
+
+# A tool image's key is the same on either base: a legacy VM in a node
+# project gets the images the slim base built, and builds only its agent.
+env DEVVM_LAYOUT=
+mkdir $HOME/src/old
+cd $HOME/src/old
+cp $WORK/package.json package.json
+exec devvm --network open --no-git-protect --agents codex
+stdout '^==> building_tools tools=codex \S+$'
+! stderr 'refused|failed'
+
+-- foo.sh --
+#!/bin/bash
+echo foo
+-- package.json --
+{"name": "web"}

@@ -998,6 +998,43 @@ func TestBuildHostileOutput(t *testing.T) {
 	e.checkHashes(t, node)
 }
 
+// A gnu tool image builds in a slim base as in a legacy one, under the
+// same name (its key names devvm's own base, not its key), its build VM
+// booting the current kernel bundle's subset; a legacy base's boots none.
+// A slim base with no current bundle builds nothing.
+func TestBuildSlimBase(t *testing.T) {
+	e := newEnv(t)
+	e.locked(t, fixture(t))
+	const slim, bundle = "5115b45e0000", "bbbbbbbbbbbb"
+	if err := state.WriteImage(e.Dirs, slim, state.Image{Name: image.Base, Libc: "gnu", Layout: state.SlimLayout}); err != nil {
+		t.Fatal(err)
+	}
+	node := e.files(t, "node")
+	f := fake()
+	if err := e.Build(t.Context(), backend.Review{}, f, slim, gnuT, node); err == nil {
+		t.Error("built with no current kernel")
+	}
+	if len(f.Calls()) > 0 {
+		t.Errorf("calls = %q", f.Methods())
+	}
+	if err := state.WriteKernelPin(e.Dirs, state.KernelPin{Current: bundle}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Build(t.Context(), backend.Review{}, f, slim, gnuT, node); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if spec, _ := f.Calls()[0].Args[0].(backend.ToolsSpec); spec.Base != slim || spec.Kernel != (backend.Kernel{Bundle: bundle}) {
+		t.Errorf("the slim base's build: in %s, booting %+v", spec.Base, spec.Kernel)
+	}
+	pnpm := e.files(t, "pnpm")
+	if err := e.Build(t.Context(), backend.Review{}, f, baseKey, gnuT, pnpm); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if spec, _ := f.Calls()[1].Args[0].(backend.ToolsSpec); spec.Kernel != (backend.Kernel{}) {
+		t.Errorf("a legacy base's build boots %+v", spec.Kernel)
+	}
+}
+
 // Tool images build only in the base they're for: gnu ones, which any VM
 // may mount, in devvm's own Ubuntu base, never a --from image's, whose
 // code ran as root in its build; musl ones in a --from base with their

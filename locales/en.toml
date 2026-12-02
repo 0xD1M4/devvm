@@ -289,8 +289,8 @@ other = "couldn't read the free space on the disk holding {{.dir}}"
 other = "Image {{.key}} is missing. Run devvm build to build it again."
 
 [image_in_use]
-description = "vms is a space-separated list of VM names"
-other = "Image {{.key}} can't be deleted, because these VMs use its disk: {{.vms}}."
+description = "vms is a space-separated list of the names of the VMs and images (devvm-img-<key>, a slim layer's) whose disks are overlays of its"
+other = "Image {{.key}} can't be deleted, because these VMs or images use its disk: {{.vms}}."
 
 [not_an_image]
 other = "{{.name}} isn't an image, so devvm won't delete it."
@@ -796,6 +796,10 @@ other = "devvm didn't pin {{.suite}} from Ubuntu's snapshot service at {{.url}}:
 [slim_refused]
 description = "why is what devvm found wrong with the files a slim base's build gave back"
 other = "devvm refused the files base's build gave back, so it keeps none of them: {{.why}}."
+
+[slim_layer_refused]
+description = "image is the layer's image name (base+docker); vm is its build VM, which is kept; why is what's wrong with its disk"
+other = "devvm refused the {{.image}} image that {{.vm}} built, as its disk can't be every VM's start: {{.why}}. Its next launch builds it again."
 
 [slim_bundle_differs]
 description = "dir is the folder of the kernel bundle kept already under the key of the one base's build made; file is the bundle's file that differs from the build's, or is missing there"

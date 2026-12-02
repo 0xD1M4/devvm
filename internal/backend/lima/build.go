@@ -61,18 +61,19 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 		return backend.Built{}, err
 	}
 	var parent vmname.VM
+	var parentIn instance
 	if spec.Parent != "" {
 		if parent, err = vmname.Image(spec.Parent); err != nil {
 			return backend.Built{}, msg.ImageMissing(spec.Parent)
 		}
 		// Its parent stays as it is: stopped, as clones need.
-		in, err := l.inspect(ctx, parent)
+		parentIn, err = l.inspect(ctx, parent)
 		if errors.Is(err, backend.ErrNotFound) {
 			return backend.Built{}, msg.ImageMissing(spec.Parent)
 		} else if err != nil {
 			return backend.Built{}, err
 		}
-		if backend.Status(in.Status) != backend.StatusStopped {
+		if backend.Status(parentIn.Status) != backend.StatusStopped {
 			if err := l.stop(ctx, parent); err != nil {
 				return backend.Built{}, err
 			}
@@ -98,7 +99,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	if err != nil {
 		return backend.Built{}, err
 	}
-	steps += proxySteps(host) + slimSteps(spec, host)
+	steps += proxySteps(host) + slimSteps(spec, host) + slimBuilds{l.Lima}.layerSteps(spec)
 	if spec.From != nil {
 		steps += ociSteps
 		if !spec.Trust.None() {
@@ -140,9 +141,8 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 			built = backend.Built{Origin: spec.From.Digest, Libc: conv.libc, Glibc: conv.glibc}
 		}
 		built.Fitted = backend.Fitted(want, size)
-	} else if err := l.Runner.Run(ctx, msg.CloningImage(image.Name(spec.Image).Parent().String()),
-		l.limactl(ctx, layerArgs(parent, inst)...)); err != nil {
-		return backend.Built{}, backend.Logged(msg.VMCreateFailed(inst))
+	} else if err := cloneLayer(ctx, l.Lima, spec, parent, parentIn, inst); err != nil {
+		return backend.Built{}, err
 	}
 	created.Store(true)
 	// Its proxy ends with it, or with the run.
@@ -153,7 +153,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	// A failed start leaves it stopped, with its console logs. Base from
 	// Ubuntu's cloud image that doesn't boot says so: the caller may try
 	// an older image.
-	if err := l.start(ctx, inst, nil, conf); err != nil {
+	if err := boot(ctx, &l.machines, inst, nil, spec.Kernel, conf); err != nil {
 		if spec.Parent == "" && spec.From == nil && ctx.Err() == nil {
 			return backend.Built{}, &backend.BootError{Err: err}
 		}
@@ -167,7 +167,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	// interrupted: then it's deleted).
 	failed := func(err error) (backend.Built, error) {
 		if ctx.Err() == nil {
-			_ = l.stop(ctx, inst)
+			stopFailed(ctx, l.Lima, inst, spec)
 		}
 		return backend.Built{}, err
 	}
@@ -178,12 +178,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	if err != nil {
 		return failed(err)
 	}
-	// Flushed first: a guest that ignores Lima's stop request is stopped
-	// hard.
-	if err := l.Runner.Run(ctx, msg.M{}, l.limactl(ctx, "shell", "--workdir", "/", inst.String(), "sync")); err != nil {
-		return failed(backend.Logged(msg.StopFailed(inst)))
-	}
-	if err := l.stop(ctx, inst); err != nil {
+	if err := stopBuilt(ctx, l.Lima, inst, spec, failed); err != nil {
 		return backend.Built{}, err
 	}
 	proxyDone(true)
@@ -194,6 +189,11 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	}
 	if err := l.remakeSlim(ctx, inst, spec, o.slimYAML, size, files, &created); err != nil {
 		return backend.Built{}, err
+	}
+	if spec.SlimLayer() {
+		if err := (slimBuilds{l.Lima}).sealed(ctx, inst, spec.Image); err != nil {
+			return backend.Built{}, err
+		}
 	}
 	if l.overlays() {
 		// Project VMs' disks are overlays of this one: it never changes
@@ -222,7 +222,10 @@ func proxySteps(host backend.HostProxy) int {
 // spec's recipe as it is, each step after the CAs' and hp's variables
 // (and a slim base's own, slimExports), then both taken out again. A step
 // in a slim base's root gets the CAs and sudo's proxy in that root, added
-// before it and taken out after it, so the root keeps neither.
+// before it and taken out after it, so the root keeps neither. A slim
+// layer's seal (backend.LayerSeal), its last step, runs once both are out
+// of the VM, with none of the build's variables, as it checks that the
+// layer's disk keeps neither.
 func buildScripts(ctx context.Context, l *Lima, inst vmname.VM, spec backend.ImageSpec, hp backend.HostProxy) error {
 	sudoOn, sudoOff := sudoScripts(hp)
 	for _, s := range []backend.Script{spec.Trust.Add, sudoOn} {
@@ -234,7 +237,12 @@ func buildScripts(ctx context.Context, l *Lima, inst vmname.VM, spec backend.Ima
 		return err
 	}
 	env := slices.Concat(spec.Trust.Env, proxyExports(hp), slimExports(spec))
-	for _, s := range spec.Recipe.Steps {
+	steps := spec.Recipe.Steps
+	var seal []image.Step
+	if n := len(steps); n > 0 && backend.LayerSeal(steps[n-1]) {
+		steps, seal = steps[:n-1], steps[n-1:]
+	}
+	for _, s := range steps {
 		if !inRoot(s) {
 			if err := l.runStep(ctx, inst, s, env); err != nil {
 				return err
@@ -260,6 +268,11 @@ func buildScripts(ctx context.Context, l *Lima, inst vmname.VM, spec backend.Ima
 	}
 	for _, s := range []backend.Script{sudoOff, spec.Trust.Remove} {
 		if err := l.runScript(ctx, inst, s, true); err != nil {
+			return err
+		}
+	}
+	for _, s := range seal {
+		if err := l.runStep(ctx, inst, s, nil); err != nil {
 			return err
 		}
 	}

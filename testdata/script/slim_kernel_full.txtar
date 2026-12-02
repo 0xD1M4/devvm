@@ -3,8 +3,8 @@
 # launch builds first, as the bundle had none; "subset" moves it back. A
 # slim layer's devvm-kernel lines are checked against the current kernel
 # before anything of it builds: a line that isn't one and an option the
-# kernel doesn't build are refused, and one it builds passes the check (Lima
-# builds no slim layer yet, so its build is refused after).
+# kernel doesn't build are refused, and one it builds passes the check and
+# builds.
 [!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
 env IMAGES=$XDG_DATA_HOME/devvm/images
 slim_archive $WORK/archive 20261128T000000Z
@@ -57,9 +57,9 @@ cp $WORK/wg.sh $XDG_CONFIG_HOME/devvm/layers/wg.sh
 stderr '^devvm: layer_kernel_declaration_bad layer=bad line=2 text="# devvm-kernel: wireguard"$'
 ! exec devvm build btrfs
 stderr '^devvm: layer_kernel_feature_missing layer=btrfs option=CONFIG_BTRFS_FS version=7\.0\.0-44\.44$'
-! exec devvm build wg
+exec devvm build wg
 ! stderr 'layer_kernel'
-stderr 'image_layout_unbuilt'
+stdout '^==> image_ready image=wg$'
 
 -- bad.sh --
 #!/bin/bash

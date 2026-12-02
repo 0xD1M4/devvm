@@ -264,7 +264,8 @@ func TestKernelBuildFails(t *testing.T) {
 // A bundle's build alone stops before its build VM starts when your CA
 // folder is refused, and when the build VM a build that didn't finish
 // left can't be deleted. The full set's build that fails keeps no full
-// set.
+// set, and a slim layer that needs it isn't built, nor one whose bundle's
+// features can't be read.
 func TestKernelBuildStops(t *testing.T) {
 	st := newSlimTest(t)
 	files, err := st.s.Bundle(false)
@@ -301,6 +302,38 @@ func TestKernelBuildStops(t *testing.T) {
 	}
 	if _, err := os.Stat(st.b.Dirs.KernelFile(key, paths.KernelFullFile)); err == nil {
 		t.Error("kept the full set of a build that failed")
+	}
+	st.f.Errs = nil
+	if err := st.build(t); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := kernel.Current(st.b.Dirs)
+	if !ok {
+		t.Fatal("no current bundle")
+	}
+	write(t, filepath.Join(st.b.Dirs.Layers(), "sound.sh"), "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\n")
+	st.f.Errs = map[string]error{"BuildImage": errors.New("the build failed")}
+	n := len(st.f.Calls())
+	if err := (Builds{st.b}).Build(t.Context(), "sound"); err == nil || kernel.HasFullSet(st.b.Dirs, rec.Key) {
+		t.Errorf("a layer whose full set's build failed: %v", err)
+	}
+	for _, c := range st.f.Calls()[n:] {
+		if c.Method != "BuildImage" || len(c.Args) == 0 {
+			continue
+		}
+		if s, ok := c.Args[0].(backend.ImageSpec); ok && !s.Bundle {
+			t.Errorf("built the layer %s", s.Image)
+		}
+	}
+	// A bundle whose features can't be read: no layer that declares an
+	// option is built on it.
+	st.f.Errs = nil
+	if err := os.Remove(st.b.Dirs.KernelFile(rec.Key, paths.KernelConfigFile)); err != nil {
+		t.Fatal(err)
+	}
+	n = len(bundleSpecs(st.f))
+	if err := (Builds{st.b}).Build(t.Context(), "sound"); err == nil || len(bundleSpecs(st.f)) != n {
+		t.Errorf("a bundle whose features can't be read: %v", err)
 	}
 }
 
@@ -380,21 +413,26 @@ func TestBuildSlimLayerKernel(t *testing.T) {
 	}
 	st.f.SlimOut = buildtest.BundleOut(full)
 	layers := st.b.Dirs.Layers()
-	// In order: the second layer that needs the full set finds it built.
+	// In order: the second layer that needs the full set finds it built,
+	// and a layer on one that needs it boots it too.
 	for _, c := range []struct {
 		name, script string
 		id           string // the refusal's, or "" for none
-		fullSet      bool
+		fullSet      bool   // built first
+		boots        bool   // the build VM boots the full set
 	}{
-		{"wg", "#!/bin/bash\n# devvm-kernel: CONFIG_WIREGUARD CONFIG_TUN\necho wg\n", "", false},
-		{"plain", "#!/bin/bash\necho plain\n", "", false},
-		{"bad", "#!/bin/bash\n# devvm-kernel: wireguard\n", "layer_kernel_declaration_bad", false},
-		{"btrfs", "#!/bin/bash\n# devvm-kernel: CONFIG_BTRFS_FS\n", "layer_kernel_feature_missing", false},
-		{"sound", "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\n", "", true},
-		{"sound2", "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\necho again\n", "", false},
+		{"wg", "#!/bin/bash\n# devvm-kernel: CONFIG_WIREGUARD CONFIG_TUN\necho wg\n", "", false, false},
+		{"plain", "#!/bin/bash\necho plain\n", "", false, false},
+		{"bad", "#!/bin/bash\n# devvm-kernel: wireguard\n", "layer_kernel_declaration_bad", false, false},
+		{"btrfs", "#!/bin/bash\n# devvm-kernel: CONFIG_BTRFS_FS\n", "layer_kernel_feature_missing", false, false},
+		{"sound", "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\n", "", true, true},
+		{"sound2", "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\necho again\n", "", false, true},
+		{"sound+plain", "", "", false, true},
 	} {
 		name := c.name
-		write(t, filepath.Join(layers, name+".sh"), c.script)
+		if c.script != "" {
+			write(t, filepath.Join(layers, name+".sh"), c.script)
+		}
 		n := len(st.f.Calls())
 		err := (Builds{st.b}).Build(t.Context(), image.Name(name))
 		if msg.IDOf(err) != c.id || c.id == "" && err != nil {
@@ -419,8 +457,15 @@ func TestBuildSlimLayerKernel(t *testing.T) {
 			t.Errorf("%s: built the full set %v, want %v (%d images)", name, got, c.fullSet, len(built))
 		}
 		layer := built[len(built)-1]
-		if last := layer.Recipe.Steps[len(layer.Recipe.Steps)-1]; last.Name != backend.SlimLayerCheck || !last.Root {
-			t.Errorf("%s: its last step %s", name, last.Name)
+		steps := layer.Recipe.Steps
+		if check := steps[len(steps)-2]; check.Name != backend.SlimLayerCheck || !check.Root {
+			t.Errorf("%s: its step before the seal %s", name, check.Name)
+		}
+		if last := steps[len(steps)-1]; !backend.LayerSeal(last) || !last.Root {
+			t.Errorf("%s: its last step %s %q, not the seal", name, last.Name, last.Args)
+		}
+		if want := (backend.Kernel{Bundle: rec.Key, Full: c.boots}); layer.Kernel != want {
+			t.Errorf("%s: its build VM boots %+v, want %+v", name, layer.Kernel, want)
 		}
 	}
 	if _, err := os.Stat(st.b.Dirs.KernelFile(rec.Key, paths.KernelFullFile)); err != nil {
@@ -433,8 +478,52 @@ func TestBuildSlimLayerKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if steps := plans[1].Recipe.Steps; steps[len(steps)-1].Name == backend.SlimLayerCheck {
-		t.Error("a legacy layer's recipe has the slim check")
+	for _, s := range plans[1].Recipe.Steps {
+		if s.Name == backend.SlimLayerCheck || backend.LayerSeal(s) {
+			t.Errorf("a legacy layer's recipe has the slim step %s", s.Name)
+		}
+	}
+}
+
+// FullFor asks for the full set when any layer of an image declares an
+// option only it builds, and asks nothing of base, of a layer that isn't
+// there or whose lines don't read, or of a bundle whose features don't.
+// A slim layer's build with no current kernel is refused before anything
+// builds.
+func TestFullFor(t *testing.T) {
+	st := newSlimTest(t)
+	if err := st.build(t); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := kernel.Current(st.b.Dirs)
+	if !ok {
+		t.Fatal("no current bundle")
+	}
+	layers := st.b.Dirs.Layers()
+	write(t, filepath.Join(layers, "sound.sh"), "#!/bin/bash\n# devvm-kernel: CONFIG_SND_DUMMY\n")
+	write(t, filepath.Join(layers, "wg.sh"), "#!/bin/bash\n# devvm-kernel: CONFIG_WIREGUARD\n")
+	write(t, filepath.Join(layers, "bad.sh"), "#!/bin/bash\n# devvm-kernel: wireguard\n")
+	for _, c := range []struct {
+		name, bundle string
+		want         bool
+	}{
+		{"base", rec.Key, false},
+		{"wg", rec.Key, false},
+		{"sound", rec.Key, true},
+		{"wg+sound", rec.Key, true},
+		{"bad+wg", rec.Key, false},
+		{"gone+wg", rec.Key, false},
+		{"sound", "ffffffffffff", false},
+	} {
+		if got := FullFor(st.b, image.Name(c.name), c.bundle); got != c.want {
+			t.Errorf("%s on %s: %v, want %v", c.name, c.bundle, got, c.want)
+		}
+	}
+	if err := os.Remove(st.b.Dirs.KernelPin()); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Builds{st.b}).Build(t.Context(), "wg"); err == nil || !strings.Contains(err.Error(), "no current kernel") {
+		t.Errorf("no current kernel: %v", err)
 	}
 }
 

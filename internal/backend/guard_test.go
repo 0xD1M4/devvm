@@ -56,6 +56,24 @@ func TestImageSpecValidate(t *testing.T) {
 		{"a kernel bundle alone", func(s *backend.ImageSpec) { slimBase(s); s.Bundle = true }, ""},
 		{"a legacy base's kernel bundle", func(s *backend.ImageSpec) { s.Bundle = true }, "kernel bundle"},
 		{"a slim layer's kernel bundle", func(s *backend.ImageSpec) { slimBase(s); s.Slim, s.Parent, s.Bundle = nil, layerKey, true }, "kernel bundle"},
+		{"a slim layer", func(s *backend.ImageSpec) { slimLayer(s) }, ""},
+		{"a slim layer on the full set", func(s *backend.ImageSpec) { slimLayer(s); s.Kernel.Full = true }, ""},
+		{"a slim layer with no kernel", func(s *backend.ImageSpec) { slimLayer(s); s.Kernel = backend.Kernel{} }, "kernel"},
+		{"a slim layer's bad kernel", func(s *backend.ImageSpec) { slimLayer(s); s.Kernel.Bundle = "../x" }, "kernel"},
+		{"a slim layer's kernel rebuilding", func(s *backend.ImageSpec) { slimLayer(s); s.Kernel.Rebuild = true }, "kernel"},
+		{"a legacy layer's kernel", func(s *backend.ImageSpec) {
+			s.Image, s.Key, s.Parent, s.Kernel = "base+foo", layerKey, baseKey, backend.Kernel{Bundle: baseKey}
+		}, "kernel"},
+		{"a slim base's kernel", func(s *backend.ImageSpec) { slimBase(s); s.Kernel = backend.Kernel{Bundle: baseKey} }, "kernel"},
+		{"a slim layer without its seal", func(s *backend.ImageSpec) { slimLayer(s); s.Recipe.Steps = s.Recipe.Steps[:1] }, "seal"},
+		{"a slim layer's seal before a step", func(s *backend.ImageSpec) {
+			slimLayer(s)
+			s.Recipe.Steps = append(s.Recipe.Steps, image.Step{Name: "late.sh"})
+		}, "seal"},
+		{"a legacy layer's seal", func(s *backend.ImageSpec) {
+			s.Image, s.Key, s.Parent = "base+foo", layerKey, baseKey
+			s.Recipe.Steps = []image.Step{backend.LayerSealStep([]byte("seal\n"))}
+		}, "seal"},
 		{"a legacy base's chroot", func(s *backend.ImageSpec) {
 			s.Recipe.Steps = []image.Step{{Name: "base.sh", Chroot: backend.SlimRoot}}
 		}, "chroot"},
@@ -77,6 +95,14 @@ func TestImageSpecValidate(t *testing.T) {
 func slimBase(s *backend.ImageSpec) {
 	s.Layout, s.Slim = state.SlimLayout, &backend.Slim{}
 	s.Recipe.Steps = []image.Step{{Name: "base.sh", Chroot: backend.SlimRoot}}
+}
+
+// slimLayer makes s a slim layer's: on a slim base, booting a kernel
+// bundle.
+func slimLayer(s *backend.ImageSpec) {
+	s.Image, s.Key, s.Parent, s.Layout = "base+foo", layerKey, baseKey, state.SlimLayout
+	s.Kernel = backend.Kernel{Bundle: "bbbbbbbbbbbb"}
+	s.Recipe.Steps = []image.Step{{Name: "foo.sh"}, backend.LayerSealStep([]byte("seal\n"))}
 }
 
 func toolsSpec() backend.ToolsSpec {
@@ -106,6 +132,10 @@ func TestToolsSpecValidate(t *testing.T) {
 		{"a slot with none counted", func(s *backend.ToolsSpec) { s.Slot = 1 }, "", "slot"},
 		{"more slots than there are", func(s *backend.ToolsSpec) { s.Slots = backend.MaxToolSlots + 1 }, "", "slot"},
 		{"a slot before the first", func(s *backend.ToolsSpec) { s.Slot = -1 }, "", "slot"},
+		{"a slim base's kernel", func(s *backend.ToolsSpec) { s.Kernel.Bundle = "bbbbbbbbbbbb" }, "", ""},
+		{"a bad kernel", func(s *backend.ToolsSpec) { s.Kernel.Bundle = "../x" }, "", "kernel"},
+		{"the full set", func(s *backend.ToolsSpec) { s.Kernel = backend.Kernel{Bundle: "bbbbbbbbbbbb", Full: true} }, "", "kernel"},
+		{"a set with no kernel", func(s *backend.ToolsSpec) { s.Kernel.Full = true }, "", "kernel"},
 	} {
 		spec := toolsSpec()
 		tc.change(&spec)

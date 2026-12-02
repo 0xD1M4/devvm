@@ -536,9 +536,10 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 		libc, glibc = rec.Libc, rec.Glibc
 	}
 	// What a slim layer declares of the kernel, checked against the
-	// current bundle, which its parent's build made current.
-	if spec.Layout == state.SlimLayout && spec.Parent != "" {
-		if err := b.layerKernel(ctx, name); err != nil {
+	// current bundle, which its parent's build made current, and the
+	// kernel its build VM boots.
+	if spec.SlimLayer() {
+		if spec.Kernel, err = b.layerKernel(ctx, name); err != nil {
 			return err
 		}
 	}

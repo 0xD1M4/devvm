@@ -73,12 +73,23 @@ func (l *Lima) vmLogs(vm vmname.VM) []string {
 // HTTP_PROXY and HTTPS_PROXY (and lowercase), its password written into
 // lima.yaml by devvm, never in limactl's arguments.
 func (l *machines) Start(ctx context.Context, vm vmname.VM, w backend.Want, c backend.Confinement) error {
-	return l.start(ctx, vm, &w, c)
+	return boot(ctx, l, vm, &w, w.Kernel, c)
 }
 
-// start is Start, for a project VM (w set) or a build's VM (w nil: its
-// config is left as it was made, but for c's).
+// start is Start, for a project VM (w set, booting its Kernel) or a
+// build's VM (w nil: its config is left as it was made, but for c's), a
+// slim one booting the kernel it came with.
 func (l *machines) start(ctx context.Context, vm vmname.VM, w *backend.Want, c backend.Confinement) error {
+	var k backend.Kernel
+	if w != nil {
+		k = w.Kernel
+	}
+	return boot(ctx, l, vm, w, k, c)
+}
+
+// boot is start, a slim VM booting the kernel k (zero for the one it
+// came with): a slim build VM's, its spec's.
+func boot(ctx context.Context, l *machines, vm vmname.VM, w *backend.Want, k backend.Kernel, c backend.Confinement) error {
 	if err := l.checkGlobalConfigs(); err != nil {
 		return err
 	}
@@ -106,10 +117,6 @@ func (l *machines) start(ctx context.Context, vm vmname.VM, w *backend.Want, c b
 	}
 	// A slim VM's root and modules disks, made again from their files
 	// before anything of Lima's reads them, and the kernel it boots.
-	var k backend.Kernel
-	if w != nil {
-		k = w.Kernel
-	}
 	if err := (slimDisks{l.Lima}).remake(ctx, in, stopped, k); err != nil {
 		return err
 	}

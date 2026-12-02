@@ -89,7 +89,11 @@ func (g *guarded) Start(ctx context.Context, vm vmname.VM, w Want, c Confinement
 
 // Validate returns an error for a spec no backend builds: a layer from a
 // container image (only base starts from one), a network that isn't a
-// build's (NetInternet or NetNone), or a key that isn't one (image.IsKey).
+// build's (NetInternet or NetNone), a key that isn't one (image.IsKey),
+// a slim base's files or bundle for anything else, a chroot but a slim
+// base's root, a slim layer without its kernel bundle or anything else
+// with one, and a slim layer's recipe that doesn't end with its seal or
+// any other with one.
 func (s ImageSpec) Validate() error {
 	if s.From != nil && s.Parent != "" {
 		return errors.New("only base starts from a container image")
@@ -117,13 +121,30 @@ func (s ImageSpec) Validate() error {
 			return fmt.Errorf("the step %s runs in a chroot of %q, which only a slim base's root is", st.Name, st.Chroot)
 		}
 	}
+	switch {
+	case s.SlimLayer() && (!image.IsKey(s.Kernel.Bundle) || s.Kernel.Rebuild):
+		return fmt.Errorf("a slim layer's build VM boots a kernel bundle, not %+v", s.Kernel)
+	case !s.SlimLayer() && s.Kernel != (Kernel{}):
+		return errors.New("only a slim layer's build VM boots a kernel bundle of its build's")
+	}
+	// A slim layer's recipe ends with its seal, and no other's has one.
+	for i, st := range s.Recipe.Steps {
+		last := i == len(s.Recipe.Steps)-1
+		if LayerSeal(st) != (s.SlimLayer() && last) {
+			return fmt.Errorf("a slim layer's recipe ends with its seal, and nothing else has one: step %d of %d, %s", i+1, len(s.Recipe.Steps), st.Name)
+		}
+	}
+	if s.SlimLayer() && len(s.Recipe.Steps) == 0 {
+		return errors.New("a slim layer's recipe ends with its seal")
+	}
 	return nil
 }
 
 // Validate returns an error for a tools build no backend runs: a
 // network that isn't a build's, images in another format than format
-// (the backend's ToolFormat), a base key that isn't one, or folders that
-// aren't absolute.
+// (the backend's ToolFormat), a base key that isn't one, folders that
+// aren't absolute, a slot past the run's, or a kernel but a bundle's
+// subset.
 func (s ToolsSpec) Validate(format string) error {
 	if err := buildNet(s.Net); err != nil {
 		return err
@@ -139,6 +160,9 @@ func (s ToolsSpec) Validate(format string) error {
 	}
 	if s.Slots < 0 || s.Slots > MaxToolSlots || s.Slot < 0 || s.Slot >= max(s.Slots, 1) {
 		return fmt.Errorf("tools build slot %d of %d isn't one of 0 to %d", s.Slot, s.Slots, MaxToolSlots-1)
+	}
+	if s.Kernel != (Kernel{}) && (!image.IsKey(s.Kernel.Bundle) || s.Kernel.Full || s.Kernel.Rebuild) {
+		return fmt.Errorf("a tools build VM boots a kernel bundle's subset, not %+v", s.Kernel)
 	}
 	return nil
 }

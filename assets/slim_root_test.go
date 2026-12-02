@@ -153,7 +153,13 @@ func TestSlimLists(t *testing.T) {
 func sealRoot(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	r := filepath.Join(dir, "root")
+	sealTree(t, filepath.Join(dir, "root"))
+	return dir
+}
+
+// sealTree is sealRoot's root, at r.
+func sealTree(t *testing.T, r string) {
+	t.Helper()
 	for _, d := range []string{
 		"home", "root/.ssh", "etc/ssh/devvm", "var/log/journal", "etc/apt/apt.conf.d", "etc/apt/sources.list.d",
 		"usr/local/share/ca-certificates", "var/lib/dbus",
@@ -169,21 +175,111 @@ func sealRoot(t *testing.T) string {
 	} {
 		must(t, os.WriteFile(filepath.Join(r, name), []byte(data), 0o600))
 	}
-	return dir
 }
 
 // runSeal runs build.sh seal on the root in dir, and returns its output
 // and whether it passed.
 func runSeal(t *testing.T, dir string) (string, bool) {
 	t.Helper()
+	return runBuildSh(t, dir, "seal")
+}
+
+// runBuildSh runs build.sh step in the harness dir, and returns its
+// output and whether it passed.
+func runBuildSh(t *testing.T, dir, step string) (string, bool) {
+	t.Helper()
 	script, err := FS.ReadFile("slim/build.sh")
 	must(t, err)
 	p := filepath.Join(dir, "build.sh")
 	must(t, os.WriteFile(p, script, 0o600))
-	cmd := exec.CommandContext(t.Context(), slimBash(t), p, "seal") //nolint:gosec // G204: devvm's own embedded script
+	cmd := exec.CommandContext(t.Context(), slimBash(t), p, step) //nolint:gosec // G204: devvm's own embedded script
 	cmd.Env = []string{"DEVVM_SLIM_TEST=" + dir, "PATH=/usr/bin:/bin"}
 	out, err := cmd.CombinedOutput()
 	return string(out), err == nil
+}
+
+// layerVM is a slim layer's build VM as its build leaves it, in the
+// harness's vm/: a root that passes the seal, with the build's user and
+// home folder, which a layer keeps, and what the VM's boot made of its
+// identity, which the seal takes out: ssh host keys, devvm-init's keys
+// and its record of the VM's ID, a machine ID, a journal and systemd's
+// credentials key.
+func layerVM(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	r := filepath.Join(dir, "vm")
+	sealTree(t, r)
+	for name, data := range map[string]string{ //nolint:gosec // G101: /etc/passwd's lines, which hold no password
+		"etc/passwd":                               "root:x:0:0:root:/root:/bin/bash\ncj:x:1000:1000::/home/cj:/bin/bash\n",
+		"home/cj/.bashrc":                          "echo hi\n",
+		"etc/ssh/ssh_host_ed25519_key":             "x",
+		"etc/ssh/ssh_host_ed25519_key.pub":         "x",
+		"etc/ssh/devvm/authorized_keys/cj":         "ssh-ed25519 x",
+		"var/lib/devvm/vm-id":                      "0123456789abcdef0123456789abcdef\n",
+		"etc/machine-id":                           "0123456789abcdef0123456789abcdef\n",
+		"var/lib/dbus/machine-id":                  "0123456789abcdef0123456789abcdef\n",
+		"var/log/journal/0123/system.journal":      "x",
+		"var/lib/systemd/credential.secret":        "x",
+		"usr/share/ca-certificates/mozilla/P.crt":  "-----BEGIN CERTIFICATE-----\nPUBLIC\n-----END CERTIFICATE-----\n",
+		"usr/local/share/ca-certificates/corp.crt": "-----BEGIN CERTIFICATE-----\nCORP\n-----END CERTIFICATE-----\n",
+		"etc/ssl/certs/ca-certificates.crt":        "-----BEGIN CERTIFICATE-----\nPUBLIC\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nCORP\n-----END CERTIFICATE-----\n",
+	} {
+		p := filepath.Join(r, name)
+		must(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		must(t, os.WriteFile(p, []byte(data), 0o600))
+	}
+	return dir
+}
+
+// A slim layer's seal takes out of its disk what the build VM's boot
+// made of its identity, keeps the build's user and home folder, and
+// passes; it refuses what it doesn't take out: the build's proxy or CAs
+// left, or a CA in the system's bundle that no file of the root's ships,
+// as one of yours would be.
+func TestSlimSealLayer(t *testing.T) {
+	dir := layerVM(t)
+	if out, ok := runBuildSh(t, dir, "seal-layer"); !ok {
+		t.Fatalf("a layer: %s", out)
+	}
+	r := filepath.Join(dir, "vm")
+	for _, gone := range []string{
+		"etc/ssh/ssh_host_ed25519_key", "etc/ssh/ssh_host_ed25519_key.pub", "etc/ssh/devvm/authorized_keys",
+		"var/lib/devvm/vm-id", "var/log/journal/0123", "var/lib/systemd/credential.secret",
+	} {
+		if _, err := os.Lstat(filepath.Join(r, gone)); err == nil {
+			t.Errorf("%s is still there", gone)
+		}
+	}
+	for _, empty := range []string{"etc/machine-id", "var/lib/dbus/machine-id"} {
+		if fi, err := os.Stat(filepath.Join(r, empty)); err != nil || fi.Size() != 0 {
+			t.Errorf("%s: %v", empty, err)
+		}
+	}
+	for _, kept := range []string{"home/cj/.bashrc", "var/log/journal"} {
+		if _, err := os.Stat(filepath.Join(r, kept)); err != nil {
+			t.Errorf("%s: %v", kept, err)
+		}
+	}
+	for name, c := range map[string]struct{ path, data, want string }{
+		"a proxy":      {"etc/environment", "https_proxy=http://10.0.0.1:3128\n", "/etc/environment"},
+		"sudo's proxy": {"etc/sudoers.d/devvm-build-proxy", "Defaults env_keep", "devvm-build-proxy"},
+		"a CA":         {"usr/local/share/ca-certificates/devvm-extra-1.crt", "x", "CA"},
+		"devvm's CAs":  {"etc/ssl/devvm.pem", "x", "devvm.pem"},
+		"root's keys":  {"root/.ssh/authorized_keys", "ssh-ed25519 x", "/root/.ssh"},
+		"an unshipped CA": {
+			"etc/ssl/certs/ca-certificates.crt",
+			"-----BEGIN CERTIFICATE-----\nPUBLIC\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nYOURS\n-----END CERTIFICATE-----\n",
+			"ca-certificates.crt",
+		},
+	} {
+		dir := layerVM(t)
+		p := filepath.Join(dir, "vm", c.path)
+		must(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		must(t, os.WriteFile(p, []byte(c.data), 0o600))
+		if out, ok := runBuildSh(t, dir, "seal-layer"); ok || !strings.Contains(out, c.want) || !strings.Contains(out, "the layer's disk holds") {
+			t.Errorf("%s: passed %v: %s", name, ok, out)
+		}
+	}
 }
 
 // The seal passes a root that holds nothing of the build's or anyone's,
@@ -217,6 +313,7 @@ func TestSlimSeal(t *testing.T) {
 		"skel's keys":      {"etc/skel/.ssh/authorized_keys", "ssh-ed25519 x", "/etc/skel/.ssh"},
 		"a CA's link":      {"etc/ssl/certs/devvm-extra-1.pem", "x", "/etc/ssl/certs"},
 		"ca.sh's copy":     {"var/lib/devvm-ca/bundle", "x", "/var/lib/devvm-ca"},
+		"a VM's ID":        {"var/lib/devvm/vm-id", "0123\n", "VM's ID"},
 	} {
 		dir := sealRoot(t)
 		p := filepath.Join(dir, "root", c.path)

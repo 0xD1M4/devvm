@@ -177,6 +177,7 @@ func internalDocLinks() map[string]string {
 		"snapshot_refused":           "for contributors",
 		"slim_refused":               "for contributors",
 		"slim_bundle_differs":        "for contributors",
+		"slim_layer_refused":         "for contributors",
 		"build_snapshot_unreachable": "for contributors",
 		// And the slim VMs it makes.
 		"slim_disks_failed":        "for contributors",

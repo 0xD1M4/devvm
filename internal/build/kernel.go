@@ -180,40 +180,77 @@ func (b Builds) FullSet(ctx context.Context, key string) error {
 // of the kernel (kernel.Declarations) against the current bundle, before
 // it's built: a line that isn't a declaration is refused
 // (layer_kernel_declaration_bad), and so is an option the kernel doesn't
-// build (layer_kernel_feature_missing); one that only the full set of
-// modules has gets the full set built (FullSet).
-func (b Builds) layerKernel(ctx context.Context, name image.Name) error {
+// build (layer_kernel_feature_missing). It returns the kernel the layer's
+// build VM boots: the current bundle, with the full set of modules when
+// a layer of name declares an option only that set builds (FullFor),
+// which is built first (FullSet).
+func (b Builds) layerKernel(ctx context.Context, name image.Name) (backend.Kernel, error) {
 	layers := name.Layers()
 	if len(layers) == 0 {
-		return nil
+		return backend.Kernel{}, nil
+	}
+	rec, ok := kernel.Current(b.Dirs)
+	if !ok {
+		return backend.Kernel{}, errors.New("no current kernel bundle for the slim layer " + name.String())
 	}
 	layer := layers[len(layers)-1]
 	data, err := b.LayerData(layer)
 	if err != nil {
-		return err
+		return backend.Kernel{}, err
 	}
 	opts, err := kernel.Declarations(data)
 	if d, ok := errors.AsType[*kernel.DeclarationError](err); ok {
-		return msg.LayerKernelDeclarationBad(layer, strconv.Itoa(d.Line), strconv.Quote(d.Text))
-	} else if err != nil || len(opts) == 0 {
-		return err
+		return backend.Kernel{}, msg.LayerKernelDeclarationBad(layer, strconv.Itoa(d.Line), strconv.Quote(d.Text))
+	} else if err != nil {
+		return backend.Kernel{}, err
 	}
-	rec, ok := kernel.Current(b.Dirs)
-	if !ok {
-		return errors.New("no current kernel bundle to check the layer " + layer + "'s against")
+	if len(opts) > 0 {
+		f, err := kernel.ReadFeatures(b.Dirs, rec.Key)
+		if err != nil {
+			return backend.Kernel{}, err
+		}
+		if missing, _ := f.Need(opts); missing != "" {
+			return backend.Kernel{}, msg.LayerKernelFeatureMissing(layer, missing, rec.PackageVersion)
+		}
 	}
-	f, err := kernel.ReadFeatures(b.Dirs, rec.Key)
+	k := backend.Kernel{Bundle: rec.Key, Full: FullFor(b.Env, name, rec.Key)}
+	if k.Full {
+		if err := b.FullSet(ctx, rec.Key); err != nil {
+			return backend.Kernel{}, err
+		}
+	}
+	return k, nil
+}
+
+// FullFor reports whether a layer of the image named name, as b reads
+// its scripts, declares a kernel option that only the full set of
+// bundle's modules builds (kernel.Declarations). A layer that isn't
+// there, or whose lines or the bundle's features can't be read, asks
+// nothing: its build checks its lines against the bundle it's built
+// with.
+func FullFor(b *Env, name image.Name, bundle string) bool {
+	layers := name.Layers()
+	if len(layers) == 0 {
+		return false
+	}
+	f, err := kernel.ReadFeatures(b.Dirs, bundle)
 	if err != nil {
-		return err
+		return false
 	}
-	missing, full := f.Need(opts)
-	if missing != "" {
-		return msg.LayerKernelFeatureMissing(layer, missing, rec.PackageVersion)
+	for _, layer := range layers {
+		data, err := b.LayerData(layer)
+		if err != nil {
+			continue
+		}
+		opts, err := kernel.Declarations(data)
+		if err != nil {
+			continue
+		}
+		if _, full := f.Need(opts); full {
+			return true
+		}
 	}
-	if full {
-		return b.FullSet(ctx, rec.Key)
-	}
-	return nil
+	return false
 }
 
 // buildBundle has the backend build spec, a kernel bundle's build alone

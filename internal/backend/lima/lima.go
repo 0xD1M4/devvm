@@ -649,16 +649,42 @@ func (l *machines) Delete(ctx context.Context, vm vmname.VM) error {
 
 // delete deletes a VM or an image's instance. A build VM (not a project
 // VM: an image's, the tools build's) loses its whole folder in devvm's
-// data folder too, its sandbox profile and records; a project VM's is its
+// data folder too, its sandbox profile and records, and the slim disks
+// its config names (slimbuild.go), which limactl delete leaves: on macOS
+// it's stopped as a slim VM is and their first bytes zeroed before Lima
+// parses them. A project VM's are its Delete's, and its folder its
 // teardown's.
 func (l *Lima) delete(ctx context.Context, vm vmname.VM) error {
+	var names []string
+	if !vm.IsProject() {
+		in, err := l.inspect(ctx, vm)
+		switch {
+		case err == nil:
+			names = slimNamed(in)
+		case !errors.Is(err, backend.ErrNotFound):
+			return err
+		}
+		if len(names) > 0 && l.OS == "darwin" {
+			if backend.Status(in.Status) != backend.StatusStopped {
+				if err := l.Stop(ctx, vm); err != nil {
+					return err
+				}
+			}
+			if err := (slimDisks{l}).zeroHeads(names); err != nil {
+				return err
+			}
+		}
+	}
 	if err := l.Runner.Run(ctx, msg.Deleting(shown(ctx, vm)), l.limactl(ctx, "delete", "-f", vm.String())); err != nil {
 		return backend.Logged(msg.DeleteFailed(vm))
 	}
 	if vm.IsProject() {
 		return nil
 	}
-	return os.RemoveAll(l.Dirs.VM(vm).Dir)
+	if err := os.RemoveAll(l.Dirs.VM(vm).Dir); err != nil {
+		return err
+	}
+	return slimDisks{l}.drop(ctx, vm, names)
 }
 
 // Rename renames a stopped VM's instance (limactl rename), its disk and
@@ -953,10 +979,8 @@ func (l *Lima) diskInfo(ctx context.Context, path string) (qemuImgInfo, error) {
 // overlay replaces vm's copy of src's disk with a qcow2 overlay of it: the
 // image's blocks are shared and the VM's disk holds only its changes. A
 // legacy disk that isn't qcow2 (Lima's layout changed) is kept as it is.
-// A slim VM's (layout's) is the copy of a slim base's raw template, which
-// Lima's QEMU keeps raw, so its overlay names raw as its backing format;
-// one of another format is refused, as then the guest would reach a
-// header devvm didn't write.
+// A slim VM's (layout's) is of a slim image's disk (slimDisks.format), as
+// its format names it.
 func (l *machines) overlay(ctx context.Context, src, vm vmname.VM, layout state.ImageLayout) error {
 	img, disk := l.disk(src), l.disk(vm)
 	if fi, err := os.Stat(img); err != nil || !fi.Mode().IsRegular() {
@@ -965,19 +989,21 @@ func (l *machines) overlay(ctx context.Context, src, vm vmname.VM, layout state.
 		}
 		return nil // no qcow2 disk to share: keep the copy
 	}
-	info, err := l.diskInfo(ctx, disk)
-	if err != nil {
-		return backend.Logged(msg.VMCreateFailed(vm))
-	}
-	format := "qcow2"
+	var format string
 	if layout == state.SlimLayout {
-		format = "raw"
-		if info.Format != format {
-			return fmt.Errorf("lima: %s's disk is %s, not a slim base's raw disk", vm, info.Format)
+		f, err := slimDisks{l.Lima}.format(ctx, src)
+		if err != nil {
+			return err
 		}
-	}
-	if info.Format != format {
-		return nil
+		format = f
+	} else {
+		info, err := l.diskInfo(ctx, disk)
+		if err != nil {
+			return backend.Logged(msg.VMCreateFailed(vm))
+		}
+		if format = "qcow2"; info.Format != format {
+			return nil
+		}
 	}
 	if err := os.Remove(disk); err != nil {
 		return err
@@ -988,7 +1014,9 @@ func (l *machines) overlay(ctx context.Context, src, vm vmname.VM, layout state.
 	return os.Chmod(disk, 0o600) // it may hold tokens: owner only
 }
 
-// overlayUsers returns the VMs whose disks are overlays of image's.
+// overlayUsers returns the VMs whose disks are overlays of image's, a
+// slim layer's image among them, whose disk is an overlay of its
+// parent's.
 func (l *images) overlayUsers(ctx context.Context, image vmname.VM) ([]vmname.VM, error) {
 	ins, err := l.list(ctx)
 	if err != nil {
@@ -996,7 +1024,7 @@ func (l *images) overlayUsers(ctx context.Context, image vmname.VM) ([]vmname.VM
 	}
 	var users []vmname.VM
 	for _, in := range ins {
-		if _, ok := in.Name.ImageKey(); ok {
+		if in.Name == image {
 			continue
 		}
 		if _, err := os.Stat(l.disk(in.Name)); err != nil {

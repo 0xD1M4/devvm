@@ -43,8 +43,15 @@ import (
 type slimDisks struct{ *Lima }
 
 // slimDiskRE is a slim VM's disk's name: devvm-, the 14 hex digits that
-// end the VM's name, 8 random hex digits and its role, root or mods.
-var slimDiskRE = regexp.MustCompile(`^` + regexp.QuoteMeta(vmname.Prefix) + `([0-9a-f]{` + fmt.Sprint(vmname.HashLen) + `})-[0-9a-f]{8}-(root|mods)$`)
+// end the VM's name, 8 random hex digits and its role, root or mods; or a
+// build VM's (an image's or a shared tool's, slimbuild.go), with build
+// in the place of the hash, which no project VM's name ends with, so the
+// first group is "", as vmname.VM's Hash is for a build VM.
+var slimDiskRE = regexp.MustCompile(`^` + regexp.QuoteMeta(vmname.Prefix) + `(?:([0-9a-f]{` + fmt.Sprint(vmname.HashLen) + `})|` + buildDisk + `)-[0-9a-f]{8}-(root|mods)$`)
+
+// buildDisk is what names a build VM's disk in the place of a project
+// VM's hash.
+const buildDisk = "build"
 
 // The roles of a slim VM's disks, which end their names.
 const (
@@ -75,11 +82,12 @@ func (d *limaDisk) UnmarshalJSON(b []byte) error {
 
 // names names a new slim VM's root and modules disks, in that order,
 // with a random part no disk in Lima's home has: no VM, nor a VM made
-// again while its old machine is aside, ever names another's.
+// again while its old machine is aside, ever names another's. A build
+// VM's, which isn't a project VM, have build in the place of its hash.
 func (d slimDisks) names(vm vmname.VM) ([]string, error) {
 	h, ok := vm.Hash()
 	if !ok {
-		return nil, fmt.Errorf("lima: %s isn't a project VM's name", vm)
+		h = buildDisk
 	}
 	for range 8 {
 		var r [4]byte
@@ -232,6 +240,40 @@ func (d slimDisks) of(in instance, k backend.Kernel) (slimVM, bool, error) {
 	s.sources[0], s.sources[1] = d.Dirs.SlimRoot(key), d.Dirs.KernelFile(bundle, mods)
 	s.kernel, s.initrd = d.Dirs.KernelFile(bundle, paths.KernelImageFile), d.Dirs.KernelFile(bundle, paths.KernelInitrdFile)
 	return s, true, nil
+}
+
+// format is the format of a slim image's disk, src's, on Linux, where
+// the guest of a VM made from it reaches its data and never a header:
+// raw for a slim base's, the template, which Lima's QEMU keeps raw, and
+// qcow2 for a slim layer's, which is devvm's overlay of its parent
+// image's disk (imageDisk). Any other is refused, as then a guest would
+// reach a header devvm didn't write.
+func (d slimDisks) format(ctx context.Context, src vmname.VM) (string, error) {
+	info, err := d.diskInfo(ctx, d.disk(src))
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case info.Format == "raw" && info.Backing == "":
+		return info.Format, nil
+	case info.Format == "qcow2" && d.imageDisk(info.Backing):
+		return info.Format, nil
+	}
+	return "", fmt.Errorf("lima: %s's disk is %s, backed by %q, not a slim base's raw disk or a slim layer's overlay of its image's", src, info.Format, info.Backing)
+}
+
+// imageDisk reports whether path is the disk of an image's instance in
+// devvm's Lima home.
+func (d slimDisks) imageDisk(path string) bool {
+	if path == "" || filepath.Base(path) != "disk" || filepath.Dir(filepath.Dir(path)) != filepath.Clean(d.Dirs.Lima) {
+		return false
+	}
+	vm, err := vmname.ParseListed(filepath.Base(filepath.Dir(path)))
+	if err != nil {
+		return false
+	}
+	_, ok := vm.ImageKey()
+	return ok
 }
 
 // disksDir is the folder of Lima's disks in its home, lima.

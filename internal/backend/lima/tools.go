@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
@@ -34,7 +36,9 @@ func toolsVMs() [backend.MaxToolSlots]vmname.VM {
 // is deleted first, and the first slot's build deletes those left in the
 // slots this run doesn't use (spec.Slots), so none stays however few
 // later runs use. The VM goes however the run ends (a cleanup on the ui
-// stack). The registry's guard has checked spec (ToolsSpec.Validate).
+// stack). On a slim base it's a slim build VM booting spec.Kernel
+// (slimbuild.go), whose disks go with it. The registry's guard has
+// checked spec (ToolsSpec.Validate).
 func (l *images) BuildTools(ctx context.Context, spec backend.ToolsSpec) error {
 	base, err := vmname.Image(spec.Base)
 	if err != nil {
@@ -77,24 +81,41 @@ func (l *images) BuildTools(ctx context.Context, spec backend.ToolsSpec) error {
 		}
 		_ = l.deleteIfThere(ctx, vm)
 	})
+	// A slim base's build VM is a slim VM of its own (slimbuild.go).
+	slim, err := slimBuilds{l.Lima}.sets(vm, in)
+	if err != nil {
+		return err
+	}
+	if (slim != nil) != (spec.Kernel != backend.Kernel{}) {
+		return fmt.Errorf("lima: a tools build in %s boots %+v, and a slim base's build VM, only its, boots a kernel bundle", base, spec.Kernel)
+	}
 	// Its steps: clone, configure (its new ssh port) and start, the script
-	// (the user's CAs before it), delete.
+	// (the user's CAs before it), delete; a slim one's disks, and its stop
+	// before its delete.
 	steps := 5
 	if !spec.Trust.None() {
 		steps++
 	}
+	if slim != nil {
+		steps += slimBuilds{l.Lima}.steps() + 1
+	}
 	// Each step names the tool it builds, not the build VM, which every
 	// tool's build in its slot shares.
 	ctx = withShown(l.WithSteps(ctx, steps), vm, msg.ToolsBuildVM(spec.Name).Text())
-	if err := l.Runner.Run(ctx, msg.CloningForTools(spec.Name), l.limactl(ctx, toolsArgs(base, vm, mounts, spec.Size)...)); err != nil {
+	if err := l.Runner.Run(ctx, msg.CloningForTools(spec.Name), l.limactl(ctx, append(toolsArgs(base, vm, mounts, spec.Size), slim...)...)); err != nil {
 		return backend.Logged(msg.VMCreateFailed(vm))
+	}
+	if slim != nil && l.overlays() {
+		if err := l.overlay(ctx, base, vm, state.SlimLayout); err != nil {
+			return err
+		}
 	}
 	// Behind a company proxy, through a proxy of devvm's (buildproxy.go).
 	conf, hp, proxyDone, err := buildProxy(ctx, l.Lima, vm, spec.Net)
 	if err != nil {
 		return err
 	}
-	if err := l.start(ctx, vm, nil, conf); err != nil {
+	if err := boot(ctx, &l.machines, vm, nil, spec.Kernel, conf); err != nil {
 		return err
 	}
 	if err := l.runScript(ctx, vm, spec.Trust.Add, true); err != nil {
@@ -106,6 +127,13 @@ func (l *images) BuildTools(ctx context.Context, spec backend.ToolsSpec) error {
 	cmd.Stdin = bytes.NewReader(slices.Concat(spec.Trust.Env, withProxy(hp, spec.Script).Data))
 	if err := l.Runner.Run(ctx, msg.BuildingTool(spec.Name), cmd); err != nil {
 		return backend.Logged(msg.ToolsBuildFailed())
+	}
+	// A slim one stopped first, as a slim VM is, so its disks are read
+	// as it's deleted only once it's stopped (delete).
+	if slim != nil {
+		if err := l.Stop(ctx, vm); err != nil {
+			return err
+		}
 	}
 	if err := l.delete(ctx, vm); err != nil {
 		return err

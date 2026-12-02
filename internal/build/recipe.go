@@ -98,14 +98,19 @@ func (b *Env) plan(in inputs, name image.Name) ([]planned, error) {
 	// of (packages.go).
 	lists := image.Step{Name: "apt.sh", Data: apt, Args: []string{"lists"}, Root: true}
 	// A slim layer's ends with the check that it left nothing of the
-	// kernel's in the image (assets/slim/layer-check.sh).
+	// kernel's in the image (assets/slim/layer-check.sh), then the seal
+	// of its disk (assets/slim/build.sh seal-layer).
 	var check []image.Step
 	if in.layout(b.Layout) == state.SlimLayout && len(layers) > 0 {
 		data, err := image.OwnScript(b.Assets, backend.SlimLayerCheck)
 		if err != nil {
 			return nil, err
 		}
-		check = []image.Step{{Name: backend.SlimLayerCheck, Data: data, Root: true}}
+		seal, err := image.OwnScript(b.Assets, backend.SlimBuildScript)
+		if err != nil {
+			return nil, err
+		}
+		check = []image.Step{{Name: backend.SlimLayerCheck, Data: data, Root: true}, backend.LayerSealStep(seal)}
 	}
 	for i, img := range name.Under() {
 		layer := layers[i]

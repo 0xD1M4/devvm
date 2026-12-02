@@ -325,6 +325,18 @@ type ImageSpec struct {
 	// (Slim's Take), from which no image is made: its build VM goes once
 	// its files are taken. Only a slim base's (SlimBase).
 	Bundle bool
+	// Kernel is the kernel bundle a slim layer's build VM boots, the
+	// current one, with the full set of modules when a layer of the image
+	// declares an option only that set builds: a slim layer's alone, which
+	// must have one, and never rebuilding DKMS modules, which a layer's
+	// build refuses (SlimLayerCheck).
+	Kernel Kernel
+}
+
+// SlimLayer reports whether s is a slim layer, built in a clone of its
+// parent's image as a slim VM, which boots s.Kernel.
+func (s ImageSpec) SlimLayer() bool {
+	return s.Layout == state.SlimLayout && s.Parent != ""
 }
 
 // SlimBase reports whether s is a slim base from the backend's own
@@ -446,6 +458,24 @@ const SlimLayerCheck = "slim/layer-check.sh"
 // kernel modules or kernel packages in the image.
 const ExitKernelOutput = 77
 
+// layerSealArg is SlimBuildScript's argument for a slim layer's seal.
+const layerSealArg = "seal-layer"
+
+// LayerSealStep is the step that ends a slim layer's recipe: the seal of
+// the build VM's disk, the layer's (SlimBuildScript seal-layer, script
+// being the script's own), as root. The backend runs it once the build's
+// CAs and proxy settings are out of the VM, which the seal checks, and
+// runs nothing in the VM after it, as it deletes the keys ssh logs in
+// with.
+func LayerSealStep(script []byte) image.Step {
+	return image.Step{Name: SlimBuildScript, Data: script, Args: []string{layerSealArg}, Root: true}
+}
+
+// LayerSeal reports whether s is a slim layer's seal (LayerSealStep).
+func LayerSeal(s image.Step) bool {
+	return s.Name == SlimBuildScript && slices.Equal(s.Args, []string{layerSealArg}) && s.Root && s.Chroot == ""
+}
+
 // PackagesDir is the folder in a build VM that Packages fills and empties:
 // assets/layers/apt.sh reads in/ and writes out/.
 const PackagesDir = "/var/cache/devvm/packages"
@@ -512,6 +542,10 @@ type ToolsSpec struct {
 	// Size is the build VM's CPUs and memory, for builds running side by
 	// side; zero fields are base's.
 	Size Size
+	// Kernel is the kernel bundle the build VM boots when base is a slim
+	// base, the current one, with its subset of modules; zero for a
+	// legacy base.
+	Kernel Kernel
 	// Hold takes the share's lock again for the run's cleanup that
 	// deletes a failed build's VM, which runs once the build has let go
 	// of it: false when another devvm holds it (a build, gc or the daily

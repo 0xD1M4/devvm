@@ -20,13 +20,13 @@ import (
 // instance is made again from those files, with slim.yaml: the template
 // as its disk, the kernel and initrd booted directly, with base's key on
 // the kernel's command line. It never starts, and its VMs are clones of
-// it (slimvm.go). Slim layers aren't made yet.
+// it (slimvm.go), as a slim layer's build VM is (slimbuild.go).
 
 // buildable refuses spec in a layout Lima doesn't build: a slim image but
-// a base from Ubuntu (image_layout_unbuilt), which only a test build asks
-// for (DEVVM_LAYOUT).
+// a base from Ubuntu and a layer on one (image_layout_unbuilt), which only
+// a test build asks for (DEVVM_LAYOUT).
 func buildable(spec backend.ImageSpec) error {
-	if spec.SlimBase() {
+	if spec.SlimBase() || spec.SlimLayer() && spec.From == nil {
 		return nil
 	}
 	return layoutBuilt(spec.Image, spec.Layout)

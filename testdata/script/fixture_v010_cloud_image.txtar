@@ -12,7 +12,8 @@
 # a killed import's, that nothing names. It keeps Lima's entries that no
 # record names, which may be the user's own Lima's. A test build's slim
 # base then builds beside 0.1.0's images, keeping the pin and them as they
-# are.
+# are, and a tool 0.1.0's app lacks builds in it, keeping 0.1.0's tool
+# images as they are.
 [!darwin] [!linux] skip 'a fixture for macOS and Linux only'
 env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 mkdir $HOME/src/db $HOME/src/app $HOME/src/web $HOME/src/scratch
@@ -106,6 +107,24 @@ exec sh -c 'cd "$DATA/images" && for k in $(grep -E "^[0-9a-f]{12}$" "$WORK/lega
 cmp stdout $WORK/legacy
 exec sh -c 'stub vms | sort | grep -vxF -f "$WORK/vms"'
 stdout -count=1 '^devvm-img-[0-9a-f]{12} Stopped$'
+
+# A tool that 0.1.0's app lacks builds in the slim base, in a slim build
+# VM whose disks go with it, and 0.1.0's tool images and their records
+# stay as they are.
+exec sh -c 'cd "$DATA/tools" && cat *.json'
+cp stdout $WORK/tools
+cd $HOME/src/app
+stub_reset
+exec devvm tools add rust
+stdout '^==> building_tools tools=rust \S+$'
+! stderr 'refused|corrupt|unreadable'
+stub_calls
+stdout '^limactl clone .* devvm-tools-build --set \.param\.devvm_vm_id="[0-9a-f]{32}" --set \.additionalDisks = \[\{"name":"devvm-build-'
+stdout '^limactl disk delete --tty=false --force devvm-build-[0-9a-f]{8}-root devvm-build-[0-9a-f]{8}-mods$'
+exec sh -c 'cd "$DATA/tools" && for f in *.erofs.json; do case $f in rust-*) ;; *) cat "$f" ;; esac; done'
+cmp stdout $WORK/tools
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks 2>/dev/null | wc -l'
+stdout '^ *0$'
 env DEVVM_LAYOUT=
 
 -- template.yaml --

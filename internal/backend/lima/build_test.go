@@ -57,7 +57,7 @@ func buildLima(t *testing.T, os string, parentStatus string) (*Lima, *fakeRunner
 				name = strings.TrimPrefix(c.argv[4], "--name=")
 			}
 			f.out["limactl list --json"] += `{"name":"` + name + `","status":"Stopped"}` + "\n"
-		case strings.HasPrefix(line, "limactl stop devvm-img-"+baseKey):
+		case strings.HasPrefix(line, "limactl stop devvm-img-"+baseKey) && parentStatus != "":
 			f.out["limactl list --json"] = strings.Replace(f.out["limactl list --json"], parentStatus, "Stopped", 1)
 		}
 	}
@@ -577,14 +577,15 @@ func TestBuildImageHostProxyRefused(t *testing.T) {
 	}
 }
 
-// Lima builds the legacy layout and a slim base from Ubuntu: a slim
-// layer or a slim --from base is refused, naming it, before anything
-// runs, and so is a VM of a layout Lima doesn't know.
+// Lima builds the legacy layout, and a slim base from Ubuntu and its
+// layers: a layer of a layout Lima doesn't know or a slim --from base is
+// refused, naming it, before anything runs, and so is a VM of a layout
+// Lima doesn't know.
 func TestLayoutRefused(t *testing.T) {
 	l, f := buildLima(t, "darwin", "")
-	layer := backend.ImageSpec{Image: "base+foo", Key: layerKey, Parent: baseKey, Layout: state.SlimLayout, Net: backend.NetInternet}
+	layer := backend.ImageSpec{Image: "base+foo", Key: layerKey, Parent: baseKey, Layout: "thin", Net: backend.NetInternet}
 	_, err := l.BuildImage(t.Context(), layer)
-	if got := msg.NamesOf(err); got != "image_layout_unbuilt backend=lima layout=slim what=base+foo" {
+	if got := msg.NamesOf(err); got != "image_layout_unbuilt backend=lima layout=thin what=base+foo" {
 		t.Errorf("BuildImage of a layer = %s", got)
 	}
 	from := baseSpec(t, l)

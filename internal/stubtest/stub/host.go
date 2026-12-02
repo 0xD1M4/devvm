@@ -175,7 +175,9 @@ func editor(c *call) int {
 // qcow2's magic (a slim base's disk, which the limactl stub copies),
 // else qcow2, backed by the file named in $STUB_DIR/backing-<instance>
 // (the disk's folder's name), if any; create makes the file, qcow2's
-// magic alone.
+// magic alone, and when it names a backing file (-b) that's in an
+// instance's folder, records it as that instance's, as qemu-img's header
+// would.
 func qemuImg(c *call) int {
 	c.log()
 	switch c.arg(0) {
@@ -190,6 +192,11 @@ func qemuImg(c *call) int {
 		}
 		c.print(info + "\n")
 	case "create":
+		if i := slices.Index(c.args, "-b"); i >= 0 && i+1 < len(c.args) && filepath.Base(c.last()) == "disk" {
+			if err := c.put("backing-"+filepath.Base(filepath.Dir(c.last())), []byte(c.args[i+1])); err != nil {
+				return c.status(err)
+			}
+		}
 		return c.status(writeFile(c.last(), []byte(qcow2Magic)))
 	}
 	return 0

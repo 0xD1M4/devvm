@@ -15,6 +15,7 @@ var docs = map[string]string{ //nolint:gosec // message IDs and pages, not crede
 	"snapshot_refused":                "internals/images#the-snapshot",
 	"slim_refused":                    "internals/images#what-devvm-checks-of-a-slim-bases-files",
 	"slim_bundle_differs":             "internals/images#the-kernel-bundle",
+	"slim_layer_refused":              "internals/images#slim-layers",
 	"slim_disks_failed":               "internals/lima#a-slim-vms-disks",
 	"slim_disks_copied":               "internals/lima#a-slim-vms-disks",
 	"slim_vm_busy":                    "internals/lima#a-slim-vms-disks",
