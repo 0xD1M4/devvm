@@ -123,6 +123,9 @@ root() {
     opts+=(--hook-dir=/usr/share/mmdebstrap/hooks/file-mirror-automount)
   fi
   # essential/unlink kept: the essential packages' .deb files stay, so they're recorded too.
+  # The man pages' folders stay, empty: the exclusions, which stay in the root's dpkg settings,
+  # leave them out, and update-alternatives fails a package whose alternative names a man page
+  # there, such as OpenJDK's java.1.gz.
   mmdebstrap --mode=root --variant=minbase --architectures="$(dpkg --print-architecture)" \
     --keyring="$F/ubuntu-archive.gpg" ${opts[@]+"${opts[@]}"} --skip=essential/unlink \
     --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
@@ -132,6 +135,7 @@ root() {
     --include="$list" \
     --setup-hook='if [ -f /etc/apt/preferences.d/devvm-snapshot ]; then mkdir -p "$1/etc/apt/preferences.d" && cp /etc/apt/preferences.d/devvm-snapshot "$1/etc/apt/preferences.d/"; fi' \
     --customize-hook='rm -f "$1/etc/apt/preferences.d/devvm-snapshot"' \
+    --customize-hook='for s in 1 2 3 4 5 6 7 8; do mkdir -p "$1/usr/share/man/man$s"; done' \
     --customize-hook='for d in "$1"/var/cache/apt/archives/*.deb; do [ ! -e "$d" ] || cp "$d" /var/cache/apt/archives/; done' \
     resolute "$ROOT" "${srcs[@]}"
 }
