@@ -44,6 +44,7 @@ func downloadSection(s *S) {
 	s.Check("a fresh data folder downloads base, signed two of three, with no build VM", d.first, Tail(20))
 	s.Check("a VM on the downloaded base boots its root, with its key, and its kernel", d.boots, Tail(20))
 	s.Check("devvm update downloads a gone kernel bundle and its full set from the published base, with no build VM", d.kernels, Tail(20))
+	s.Check("with Ubuntu's snapshot service unreachable, a base of other features builds here at the published base's snapshot, from its record's lists", d.atRecord, Builds(), Tail(20))
 	s.Check("a download cut halfway keeps its part, and the next run goes on from it", d.resume, Tail(20))
 	s.Check("a base one key alone signed is refused, and base is built on this machine", d.refused, Tail(20))
 }
@@ -373,6 +374,75 @@ func (d *pubBase) kernels() error {
 		return fmt.Errorf("downloads left: %q", left)
 	}
 	return nil
+}
+
+// atRecord builds base on this machine in the downloaded base's data
+// folder, with features the index has no root for, so the build stands
+// in for a download, at the pinned snapshot, the published base's: with
+// the snapshot service at an address nothing answers on, in Go and in the
+// build VM, its InRelease files and lists come from the record the
+// download kept, and apt asks the service for nothing. The cloud image
+// the build VM boots is the run's own, linked in, as a download pins
+// none.
+func (d *pubBase) atRecord() error {
+	env, first := d.firstEnv, d.firstDir
+	if env == nil {
+		return errNo
+	}
+	images := filepath.Join(first, "data", "devvm", "images")
+	if err := linkCloudImage(d.s.Paths.Images, images); err != nil {
+		return err
+	}
+	config := filepath.Join(first, "config", "devvm", "config.toml")
+	saved, _ := os.ReadFile(config)
+	defer func() { _ = os.WriteFile(config, saved, 0o600) }()
+	if err := os.WriteFile(config, []byte(`features = ["fzf"]`+"\n"), 0o600); err != nil {
+		return err
+	}
+	res, err := d.s.Run(Cmd{Args: []string{d.s.sb.devvm, "build", "base"}, Env: append(append([]string{}, env...), "DEVVM_SNAPSHOT_URL=http://127.0.0.1:9/ubuntu")})
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+	}
+	runlog := readText(CaptureLine(res.Out, `^ *log_details file=(.*)$`))
+	switch {
+	case !Matches(res.Out, `^==> base_download_none why=`) || !Matches(res.Out, `^==> building_image image=base key=`):
+		return fmt.Errorf("base wasn't built here:\n%s", lastLines(res.Out, 10))
+	case strings.Contains(res.Out, "snapshot_pinned"):
+		return errors.New("it pinned a snapshot")
+	case !Matches(runlog, `^\+ limactl shell .* sudo bash -s -- sources http://127\.0\.0\.1:9/ubuntu/`+d.index.Snapshot+`$`):
+		return errors.New("the build wasn't at the published base's snapshot")
+	case Matches(runlog, `^(Get|Hit|Err|Ign):[0-9]+ http://127\.0\.0\.1:9/`):
+		return errors.New("apt asked the snapshot service")
+	}
+	return nil
+}
+
+// linkCloudImage links the cloud image pinned in the images folder from
+// into the one to, with its pin, unless to has one pinned.
+func linkCloudImage(from, to string) error {
+	if Exists(filepath.Join(to, "ubuntu.json")) {
+		return nil
+	}
+	imgs, err := filepath.Glob(filepath.Join(from, "ubuntu", "*.img"))
+	if err != nil {
+		return err
+	}
+	if len(imgs) == 0 {
+		return fmt.Errorf("no cloud image in %s", from)
+	}
+	if err := os.MkdirAll(filepath.Join(to, "ubuntu"), 0o700); err != nil {
+		return err
+	}
+	for _, img := range imgs {
+		if err := os.Link(img, filepath.Join(to, "ubuntu", filepath.Base(img))); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(from, "ubuntu.json"))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(to, "ubuntu.json"), b, 0o600)
 }
 
 // resume cuts the root's file halfway with a 403 after it, then checks

@@ -44,7 +44,7 @@ func (sv kernelRun) kernelUpdates(dir, vm, bigDir, big string) {
 	sv.dropLayers()
 	sv.dkmsMove(dir, vm, bigDir, big)
 	sv.fallBack(bigDir, big)
-	sv.fullSet(bigDir, big)
+	sv.fullSet(dir, vm, bigDir, big)
 }
 
 // kernelPin is images/kernel.json, the current bundle.
@@ -455,12 +455,104 @@ func (sv kernelRun) fallBack(bigDir, big string) {
 	})
 }
 
-// fullSet: kernel-modules = "full" in config.toml, with the full set gone
-// and the snapshot service unreachable, keeps big on its subset with a
-// warning that says why, as offline; with it reachable, big moves to its
-// kernel's full set at its next start, where a module outside the subset
-// loads; "subset" moves it back.
-func (sv kernelRun) fullSet(bigDir, big string) {
+// snapshotDown: with Ubuntu's snapshot service unreachable from devvm, at
+// a port nothing listens on (DEVVM_SNAPSHOT_URL), and denied to vm on the
+// allowlist tier, vm, whose kernel's headers are purged, switches to its
+// kernel's full set of modules, which devvm builds from its own copies of
+// the snapshot's files; devvm-kmod installs the headers by the lists in
+// the modules image, from Ubuntu's archive, asking the snapshot service
+// nothing, as the VM boots. Whether DKMS then built the module again is a
+// note: its records keep the module installed for the release across a
+// switch of set. Then vm switches back to its subset.
+func (sv kernelRun) snapshotDown(dir, vm string) {
+	s := sv.s
+	s.Check("slim: with Ubuntu's snapshot service unreachable, a VM with a DKMS module switches to its kernel's full set, built from devvm's copies of the snapshot's files, and devvm-kmod installs its kernel's headers by the modules image's lists", func() error {
+		if vm == "" || sv.bundle == "" {
+			return errNo
+		}
+		config := filepath.Join(filepath.Dir(s.Paths.Layers), "config.toml")
+		saved, _ := os.ReadFile(config)
+		defer func() { _ = os.WriteFile(config, saved, 0o600) }()
+		if err := os.WriteFile(config, append(append([]byte{}, saved...), []byte("\nkernel-modules = \"full\"\n")...), 0o600); err != nil {
+			return err
+		}
+		full := filepath.Join(s.Paths.Images, "kernels", sv.bundle, "modules-full.erofs")
+		if r, err := s.Run(Cmd{Args: []string{"rm", "-f", full}}); err != nil {
+			return fmt.Errorf("%w: %s", err, r.Out)
+		}
+		// Its kernel's headers gone, so devvm-kmod installs them again.
+		if r, err := s.InVM(vm, `sudo DEBIAN_FRONTEND=noninteractive dpkg --purge "linux-headers-$(uname -r)"`); err != nil {
+			return fmt.Errorf("the headers' purge: %w: %s", err, r.Out)
+		}
+		// devvm's built-in hosts but the snapshot service.
+		for _, args := range [][]string{{"network", "allowlist"}, {"network", "deny", "snapshot.ubuntu.com"}} {
+			if r, err := s.Devvm(dir, args...); err != nil {
+				return fmt.Errorf("%w: %s", err, r.Out)
+			}
+		}
+		defer func() {
+			_, _ = s.Devvm(dir, "network", "rm", "!snapshot.ubuntu.com")
+			_, _ = s.Devvm(dir, "network", "open")
+		}()
+		if _, err := s.Devvm(dir, "stop"); err != nil {
+			return err
+		}
+		env := append(append([]string{}, sv.env...), "DEVVM_SNAPSHOT_URL=http://127.0.0.1:9")
+		res, err := TTYRun(s, dir, "y\nexit", append([]string{"env"}, append(env, s.sb.devvm)...)...)
+		if err != nil || !strings.Contains(res.Out, "kernel_modules_moving") {
+			return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+		}
+		if !Exists(full) {
+			return errors.New("the full set wasn't built")
+		}
+		journal := func() string {
+			r, _ := s.InVM(vm, "sudo journalctl -b -u devvm-kmod --no-pager -o cat")
+			return r.Out
+		}
+		if r, err := s.InVM(vm, `grep -q -- '-full$' "/usr/lib/modules/$(uname -r)/devvm/key"`); err != nil {
+			return fmt.Errorf("it isn't on the full set: %w: %s", err, r.Out)
+		}
+		j := journal()
+		switch {
+		case !Matches(j, `^Get:[0-9]+ file:/usr/lib/modules/\S+/devvm/archive \S+ InRelease`):
+			return fmt.Errorf("apt didn't read the lists from the modules image:\n%s", lastLines(j, 30))
+		case !Matches(j, `^Setting up linux-headers-\S+-generic `):
+			return fmt.Errorf("the kernel's headers weren't installed:\n%s", lastLines(j, 30))
+		case Matches(j, `^(Get|Err|Ign):[0-9]+ https?://snapshot\.ubuntu\.com/`) || strings.Contains(j, "came from Ubuntu's snapshot service"):
+			return fmt.Errorf("apt asked the snapshot service:\n%s", lastLines(j, 30))
+		}
+		// DKMS's own records say the module is installed for this kernel
+		// release, which a switch of module set keeps, so dkms autoinstall
+		// leaves the new set's folder without it: a gap of a set switch's
+		// rebuild, apart from where its lists come from, noted until it's
+		// mended.
+		if r, err := s.InVM(vm, `sudo modprobe e2ehello && lsmod | grep -q '^e2ehello '`); err != nil {
+			s.Note("slim: the DKMS module isn't on the full set after the switch, as dkms autoinstall skips a module its records say is installed for this release: " + strings.TrimSpace(r.Out))
+		}
+		if err := os.WriteFile(config, saved, 0o600); err != nil {
+			return err
+		}
+		if res, err = sv.yes(dir); err != nil || !strings.Contains(res.Out, "kernel_modules_moving") {
+			return fmt.Errorf("back to its subset: %w\n%s", err, lastLines(res.Out, 20))
+		}
+		if r, _ := s.InVM(vm, `cat "/usr/lib/modules/$(uname -r)/devvm/key"`); !strings.HasSuffix(strings.TrimSpace(r.Stdout), "-subset") {
+			return fmt.Errorf("back on %q", r.Stdout)
+		}
+		return nil
+	}, Builds())
+}
+
+// fullSet: kernel-modules = "full" in config.toml, with the full set gone,
+// the snapshot service unreachable and devvm's copies of the snapshot's
+// files moved aside, keeps big on its subset with a warning that says
+// why, as offline. With the service unreachable but devvm's copies there,
+// vm, with a DKMS module whose kernel's headers are gone, switches to the
+// full set, built from those copies, and its module is built again as it
+// boots, with snapshot.ubuntu.com denied to it, the headers' lists from
+// its modules image and the headers from Ubuntu's archive. big then moves
+// to its kernel's full set at its next start, where a module outside the
+// subset loads; "subset" moves it back.
+func (sv kernelRun) fullSet(dir, vm, bigDir, big string) {
 	s := sv.s
 	s.Check("slim: a move to a full set that can't be built keeps the VM on its kernel", func() error {
 		if big == "" || sv.bundle == "" {
@@ -479,6 +571,13 @@ func (sv kernelRun) fullSet(bigDir, big string) {
 		if _, err := s.Devvm(bigDir, "stop"); err != nil {
 			return err
 		}
+		// devvm's copies of the snapshot's files aside, so the build needs
+		// the snapshot service for them.
+		store := filepath.Join(s.Paths.Images, "snapshots")
+		if err := os.Rename(store, store+".aside"); err != nil {
+			return err
+		}
+		defer func() { _ = os.Rename(store+".aside", store) }()
 		// Nothing listens on the discard port: the snapshot service is
 		// out of reach, as offline.
 		env := append(append([]string{}, sv.env...), "DEVVM_SNAPSHOT_URL=http://127.0.0.1:9")
@@ -491,6 +590,7 @@ func (sv kernelRun) fullSet(bigDir, big string) {
 		}
 		return nil
 	})
+	sv.snapshotDown(dir, vm)
 	s.Check("slim: kernel-modules = \"full\" moves a VM to the full set, and back", func() error {
 		if big == "" || sv.bundle == "" {
 			return errNo

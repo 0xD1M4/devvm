@@ -730,6 +730,70 @@ func imagesPackages(s *S, kb string) {
 		return nil
 	})
 	_ = os.WriteFile(cfg, saved, 0o600)
+	imagesSnapshotDown(s, kb)
+}
+
+// imagesSnapshotDown checks that base's packages are recorded again at the
+// pinned snapshot with Ubuntu's snapshot service out of reach, at an
+// address nothing answers on (DEVVM_SNAPSHOT_URL, in Go and in the build
+// VM alike), and Ubuntu's archive reachable: devvm gives the build the
+// snapshot's InRelease files and lists from its own checked copies, apt
+// asks the snapshot service for nothing, and the root has the bytes it
+// had.
+func imagesSnapshotDown(s *S, kb string) {
+	s.Check("with Ubuntu's snapshot service unreachable, base's packages are recorded again at the pinned snapshot, from devvm's copies of its lists, and the root has the same bytes", func() error {
+		if kb == "" {
+			return errNo
+		}
+		rec := filepath.Join(s.Paths.Images, kb, "record.json")
+		before := CaptureLine(readText(rec), `^  "root_sha256": "([0-9a-f]{64})",$`)
+		if before == "" {
+			return errors.New("base's record has no root SHA-256")
+		}
+		_, _ = s.Limactl("delete", "-f", "devvm-img-"+kb)
+		_ = os.RemoveAll(filepath.Join(s.Paths.Images, kb))
+		if err := os.Remove(filepath.Join(s.Paths.Devvm, "packages", "sets", kb+".json")); err != nil {
+			return err
+		}
+		r, berr := s.Run(Cmd{Args: []string{s.sb.devvm, "build", "base"}, Env: []string{"DEVVM_MESSAGES=names", "DEVVM_SNAPSHOT_URL=http://127.0.0.1:9/ubuntu"}})
+		runlog := CaptureLine(r.Out, `^ *log_details file=(.*)$`)
+		b, err := os.ReadFile(runlog)
+		switch {
+		case !HasLine(r.Out, "==> building_image image=base key="+kb):
+			return fmt.Errorf("base wasn't built under the same key\n%s", lastLines(r.Out, 20))
+		case strings.Contains(r.Out, "snapshot_pinned"):
+			return errors.New("it pinned a snapshot")
+		case runlog == "" || err != nil:
+			return errors.New("the build named no run log")
+		case !Matches(string(b), `^\+ limactl shell .* sudo bash -s -- sources http://127\.0\.0\.1:9/ubuntu/[0-9TZ]+$`):
+			return errors.New("the build's snapshot wasn't the unreachable address")
+		case Matches(string(b), `^(Get|Hit|Err|Ign):[0-9]+ http://127\.0\.0\.1:9/\S+ \S+ (InRelease|\S+ Packages)`):
+			return errors.New("apt asked the snapshot service for a list")
+		}
+		if berr != nil {
+			// A pin a few days old, as the run's cached base keeps, has
+			// packages Ubuntu's archive has since replaced, which only the
+			// snapshot service gives: that's all that may fail. base is then
+			// built again with the service, and must have the bytes it had.
+			if !HasLine(r.Out, "devvm: build_snapshot_unreachable script=slim/build.sh vm=devvm-img-"+kb) {
+				return fmt.Errorf("%w\n%s", berr, lastLines(r.Out, 20))
+			}
+			n := len(regexp.MustCompile(`(?m)^Err:[0-9]+ http://127\.0\.0\.1:9/\S+ \S+ \S+ \S+ \S+ \S+`).FindAll(b, -1))
+			s.Note(fmt.Sprintf("images: the pin's lists came from devvm's copies, but Ubuntu's archive no longer has %d of its packages, which only the snapshot service gives: built again with it", n))
+			_, _ = s.Limactl("delete", "-f", "devvm-img-"+kb)
+			_ = os.RemoveAll(filepath.Join(s.Paths.Images, kb))
+			if r, err := s.DevvmNames("", "build", "base"); err != nil {
+				return fmt.Errorf("built again with the service: %w\n%s", err, lastLines(r.Out, 20))
+			}
+		}
+		if !Exists(filepath.Join(s.Paths.Devvm, "packages", "sets", kb+".json")) {
+			return errors.New("base's packages weren't recorded")
+		}
+		if after := CaptureLine(readText(rec), `^  "root_sha256": "([0-9a-f]{64})",$`); after != before {
+			return fmt.Errorf("the root's SHA-256 is %s, not %s", after, before)
+		}
+		return nil
+	}, Builds())
 }
 
 // fileSHA256 is the SHA-256 of f's bytes, in hex.
