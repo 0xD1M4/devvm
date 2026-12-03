@@ -11,9 +11,31 @@ import (
 	"github.com/devvmhq/devvm/internal/state"
 )
 
+// kernelNews says, from the daily check's record known, that a newer
+// kernel than the current bundle's, rec, is there for slim VMs: once
+// devvm's published base has it, when devvm takes its kernels from there
+// (published), and once Ubuntu's archive has it otherwise. With
+// published, a kernel the archive has had for over a week that the
+// published base still lacks is warned of (kernel_published_behind).
+func kernelNews(a *app, known kernel.Known, rec kernel.Record, published bool, now time.Time) {
+	// No published kernel known, as when its index can't be read: devvm
+	// update builds the archive's.
+	if !published || known.Published == "" {
+		if v := known.Newer(rec); v != "" {
+			a.u.Info(msg.KernelNewer(v))
+		}
+		return
+	}
+	if v := known.PublishedNewer(rec); v != "" {
+		a.u.Info(msg.KernelNewer(v))
+	} else if v, since := known.Behind(rec, now); v != "" {
+		a.u.Warn(msg.KernelPublishedBehind(since.Format(time.DateOnly), v))
+	}
+}
+
 // kernelNotice says, at a launch in a terminal on a machine with a current
-// kernel bundle, which only slim VMs have, that Ubuntu has a newer kernel
-// for them, from the daily check's record (kernel.Known), and starts the
+// kernel bundle, which only slim VMs have, that a newer kernel is there
+// for them, from the daily check's record (kernelNews), and starts the
 // check beside the launch when it's due. It never builds anything: devvm
 // update does. The check runs in the background, and the function it
 // returns, which the launch calls once it's done, waits at most
@@ -32,19 +54,15 @@ func kernelNotice(ctx context.Context, a *app) (wait func()) {
 	if !ok {
 		return none
 	}
+	now := time.Now()
 	known := kernel.ReadKnown(d)
-	if v := known.Newer(rec); v != "" {
-		a.u.Info(msg.KernelNewer(v))
-	}
+	// Without a builder, as the archive's news: nothing is checked then.
+	b, berr := a.builder()
+	kernelNews(a, known, rec, berr == nil && build.PublishedKernels{Builds: build.Builds{Env: b}}.On(), now)
 	if pin, err := state.ReadKernelPin(d); err == nil && known.Stale(pin.Made) {
 		a.u.Warn(msg.KernelCheckStale(cmp.Or(known.Checked, pin.Made).Format(time.DateOnly)))
 	}
-	now := time.Now()
-	if !known.Due(now) {
-		return none
-	}
-	b, err := a.builder()
-	if err != nil {
+	if berr != nil || !known.Due(now) {
 		return none
 	}
 	c, err := build.Archive{Env: b}.KernelChecker()

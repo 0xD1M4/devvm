@@ -139,6 +139,19 @@ type Env struct {
 	fellBack bool
 }
 
+// withReporter is a copy of e's settings, with r as its Reporter, and
+// none of a run's own state (lookUp's, and fallBack's), which the copy
+// keeps for itself. TestWithReporter fails on a field it doesn't name.
+func withReporter(e *Env, r msg.Reporter) *Env {
+	return &Env{
+		Dirs: e.Dirs, Assets: e.Assets, Backend: e.Backend, Review: e.Review, Tools: e.Tools, From: e.From, Layout: e.Layout,
+		Snapshots: e.Snapshots, SnapshotAt: e.SnapshotAt, SnapshotURL: e.SnapshotURL, ArchiveURL: e.ArchiveURL, BaseURL: e.BaseURL,
+		Local: e.Local, BaseKeys: e.BaseKeys, Now: e.Now, Version: e.Version, Lookup: e.Lookup, Reporter: r, Pick: e.Pick,
+		Force: e.Force, FreeSpace: e.FreeSpace, Building: e.Building, Arch: e.Arch, templateSize: e.templateSize,
+		publishedClient: e.publishedClient, downloadStall: e.downloadStall, downloadDelay: e.downloadDelay,
+	}
+}
+
 // archOf is the architecture a slim base's root is built for: arch (an
 // Env's Arch), or this machine's.
 func archOf(arch string) string { return cmp.Or(arch, runtime.GOARCH) }
@@ -339,7 +352,9 @@ func onHost(e *Env, c *fetch.Client) error {
 
 // KernelChecker is the daily check for a newer kernel, of Ubuntu's live
 // archive as this machine reaches it (finder): ArchiveURL, else your
-// ubuntu-mirror, else Ubuntu's own for this machine's architecture.
+// ubuntu-mirror, else Ubuntu's own for this machine's architecture; and
+// of the published base's index, when devvm takes its kernels from there
+// (PublishedKernels' On).
 func (b Archive) KernelChecker() (kernel.Checker, error) {
 	f, err := b.finder()
 	if err != nil {
@@ -349,7 +364,11 @@ func (b Archive) KernelChecker() (kernel.Checker, error) {
 	if err != nil {
 		return kernel.Checker{}, err
 	}
-	return kernel.Checker{Dirs: b.Dirs, Finder: f, Archive: cmp.Or(b.ArchiveURL, mirror)}, nil
+	c := kernel.Checker{Dirs: b.Dirs, Finder: f, Archive: cmp.Or(b.ArchiveURL, mirror)}
+	if k := (PublishedKernels{Builds(b)}); k.On() {
+		c.Published = k.version
+	}
+	return c, nil
 }
 
 // pin has the backend pin what base starts from, as how asks, and says

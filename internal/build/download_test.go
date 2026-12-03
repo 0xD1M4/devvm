@@ -474,10 +474,16 @@ func TestDownloadStallsInTime(t *testing.T) {
 		want  string
 		had   int64 // the part an earlier run left
 		part  int64
+		// kernel is a kernel's download, whose stall says so.
+		kernel bool
 	}{
 		"stalled midway": {
 			fails: []buildtest.Failure{{Cut: 100, Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}},
 			want:  "base_download_stalled", part: 100,
+		},
+		"a kernel's, stalled midway": {
+			fails: []buildtest.Failure{{Cut: 100, Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}},
+			want:  "kernel_download_stalled", part: 100, kernel: true,
 		},
 		"nothing ever came": {
 			fails: []buildtest.Failure{{Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}, {Hang: true}},
@@ -501,7 +507,7 @@ func TestDownloadStallsInTime(t *testing.T) {
 				if tc.had > 0 {
 					write(t, e.Dirs.Download(file.SHA256)+".part", string(body[:tc.had]))
 				}
-				f := fetched{Builds: Builds{e}, p: Published{Index: baseindex.Index{Serial: 1}}}
+				f := fetched{Builds: Builds{e}, p: Published{Index: baseindex.Index{Serial: 1}}, kernel: tc.kernel}
 				_, err := f.fetchAll(t.Context(), []baseindex.File{file})
 				got := msg.IDOf(err)
 				if pe, ok := errors.AsType[*PublishedError](err); ok && pe.Reason == PublishedUnreachable {

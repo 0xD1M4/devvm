@@ -115,7 +115,7 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 
 ### Highlights
 
-- New VMs share one read-only base of about 380 MB, each keeping only what it writes, about 40 MB at first, and boot Ubuntu's own kernel, which `devvm update` moves to Ubuntu's newest ([details](https://next.devvm.dev/docs/releases/0.2.1/#the-slim-layout), [details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
+- New VMs share one read-only base of about 380 MB, each keeping only what it writes, about 40 MB at first, and boot Ubuntu's own kernel, which `devvm update` keeps up to date ([details](https://next.devvm.dev/docs/releases/0.2.1/#the-slim-layout), [details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
 - Claude Code's plugins, MCP servers' logins, claude.ai connectors and `--setup-token` login all work in a VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-a-vm)).
 - The bugs you reported are fixed, among them 24-bit color, folder names such as `x--y`, and a folder's VM after your Mac restarts ([details](https://next.devvm.dev/docs/releases/0.2.1/#fixes)).
 - Your secrets are safer from VMs: the part of each VM's proxy that reads its traffic holds only that VM's secrets, in a sandbox ([details](https://next.devvm.dev/docs/releases/0.2.1/#each-vms-proxy-runs-as-two-processes)).
@@ -158,7 +158,7 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 </details>
 <details><summary>If you use images built only on your own machines</summary>
 
-- Set `base-download = false` in `config.toml`, as a first run otherwise downloads devvm's published base when it can, and `devvm rebuild base --local` builds base on this machine once ([downloading base](https://next.devvm.dev/docs/using/settings/#downloading-base), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+- Set `base-download = false` in `config.toml` to build base and its kernels on this machine, as devvm otherwise downloads devvm's published base and its kernels when it can ([downloading base](https://next.devvm.dev/docs/using/settings/#downloading-base), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
 
 </details>
 <details><summary>If you use a company proxy or network</summary>

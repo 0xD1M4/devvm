@@ -105,19 +105,30 @@ func (b downloads) wanted() bool {
 // PublishedOff when config.toml's base-download is false, and of
 // PublishedBackend for a backend without the base-download feature.
 func (b downloads) newest(ctx context.Context) (Published, error) {
+	if err := b.on(); err != nil {
+		return Published{}, err
+	}
+	return PublishedBases(b.Builds).Newest(ctx)
+}
+
+// on is nil when downloading is on, and otherwise why not: a
+// PublishedError of PublishedOff when config.toml's base-download is
+// false, and of PublishedBackend for a backend without the base-download
+// feature.
+func (b downloads) on() error {
 	on, err := settings.BaseDownload(b.Dirs)
 	switch {
 	case err != nil:
-		return Published{}, err
+		return err
 	case !on:
-		return Published{}, &PublishedError{Reason: PublishedOff, Err: errors.New("config.toml's base-download is false")}
+		return &PublishedError{Reason: PublishedOff, Err: errors.New("config.toml's base-download is false")}
 	case !b.Review.Allowed(b.Backend, backend.FeatureBaseDownload):
-		return Published{}, &PublishedError{
+		return &PublishedError{
 			Reason: PublishedBackend, backend: b.Backend.Name(),
 			Err: fmt.Errorf("the %s backend lacks the %s feature", b.Backend.Name(), backend.FeatureBaseDownload),
 		}
 	}
-	return PublishedBases(b.Builds).Newest(ctx)
+	return nil
 }
 
 // baseBuilt reports whether base is built at its key now: never before a
@@ -213,6 +224,9 @@ type fetched struct {
 	key    string
 	chain  image.Chain
 	recipe image.Recipe
+	// kernel is set for a kernel's files alone, which fetchAll's status
+	// line says.
+	kernel bool
 }
 
 // make downloads the record, the root and the bundle, unless it's kept
@@ -236,15 +250,8 @@ func (f fetched) make(ctx context.Context) error {
 	if !kept {
 		files = append(files, baseindex.FileOf(f.p.Kernel.Files, baseindex.RoleKernel))
 	}
-	unlockFiles, err := lockFiles(ctx, f.Builds, files)
-	if err != nil {
-		return err
-	}
+	at, unlockFiles, err := f.fetchLocked(ctx, files)
 	defer unlockFiles()
-	if err := f.space(files); err != nil {
-		return err
-	}
-	at, err := f.fetchAll(ctx, files)
 	if err != nil {
 		return err
 	}
@@ -267,12 +274,8 @@ func (f fetched) takeAll(ctx context.Context, at []string, files []baseindex.Fil
 		return refusedBy(err)
 	}
 	if !kept {
-		take := &slimTake{
-			dirs: f.Dirs, assets: f.Assets, arch: archOf(f.Arch), snapshot: f.p.Index.Snapshot, packages: func() state.PackageSet { return set },
-			bundleOnly: true, contents: contentsOf(files[2]), wantBundle: f.p.Kernel.Key,
-		}
-		if _, err := readTar(at[2], files[2], take.take); err != nil {
-			return refusedBy(err)
+		if err := f.takeBundle(at[2], files[2], set, f.p.Kernel.Key); err != nil {
+			return err
 		}
 	}
 	take := &slimTake{
@@ -293,6 +296,21 @@ func (f fetched) takeAll(ctx context.Context, at []string, files []baseindex.Fil
 		return err
 	}
 	return f.keep(ctx, pin, take.rootSHA)
+}
+
+// takeBundle takes the bundle's tar at name, the download of file, as a
+// build's bundle is taken (slimTake, bundleOnly): its .deb files among
+// set, the record's packages, and its key key. A check's refusal is
+// refusedBy's.
+func (f fetched) takeBundle(name string, file baseindex.File, set state.PackageSet, key string) error {
+	take := &slimTake{
+		dirs: f.Dirs, assets: f.Assets, arch: archOf(f.Arch), snapshot: f.p.Index.Snapshot, packages: func() state.PackageSet { return set },
+		bundleOnly: true, contents: contentsOf(file), wantBundle: key,
+	}
+	if _, err := readTar(name, file, take.take); err != nil {
+		return refusedBy(err)
+	}
+	return nil
 }
 
 // refusedBy is err, the end of a check of a download's files, as
@@ -422,7 +440,11 @@ func (f fetched) fetchAll(ctx context.Context, files []baseindex.File) ([]string
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := f.Status(msg.BaseDownloading(strconv.FormatInt(total>>20, 10), baseindex.Tag(f.p.Index.Serial)))
+	status := msg.BaseDownloading
+	if f.kernel {
+		status = msg.KernelDownloading
+	}
+	stop := f.Status(status(strconv.FormatInt(total>>20, 10), baseindex.Tag(f.p.Index.Serial)))
 	done := f.logProgress(ctx, at, total)
 	errs := make([]error, len(files))
 	var wg sync.WaitGroup
@@ -484,6 +506,8 @@ func (f fetched) fetchFailed(ctx context.Context, errs []error, had, got int64) 
 		return m // the company proxy's own refusal, such as its password unsaved
 	case got <= had:
 		return pubUnreachable(first) // nothing came this run: a build stands in, the parts kept
+	case f.kernel:
+		return msg.KernelDownloadStalled(first.Error())
 	}
 	return msg.BaseDownloadStalled(first.Error())
 }

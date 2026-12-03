@@ -2858,6 +2858,21 @@ func KernelDkmsFailedUnnamed(version string, vm vmname.VM) M {
 	return M{id: "kernel_dkms_failed_unnamed", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
+// KernelDownloadFallback is [kernel_download_fallback]: "devvm can't download the kernel or its modules from its published base ({{.why}}), so it builds them on this machine."
+func KernelDownloadFallback(why string) M {
+	return M{id: "kernel_download_fallback", vals: []val{{"why", why}}}
+}
+
+// KernelDownloadStalled is [kernel_download_stalled]: "Downloading the kernel from devvm's published base stalled, and devvm kept what came ({{.why}}). Run devvm update again to go on from there, or set base-download = false in config.toml to build it on this machine."
+func KernelDownloadStalled(why string) M {
+	return M{id: "kernel_download_stalled", vals: []val{{"why", why}}}
+}
+
+// KernelDownloading is [kernel_downloading]: "downloading the kernel from {{.tag}} ({{.size}} MB)"
+func KernelDownloading(size string, tag string) M {
+	return M{id: "kernel_downloading", vals: []val{{"size", size}, {"tag", tag}}}
+}
+
 // KernelFellBack is [kernel_fell_back]: "{{.vm}} didn't start on kernel {{.version}}, so devvm starts it on kernel {{.from}} again. Its next start asks before it tries {{.version}} again."
 func KernelFellBack(from string, version string, vm vmname.VM) M {
 	return M{id: "kernel_fell_back", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}}}
@@ -2968,6 +2983,11 @@ func KernelNotNewer(current string, time string, version string) M {
 	return M{id: "kernel_not_newer", vals: []val{{"current", current}, {"time", time}, {"version", version}}}
 }
 
+// KernelNotPublished is [kernel_not_published]: "Ubuntu has kernel {{.version}}, which devvm's published base doesn't have yet, so VMs on the slim layout keep the kernel they have. Run devvm update again in a day or two."
+func KernelNotPublished(version string) M {
+	return M{id: "kernel_not_published", vals: []val{{"version", version}}}
+}
+
 // KernelOwnDamaged is [kernel_own_damaged]: "{{.vm}} can't stay on kernel {{.from}}, as its files are damaged or gone: {{.why}}. devvm moves it to kernel {{.version}} without asking, and builds any DKMS modules it has again for that kernel."
 func KernelOwnDamaged(from string, version string, vm vmname.VM, why string) M {
 	return M{id: "kernel_own_damaged", vals: []val{{"from", from}, {"version", version}, {"vm", string(vm)}, {"why", why}}}
@@ -2976,6 +2996,11 @@ func KernelOwnDamaged(from string, version string, vm vmname.VM, why string) M {
 // KernelPinWaiting is [kernel_pin_waiting]: "waiting for another devvm to finish changing the current kernel"
 func KernelPinWaiting() M {
 	return M{id: "kernel_pin_waiting"}
+}
+
+// KernelPublishedBehind is [kernel_published_behind]: "devvm's published base has been behind Ubuntu's kernels since {{.date}}, and it still lacks kernel {{.version}}, so VMs on the slim layout lack its fixes. Set base-download = false in config.toml, and devvm update builds it on this machine."
+func KernelPublishedBehind(date string, version string) M {
+	return M{id: "kernel_published_behind", vals: []val{{"date", date}, {"version", version}}}
 }
 
 // KernelRetry is [kernel_retry]: "{{.vm}} didn't start on kernel {{.version}} at an earlier start, so it kept kernel {{.from}}. Try {{.version}} again?"
@@ -6875,6 +6900,9 @@ var specs = map[string]spec{
 	"kernel_damaged_kept":             {fields: []string{"folder", "from", "version", "vm", "why"}},
 	"kernel_dkms_failed":              {fields: []string{"modules", "version", "vm"}},
 	"kernel_dkms_failed_unnamed":      {fields: []string{"version", "vm"}},
+	"kernel_download_fallback":        {fields: []string{"why"}},
+	"kernel_download_stalled":         {fields: []string{"why"}},
+	"kernel_downloading":              {fields: []string{"size", "tag"}},
 	"kernel_fell_back":                {fields: []string{"from", "version", "vm"}},
 	"kernel_full_set_damaged":         {fields: []string{"file", "version", "why"}},
 	"kernel_full_set_damaged_kept":    {fields: []string{"file", "version", "vm", "why"}},
@@ -6897,8 +6925,10 @@ var specs = map[string]spec{
 	"kernel_newer":                    {fields: []string{"version"}},
 	"kernel_none":                     {fields: []string{"image"}},
 	"kernel_not_newer":                {fields: []string{"current", "time", "version"}},
+	"kernel_not_published":            {fields: []string{"version"}},
 	"kernel_own_damaged":              {fields: []string{"from", "version", "vm", "why"}},
 	"kernel_pin_waiting":              {},
+	"kernel_published_behind":         {fields: []string{"date", "version"}},
 	"kernel_retry":                    {fields: []string{"from", "version", "vm"}},
 	"kernel_snapshot_before_current":  {fields: []string{"current", "time"}},
 	"key_loaded":                      {},

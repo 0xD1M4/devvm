@@ -376,11 +376,11 @@ What `devvm update` does in each case:
 ## Kernel updates
 
 ```sh
-devvm update   # build Ubuntu's newer kernel, which every VM on the slim layout moves to at its next start
+devvm update   # download or build Ubuntu's newer kernel, which every VM on the slim layout moves to at its next start
 devvm restart  # move this folder's VM to it now
 ```
 
-Every VM on the slim layout boots Ubuntu's own kernel, which devvm keeps on this machine, one current kernel for all of them, so a new kernel builds no image again. At most once a day, a launch in a terminal checks Ubuntu's archive, or your [mirror](settings.md#an-ubuntu-mirror), for a newer kernel, and when it finds one, it says so and names `devvm update`. devvm never builds a kernel on its own, and `sudo apt upgrade` in a VM doesn't change the kernel it boots, so a kernel's fixes reach these VMs only through `devvm update` on this machine. `devvm update`, in any folder, builds the newer kernel before it does anything else, makes it current and says so, and each VM moves to it at its next start, while it's stopped:
+Every VM on the slim layout boots Ubuntu's own kernel, which devvm keeps on this machine, one current kernel for all of them, so a new kernel builds no image again. Unless `base-download = false` is in `config.toml`, devvm downloads the kernel from [its published base](#where-base-comes-from), and when it can't, it says why and builds the kernel on this machine. devvm never downloads or builds a kernel on its own, and `sudo apt upgrade` in a VM doesn't change the kernel it boots, so a kernel's fixes reach these VMs only through `devvm update` on this machine. `devvm update`, in any folder, downloads or builds the newer kernel before it does anything else, makes it current and says so, and each VM moves to it at its next start, while it's stopped:
 
 - **A VM without DKMS modules** moves without a question, and devvm says so.
 - **A VM with DKMS modules,** which devvm reads at each launch, is asked first, because its modules are built again for the new kernel as it boots, which can take minutes and can fail. A no keeps the VM on its kernel, with a warning at each start that it lacks the newer kernel's fixes, and the next start asks again. Without a terminal, devvm keeps the kernel and says to run it in one. A module that doesn't build is named in a warning, and `/var/lib/devvm/kmod-failed` in the VM says why. The build reads Ubuntu's snapshot service, `snapshot.ubuntu.com`, which devvm's built-in hosts include, so it works on the allowlist tier, but on the none tier the module isn't built.
@@ -389,12 +389,18 @@ Every VM on the slim layout boots Ubuntu's own kernel, which devvm keeps on this
 
 When `devvm update` can't move the VMs on, it says why, every VM keeps the kernel it has, and the command goes on with the folder's VM:
 
-- When the kernel's build fails, run `devvm update` again once its cause is fixed.
+- When the kernel's download or build fails, run `devvm update` again once its cause is fixed.
+- When Ubuntu has a newer kernel that devvm's published base doesn't have yet, run `devvm update` again in a day or two.
 - When the newer kernel isn't in Ubuntu's snapshot of the archive yet, run `devvm update` again in an hour.
 - When this machine's clock would have it build from an older snapshot than the current kernel's, check the clock.
 - When the current kernel's files are damaged, delete the folder devvm names, and `devvm update` builds it again.
 
-When the daily check hasn't read Ubuntu's archive for a week, each launch warns that the VMs may lack a newer kernel's fixes, so check this machine's network, and the `ubuntu-mirror` you set. A layer's or a shared tool's build needs the current kernel too, and when this machine has none, such as after you deleted `~/.local/share/devvm/images/kernel.json`, the build says so, and `devvm rebuild base` makes base's kernel current again. A VM on the [legacy layout](#vms-on-the-legacy-layout) boots the kernel on its own disk, which `sudo apt upgrade` in the VM updates. [Kernel updates](../internals/images.md#kernel-updates) has how devvm finds, builds and checks each kernel.
+At most once a day, a launch in a terminal checks Ubuntu's archive, or your [mirror](settings.md#an-ubuntu-mirror), and devvm's published base for a newer kernel. When the published base has a newer kernel, or Ubuntu's archive has one and devvm builds its kernels or knows of no published one, the launch says so and names `devvm update`. Each launch warns in two more cases:
+
+- **The daily check is a week behind:** it hasn't read Ubuntu's archive for a week, so the VMs may lack a newer kernel's fixes. Check this machine's network, and the `ubuntu-mirror` you set.
+- **The published base is a week behind:** Ubuntu has had a newer kernel for over a week, and devvm's published base still lacks it, so the VMs lack its fixes. `base-download = false` in `config.toml` has `devvm update` build it on this machine.
+
+A layer's or a shared tool's build needs the current kernel too, and when this machine has none, such as after you deleted `~/.local/share/devvm/images/kernel.json`, the build says so, and `devvm rebuild base` makes base's kernel current again. A VM on the [legacy layout](#vms-on-the-legacy-layout) boots the kernel on its own disk, which `sudo apt upgrade` in the VM updates. [Kernel updates](../internals/images.md#kernel-updates) has how devvm finds, builds and checks each kernel.
 
 ### Kernel modules
 
@@ -402,7 +408,7 @@ When the daily check hasn't read Ubuntu's archive for a week, each launch warns 
 kernel-modules = "full"  # in ~/.config/devvm/config.toml: every VM on the slim layout gets the kernel's full set
 ```
 
-Ubuntu's kernel keeps most of its drivers and features as modules. A VM gets a subset of them by default, about 1,070 modules of networking, file systems, crypto, block devices, virtio, vhost, KVM and the devices that Lima presents, which takes 40 to 46 MB. Ubuntu's full set, about 250 MB, is built only when [`kernel-modules`](settings.md#kernel-modules) is `full`, or when a layer declares a kernel feature that only the full set has ([kernel features a layer needs](customizing.md#kernel-features-a-layer-needs)). [The kernel's modules](../internals/images.md#the-kernels-modules) has the details.
+Ubuntu's kernel keeps most of its drivers and features as modules. A VM gets a subset of them by default, about 1,070 modules of networking, file systems, crypto, block devices, virtio, vhost, KVM and the devices that Lima presents, which takes 40 to 46 MB. Ubuntu's full set, about 250 MB, comes only when [`kernel-modules`](settings.md#kernel-modules) is `full`, or when a layer declares a kernel feature that only the full set has ([kernel features a layer needs](customizing.md#kernel-features-a-layer-needs)). devvm downloads it from its published base while that still has the kernel, and otherwise builds it. [The kernel's modules](../internals/images.md#the-kernels-modules) has the details.
 
 - **A VM moves between the two sets** at its next start, as it moves to a new kernel, and it's asked first when it has DKMS modules.
 - **A full set that fails to build,** such as offline, never stops a VM. It keeps the kernel it has, or starts with the subset, devvm says why, and its next start or `devvm update` builds the full set once that's fixed.

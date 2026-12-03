@@ -94,6 +94,31 @@ func (s Slim) Publish(root, tag string, alter func(role string, inner map[string
 	return p, nil
 }
 
+// WithFullSet is p with its bundle's full set of modules published in
+// tag's release, as devvm-basebuild publishes it: the full set's image,
+// of the bundle's UUID, in gzip, listed in the kernel's entry. image,
+// unless nil, is the image published in its place, as a builder that
+// cheats would publish one.
+func (p Publication) WithFullSet(tag string, img []byte) (Publication, error) {
+	if img == nil {
+		img = ErofsUUID(Erofs("devvm-mods", 8), image.ModulesUUID(p.Kernel.Key, "full"))
+	}
+	data, err := gz(img)
+	if err != nil {
+		return p, err
+	}
+	name := baseindex.FileName(baseindex.RoleModulesFull, p.Kernel.Key, p.Kernel.Arch)
+	f := baseindex.File{
+		Role: baseindex.RoleModulesFull, Name: name, Tag: tag, SHA256: sum(data), Size: int64(len(data)),
+		Contents: []baseindex.Inner{{Name: "modules-full.erofs", SHA256: sum(img), Size: int64(len(img))}},
+	}
+	files := maps.Clone(p.Files)
+	files[name] = data
+	p.Files = files
+	p.Kernel.Files = append(slices.Clone(p.Kernel.Files), f)
+	return p, nil
+}
+
 // record is the files of s's build's record: each snapshot suite's
 // InRelease and list, as apt.sh end numbers them, and packages.json, the
 // set of every package of the archive's.

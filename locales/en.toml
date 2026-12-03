@@ -991,6 +991,26 @@ other = "This machine has no current kernel for a build VM made from {{.image}} 
 description = "date is the day devvm last read Ubuntu's archive for a newer kernel, as 2026-12-01"
 other = "Ubuntu's archive hasn't been checked for a newer kernel since {{.date}}, so VMs on the slim layout may lack a newer kernel's fixes. Check this machine's network, and the ubuntu-mirror in config.toml if you set one."
 
+[kernel_downloading]
+description = "a status step: devvm downloads a kernel from its published base; tag is its release (base-20261209031700), size its files' in MB"
+other = "downloading the kernel from {{.tag}} ({{.size}} MB)"
+
+[kernel_not_published]
+description = "version is the kernel's package version, which Ubuntu's archive has"
+other = "Ubuntu has kernel {{.version}}, which devvm's published base doesn't have yet, so VMs on the slim layout keep the kernel they have. Run devvm update again in a day or two."
+
+[kernel_download_fallback]
+description = "why is why devvm can't download the kernel, or its full set of modules, in Go's words"
+other = "devvm can't download the kernel or its modules from its published base ({{.why}}), so it builds them on this machine."
+
+[kernel_download_stalled]
+description = "why is the network's error, in Go's words"
+other = "Downloading the kernel from devvm's published base stalled, and devvm kept what came ({{.why}}). Run devvm update again to go on from there, or set base-download = false in config.toml to build it on this machine."
+
+[kernel_published_behind]
+description = "version is the kernel's package version, Ubuntu's newest; date is the day devvm's daily check first found the published base behind Ubuntu's archive, as 2026-12-01"
+other = "devvm's published base has been behind Ubuntu's kernels since {{.date}}, and it still lacks kernel {{.version}}, so VMs on the slim layout lack its fixes. Set base-download = false in config.toml, and devvm update builds it on this machine."
+
 [kernel_newer]
 description = "version is the kernel's package version"
 other = "Ubuntu has a newer kernel, {{.version}}, for the VMs on the slim layout. Run devvm update in any folder to move them all to it."

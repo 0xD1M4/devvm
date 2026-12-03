@@ -36,7 +36,10 @@ func TestKernelUpdatePlan(t *testing.T) {
 	at := pin.Snapshot
 	check := func(name, want string) {
 		t.Helper()
-		got, err := u.plan(pin)
+		got, newer, err := u.plan(pin)
+		if newer {
+			t.Errorf("%s: newer", name)
+		}
 		if err != nil || got != want {
 			t.Errorf("%s: %q, %v; want %q", name, got, err, want)
 		}
@@ -50,8 +53,8 @@ func TestKernelUpdatePlan(t *testing.T) {
 	if err := os.WriteFile(e.Dirs.KernelCheck(), []byte(`{"newest": "7.0.0-99.99"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := u.plan(pin); err != nil || got == "" || got == at {
-		t.Errorf("a newer kernel: %q, %v", got, err)
+	if got, newer, err := u.plan(pin); err != nil || got == "" || got == at || !newer {
+		t.Errorf("a newer kernel: %q, %v, %v", got, newer, err)
 	}
 	if err := os.Remove(e.Dirs.KernelCheck()); err != nil {
 		t.Fatal(err)
@@ -73,8 +76,8 @@ func TestKernelUpdatePlan(t *testing.T) {
 	if err := os.WriteFile(rec, []byte(string(data[:4])+"cccccccccccc"+string(data[16:])), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := u.plan(changed); err != nil || got != at {
-		t.Errorf("a recipe changed: %q, %v; want %q", got, err, at)
+	if got, newer, err := u.plan(changed); err != nil || got != at || newer {
+		t.Errorf("a recipe changed: %q, %v, %v; want %q", got, newer, err, at)
 	}
 	// Damaged and there: named, for the user to delete, before anything
 	// builds (a build would refuse the folder it finds). Gone: its own
@@ -82,14 +85,14 @@ func TestKernelUpdatePlan(t *testing.T) {
 	if err := os.Remove(rec); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := u.plan(changed); got != "" || msg.IDOf(err) != "kernel_bundle_damaged" || !strings.Contains(msg.NamesOf(err), "folder="+e.Dirs.Kernel(changed.Current)+" ") {
+	if got, _, err := u.plan(changed); got != "" || msg.IDOf(err) != "kernel_bundle_damaged" || !strings.Contains(msg.NamesOf(err), "folder="+e.Dirs.Kernel(changed.Current)+" ") {
 		t.Errorf("damaged: %q, %v", got, msg.NamesOf(err))
 	}
 	if err := os.RemoveAll(e.Dirs.Kernel(changed.Current)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := u.plan(changed); err != nil || got != at {
-		t.Errorf("gone: %q, %v; want %q", got, err, at)
+	if got, newer, err := u.plan(changed); err != nil || got != at || newer {
+		t.Errorf("gone: %q, %v, %v; want %q", got, newer, err, at)
 	}
 	// devvm update warns of either, and goes on to the folder's VM.
 	said := &msg.Recorder{}

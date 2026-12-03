@@ -16,8 +16,11 @@ import (
 // kernel"): at most once a day, a launch on a machine with a current
 // kernel bundle reads Ubuntu's live archive, or your mirror, for the
 // kernel linux-image-generic depends on (ubuntu.Finder.Kernel), and
-// keeps it in images/kernel-check.json. A newer one than the current
-// bundle's is said, and devvm update builds it; the check only reports.
+// keeps it in images/kernel-check.json, with the newest kernel devvm's
+// published base has, when devvm downloads its kernels from there. A
+// newer one than the current bundle's is said, the published one's when
+// devvm downloads them, and devvm update downloads or builds it; the
+// check only reports.
 
 // CheckEvery is how often a launch checks for a newer kernel.
 const CheckEvery = 24 * time.Hour
@@ -26,12 +29,17 @@ const CheckEvery = 24 * time.Hour
 const checkTimeout = 20 * time.Second
 
 // Known is the daily check's record: the newest kernel's package version
-// it found and when, and when it last tried, found or not, so an offline
-// machine tries once a day too.
+// it found in the archive, since when the archive has had a kernel newer
+// than the published base's (Since), when it last read the archive, when it last tried, found or not, so an
+// offline machine tries once a day too, and the newest kernel devvm's
+// published base has for this machine (Published), when devvm downloads
+// its kernels from there.
 type Known struct {
-	Newest  string    `json:"newest,omitempty"`
-	Checked time.Time `json:"checked,omitzero"`
-	Tried   time.Time `json:"tried,omitzero"`
+	Newest    string    `json:"newest,omitempty"`
+	Since     time.Time `json:"since,omitzero"`
+	Published string    `json:"published,omitempty"`
+	Checked   time.Time `json:"checked,omitzero"`
+	Tried     time.Time `json:"tried,omitzero"`
 }
 
 // ReadKnown reads the record. A missing or unreadable one is none, which
@@ -39,7 +47,8 @@ type Known struct {
 func ReadKnown(d paths.Dirs) Known {
 	var k Known
 	data, err := os.ReadFile(d.KernelCheck())
-	if err != nil || json.Unmarshal(data, &k) != nil || !recordWord.MatchString(k.Newest) && k.Newest != "" {
+	word := func(s string) bool { return s == "" || recordWord.MatchString(s) }
+	if err != nil || json.Unmarshal(data, &k) != nil || !word(k.Newest) || !word(k.Published) {
 		return Known{}
 	}
 	return k
@@ -76,6 +85,28 @@ func (k Known) Newer(rec Record) string {
 	return k.Newest
 }
 
+// PublishedNewer is the kernel devvm's published base has that's newer
+// than the current bundle's, rec: "" for none.
+func (k Known) PublishedNewer(rec Record) string {
+	if k.Published == "" || !ubuntu.Newer(k.Published, rec.PackageVersion) {
+		return ""
+	}
+	return k.Published
+}
+
+// Behind is the kernel the archive has that's newer than the current
+// bundle's, rec, and than the published base's, when the published base
+// has lagged the archive for over StaleAfter at now, and since when: ""
+// for none. A published base that lags by that much is likely a pipeline
+// that stopped, which would otherwise hide a kernel's fixes without a
+// word.
+func (k Known) Behind(rec Record, now time.Time) (string, time.Time) {
+	if k.Newer(rec) == "" || !k.lags() || k.Since.IsZero() || now.Sub(k.Since) <= StaleAfter {
+		return "", time.Time{}
+	}
+	return k.Newest, k.Since
+}
+
 // Current is the current kernel bundle's record: ok false when none is
 // current, as on a machine with no slim base, or its record can't be read.
 func Current(d paths.Dirs) (Record, bool) {
@@ -95,9 +126,20 @@ type Checker struct {
 	Dirs    paths.Dirs
 	Finder  *ubuntu.Finder
 	Archive string
+	// Published, when set, is the newest kernel's package version that
+	// devvm's published base has for this machine, its index checked: ""
+	// for none. It's set when devvm downloads its kernels from there.
+	Published func(ctx context.Context) (string, error)
 }
 
-// Refresh checks the archive, within checkTimeout, and records what it
+// lags reports whether the archive's newest kernel k knows of is newer
+// than the published base's.
+func (k Known) lags() bool {
+	return k.Newest != "" && (k.Published == "" || ubuntu.Newer(k.Newest, k.Published))
+}
+
+// Refresh checks the archive, and the published base when Published is
+// set, each within checkTimeout, and records what it
 // found, with now as the try's time. A pocket older than the current
 // bundle's snapshot is passed over, so it can't make a newer kernel look
 // older, and when every one is, nothing was checked; one over a week old
@@ -109,21 +151,41 @@ func (c Checker) Refresh(ctx context.Context, now time.Time) error {
 	if !ok {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
-	defer cancel()
 	k := ReadKnown(c.Dirs)
 	k.Tried = now
 	since, err := ubuntu.ParseSnapshotTime(rec.Snapshot)
 	if err != nil {
 		return err
 	}
-	v, err := c.Finder.Kernel(ctx, c.Archive, since.Add(-24*time.Hour))
+	lagged, was := k.lags(), k.Published
+	archive, cancel := context.WithTimeout(ctx, checkTimeout)
+	v, err := c.Finder.Kernel(archive, c.Archive, since.Add(-24*time.Hour))
+	cancel()
 	switch {
 	case err == nil:
 		k.Newest, k.Checked = v, now
 	case errors.Is(err, ubuntu.ErrNoKernel):
 		// Nothing read is no check: Checked stays as it was.
 		err = nil
+	}
+	if c.Published != nil {
+		index, cancel := context.WithTimeout(ctx, checkTimeout)
+		pub, perr := c.Published(index)
+		cancel()
+		if perr == nil {
+			k.Published = pub
+		}
+		err = errors.Join(err, perr)
+	}
+	// Since is when the published base started lagging the archive, kept
+	// while it lags, however often the archive moves on meanwhile, and
+	// started again when the published kernel moves on, as a pipeline
+	// that runs a few days behind isn't one that stopped.
+	switch {
+	case !k.lags():
+		k.Since = time.Time{}
+	case !lagged || k.Since.IsZero() || ubuntu.Newer(k.Published, was):
+		k.Since = now
 	}
 	data, merr := json.Marshal(k)
 	if merr != nil {

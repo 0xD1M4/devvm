@@ -123,9 +123,11 @@ func (b Builds) FullSetBuildable(key string) (bool, error) {
 }
 
 // FullSet makes sure the kernel bundle with key, kept on this machine,
-// has its full set of modules: built from the bundle's own snapshot when
-// it lacks one, which gives the same bundle, as its key holds everything
-// that made it. A damaged full set is refused, naming the file to delete
+// has its full set of modules: downloaded from the newest published base
+// when that lists the bundle with one (PublishedKernels' fullSet), and
+// otherwise built from the bundle's own snapshot when it lacks one, which
+// gives the same bundle, as its key holds everything that made it. A
+// damaged full set is refused, naming the file to delete
 // (kernel_full_set_damaged), a bundle whose record can't be read names
 // its folder and devvm update (kernel_full_set_no_record), and one this
 // devvm can't build (FullSetBuildable) isn't built at all
@@ -154,6 +156,11 @@ func (b Builds) FullSet(ctx context.Context, key string) error {
 	}
 	defer unlock()
 	if ok, err := kept(); ok || err != nil {
+		return err
+	}
+	// The newest published base's, when it still lists the bundle with
+	// one: otherwise, saying why, it's built.
+	if done, err := (PublishedKernels{b}).fullSet(ctx, key); err != nil || done {
 		return err
 	}
 	rec, err := kernel.ReadRecord(b.Dirs, key)

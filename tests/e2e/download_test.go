@@ -33,8 +33,9 @@ import (
 // the run's own, and a server on this machine serves it as devvmhq/base
 // does. Each check downloads into a fresh data folder of its own, and a
 // Lima home of its own, which the section deletes: a first run downloads
-// base and makes no build VM, and a VM on it boots its root and kernel; a
-// download cut halfway keeps its part and the next run goes on from it;
+// base and makes no build VM, and a VM on it boots its root and kernel;
+// devvm update downloads a kernel bundle that's gone, and its full set,
+// with no build VM; a download cut halfway keeps its part and the next run goes on from it;
 // and a base one key alone signed is refused, and base is built here.
 func downloadSection(s *S) {
 	d := &pubBase{s: s, cache: filepath.Join(slotWork(0), "basebuild", runtime.GOARCH)}
@@ -42,6 +43,7 @@ func downloadSection(s *S) {
 	s.Check("devvm-basebuild builds and packs the published base on this machine, in its container", d.publish, Builds(), Tail(20))
 	s.Check("a fresh data folder downloads base, signed two of three, with no build VM", d.first, Tail(20))
 	s.Check("a VM on the downloaded base boots its root, with its key, and its kernel", d.boots, Tail(20))
+	s.Check("devvm update downloads a gone kernel bundle and its full set from the published base, with no build VM", d.kernels, Tail(20))
 	s.Check("a download cut halfway keeps its part, and the next run goes on from it", d.resume, Tail(20))
 	s.Check("a base one key alone signed is refused, and base is built on this machine", d.refused, Tail(20))
 }
@@ -188,13 +190,10 @@ func (d *pubBase) serve(fr baseindex.Fragment) error {
 }
 
 // tag puts each of files in the release tag, reading the published
-// files but the full set of modules, which no check downloads.
+// files.
 func (d *pubBase) tag(files []baseindex.File, tag string) error {
 	for f := range files {
 		files[f].Tag = tag
-		if files[f].Role == baseindex.RoleModulesFull {
-			continue
-		}
 		b, err := os.ReadFile(filepath.Join(d.cache, files[f].Name))
 		if err != nil {
 			return err
@@ -320,6 +319,58 @@ func (d *pubBase) boots() error {
 		return fmt.Errorf("the root it booted isn't %s's", root)
 	case !HasLine(strings.ReplaceAll(res.Out, "\r", ""), d.release):
 		return fmt.Errorf("uname -r isn't the published kernel's %s", d.release)
+	}
+	return nil
+}
+
+// kernels deletes the current kernel bundle's folder in the downloaded
+// base's data folder, asks for every module, and runs devvm update in a
+// VM's folder: it downloads the bundle and its full set from the
+// published base, with no build VM, and leaves no download; then the VM
+// is deleted.
+func (d *pubBase) kernels() error {
+	env, first := d.firstEnv, d.firstDir
+	if env == nil {
+		return errNo
+	}
+	project := filepath.Join(first, "kern")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		return err
+	}
+	defer func() {
+		_, _ = d.s.Run(Cmd{Args: []string{d.s.sb.devvm, "rm", "--force", "--no-export"}, Dir: project, Env: env})
+	}()
+	if res, err := d.s.Run(Cmd{Args: []string{d.s.sb.devvm, "--network", "open", "--agents", "none"}, Dir: project, Stdin: "exit\n", Env: env}); err != nil {
+		return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+	}
+	images := filepath.Join(first, "data", "devvm", "images")
+	bundle := filepath.Join(images, "kernels", d.index.Kernels[0].Key)
+	if err := os.Chmod(bundle, 0o700); err != nil { //nolint:gosec // G302: a folder, writable for its removal
+		return err
+	}
+	if err := os.RemoveAll(bundle); err != nil {
+		return err
+	}
+	config := filepath.Join(first, "config", "devvm", "config.toml")
+	full := `features = ["cli-tools", "fzf", "omb"]` + "\n" + `kernel-modules = "full"` + "\n"
+	if err := os.WriteFile(config, []byte(full), 0o600); err != nil {
+		return err
+	}
+	res, err := d.s.Run(Cmd{Args: []string{d.s.sb.devvm, "update", "--force"}, Dir: project, Stdin: "exit\n", Env: env})
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, lastLines(res.Out, 20))
+	}
+	runlog := readText(CaptureLine(res.Out, `^ *log_details file=(.*)$`))
+	left, _ := filepath.Glob(filepath.Join(images, ".downloads", "*"))
+	switch {
+	case strings.Contains(res.Out, "kernel_building") || strings.Contains(res.Out, "building_full_set") || strings.Contains(runlog, "limactl shell"):
+		return errors.New("a kernel was built")
+	case strings.Contains(res.Out, "kernel_download_fallback"):
+		return fmt.Errorf("it didn't download:\n%s", lastLines(res.Out, 10))
+	case !Exists(filepath.Join(bundle, "bundle.txt")) || !Exists(filepath.Join(bundle, "modules-full.erofs")):
+		return errors.New("the bundle or its full set isn't there")
+	case len(left) != 0:
+		return fmt.Errorf("downloads left: %q", left)
 	}
 	return nil
 }

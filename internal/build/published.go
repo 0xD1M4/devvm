@@ -18,6 +18,7 @@ import (
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/state"
+	"github.com/devvmhq/devvm/internal/ubuntu"
 )
 
 // devvm's published base is a slim base's root and kernel bundle that CI
@@ -102,6 +103,21 @@ func pubUnreachable(err error) error { return &PublishedError{Reason: PublishedU
 // root devvm works out for its snapshot, architecture and features, with
 // the kernel whose key devvm works out. A failure is a PublishedError.
 func (b PublishedBases) Newest(ctx context.Context) (Published, error) {
+	p, err := b.Index(ctx)
+	if err != nil {
+		return Published{}, err
+	}
+	if err := b.notOlder(p.Index); err != nil {
+		return Published{}, typed(err)
+	}
+	p, err = b.entry(p)
+	return p, typed(err)
+}
+
+// Index is Newest's checks of the newest published base's index, up to
+// recording its serial: its entries aren't looked for, which a kernel
+// alone needs none of (Kernel).
+func (b PublishedBases) Index(ctx context.Context) (Published, error) {
 	if len(b.BaseKeys) == 0 {
 		return Published{}, pubNone(errors.New("this devvm has no base keys to check one with"))
 	}
@@ -127,11 +143,33 @@ func (b PublishedBases) Newest(ctx context.Context) (Published, error) {
 	if err := b.accept(ctx, p); err != nil {
 		return Published{}, typed(err)
 	}
-	if err := b.notOlder(i); err != nil {
-		return Published{}, typed(err)
+	return p, nil
+}
+
+// Kernel is p's newest kernel bundle for this devvm's architecture whose
+// key devvm works out from its versions and its own copies of the
+// bundle's files, with a record that one of p's roots on that
+// architecture names it with, which its download is checked against: ok
+// is false for none. An entry whose key isn't its versions' is passed
+// over, as no download of it could be checked.
+func (b PublishedBases) Kernel(p Published) (k baseindex.Kernel, record baseindex.File, ok bool) {
+	arch := archOf(b.Arch)
+	for _, c := range p.Index.Kernels {
+		if c.Arch != arch || ok && !ubuntu.Newer(c.PackageVersion, k.PackageVersion) {
+			continue
+		}
+		bundle, err := image.NewBundle(b.Assets, c.PackageVersion, arch, p.Index.Snapshot, c.Busybox)
+		if err != nil || bundle.Key() != c.Key {
+			continue
+		}
+		for _, r := range p.Index.Roots {
+			if r.Arch == arch && r.Kernel == c.Key {
+				k, record, ok = c, baseindex.FileOf(r.Files, baseindex.RoleRecord), true
+				break
+			}
+		}
 	}
-	p, err = b.entry(p)
-	return p, typed(err)
+	return k, record, ok
 }
 
 // typed is err as a PublishedError: as it is when it's one, and refused

@@ -698,12 +698,13 @@ type slimKept struct{}
 // days. -sigs ROLE signs with that role's key alone; -alter qcow2 puts a
 // disk header in its root, and -alter uuid gives its root another key's
 // UUID, both after two keys sign them; -cut serves the first half of the
-// root's file to the first request for it, then a 403 to the next.
+// root's file to the first request for it, then a 403 to the next; -full
+// publishes the bundle's full set of modules too.
 func baseServer(ts *testscript.TestScript, neg bool, args []string) {
-	usage := "usage: base_server [-sigs ROLE] [-alter qcow2|uuid] [-cut]"
+	usage := "usage: base_server [-sigs ROLE] [-alter qcow2|uuid] [-cut] [-full]"
 	roles := []minisign.Role{minisign.CI, minisign.Cosign}
 	var alter func(string, map[string][]byte)
-	cut := false
+	cut, full := false, false
 	for ; len(args) > 0; args = args[1:] {
 		switch {
 		case args[0] == "-sigs" && len(args) > 1:
@@ -712,6 +713,8 @@ func baseServer(ts *testscript.TestScript, neg bool, args []string) {
 			alter, args = baseAlter(ts, args[1]), args[1:]
 		case args[0] == "-cut":
 			cut = true
+		case args[0] == "-full":
+			full = true
 		default:
 			ts.Fatalf("%s", usage)
 		}
@@ -730,6 +733,10 @@ func baseServer(ts *testscript.TestScript, neg bool, args []string) {
 	ts.Check(err)
 	p, err := pub.Publish(root, baseindex.Tag(serial), alter)
 	ts.Check(err)
+	if full {
+		p, err = p.WithFullSet(baseindex.Tag(serial), nil)
+		ts.Check(err)
+	}
 	srv := buildtest.NewBaseHandler()
 	srv.Server = httptest.NewTLSServer(srv)
 	ts.Defer(srv.Close)

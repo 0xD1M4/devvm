@@ -3,6 +3,8 @@ package kernel
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -143,10 +145,82 @@ func TestCheck(t *testing.T) {
 		t.Errorf("a stale mirror: %+v", known)
 	}
 	// A record that isn't one is none.
-	if err := os.WriteFile(d.KernelCheck(), []byte(`{"newest": "a b"}`), 0o600); err != nil {
+	for _, bad := range []string{`{"newest": "a b"}`, `{"published": "a b"}`} {
+		if err := os.WriteFile(d.KernelCheck(), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if known := ReadKnown(d); known != (Known{}) {
+			t.Errorf("a bad record %s: %+v", bad, known)
+		}
+	}
+}
+
+// With devvm's published base to download kernels from, the check also
+// records the newest kernel it has, which is the newer one a launch says,
+// and when the archive first had its newest; a published base that lags
+// the archive by over a week is Behind, and one that can't be read keeps
+// what was known.
+func TestCheckPublished(t *testing.T) {
+	d := paths.Dirs{Data: t.TempDir()}
+	k := ubuntutest.NewKey()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	c := checkArchive(t, d, t.TempDir(), k, now.Add(-time.Hour), "7.0.0-45", "7.0.0-45.45")
+	rec := current(t, d, "7.0.0-44.44", "20261128T000000Z")
+	published, perr := "7.0.0-44.44", error(nil)
+	c.Published = func(context.Context) (string, error) { return published, perr }
+	if err := c.Refresh(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}
-	if known := ReadKnown(d); known != (Known{}) {
-		t.Errorf("a bad record: %+v", known)
+	known := ReadKnown(d)
+	if known.Published != "7.0.0-44.44" || !known.Since.Equal(now) || known.PublishedNewer(rec) != "" {
+		t.Errorf("known %+v", known)
+	}
+	if v, _ := known.Behind(rec, now.Add(StaleAfter)); v != "" {
+		t.Errorf("behind within a week: %q", v)
+	}
+	if v, since := known.Behind(rec, now.Add(StaleAfter+time.Hour)); v != "7.0.0-45.45" || !since.Equal(now) {
+		t.Errorf("behind after a week: %q, %v", v, since)
+	}
+	// The archive moving on while the published base lags keeps when it
+	// started lagging, so a pipeline that stopped is still found a week on.
+	later := now.Add(CheckEvery)
+	c2 := checkArchive(t, d, t.TempDir(), k, later.Add(-time.Hour), "7.0.0-46", "7.0.0-46.46")
+	c2.Published = c.Published
+	if err := c2.Refresh(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+	if known = ReadKnown(d); known.Newest != "7.0.0-46.46" || !known.Since.Equal(now) {
+		t.Errorf("the archive moved on: %+v", known)
+	}
+	// The published kernel moving on, still behind, starts the week again:
+	// a pipeline that runs behind isn't one that stopped.
+	published = "7.0.0-45.45"
+	later = later.Add(CheckEvery)
+	if err := c2.Refresh(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+	if known = ReadKnown(d); !known.Since.Equal(later) {
+		t.Errorf("the published kernel moved on: %+v", known)
+	}
+	// The published base catching up is newer, and nothing's behind.
+	published = "7.0.0-46.46"
+	later = later.Add(CheckEvery)
+	if err := c2.Refresh(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+	known = ReadKnown(d)
+	if !known.Since.IsZero() || known.PublishedNewer(rec) != "7.0.0-46.46" {
+		t.Errorf("known %+v", known)
+	}
+	if v, _ := known.Behind(rec, later.Add(StaleAfter*2)); v != "" {
+		t.Errorf("behind once published: %q", v)
+	}
+	// An index that can't be read fails the check and keeps what was known.
+	published, perr = "", errors.New("offline")
+	if err := c2.Refresh(t.Context(), later.Add(CheckEvery)); err == nil {
+		t.Error("an index that can't be read checked out")
+	}
+	if known := ReadKnown(d); known.Published != "7.0.0-46.46" {
+		t.Errorf("known %+v", known)
 	}
 }

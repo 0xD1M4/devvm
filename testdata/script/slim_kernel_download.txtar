@@ -1,0 +1,108 @@
+# Kernels from devvm's published base (base_server, from slim_archive's
+# made-up archive, with the bundle's full set): devvm update downloads the
+# current bundle again once its folder is gone, with its full set when
+# config.toml asks for every module, and builds nothing; one whose recipe
+# changed is replaced by the published one, as new; a current kernel
+# newer than the published one's is built, saying why; a newer kernel
+# that Ubuntu has and the published base doesn't is waited for, saying
+# so. A launch says a newer kernel once it's published, and warns when the
+# published base has lagged the archive's for over a week.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+env DEVVM_PICK_ON_PIPE=1
+slim_archive $WORK/archive
+base_server -full
+env DEVVM_LAYOUT=
+cp features.json $XDG_DATA_HOME/devvm/settings.json
+mkdir $HOME/src/app
+cd $HOME/src/app
+exec devvm --network open
+stdout '^==> base_downloaded '
+exec devvm stop
+# The published base's own snapshot from here on, not a test build's.
+env DEVVM_SNAPSHOT=
+
+# The current bundle's folder gone: downloaded again, its full set too.
+cp $WORK/full.toml $XDG_CONFIG_HOME/devvm/config.toml
+exec sh -c 'cur=$(sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$1/kernel.json") && chmod -R u+w "$1/kernels/$cur" && rm -rf "$1/kernels/$cur" && echo "$cur" > "$2/cur"' sh $IMAGES $WORK
+stub_reset
+exec devvm update --force
+! stdout 'kernel_building|building_full_set|kernel_download_fallback'
+! stderr 'kernel_build_failed'
+exec sh -c 'test -f "$1/kernels/$(cat "$2/cur")/bundle.txt" && test -f "$1/kernels/$(cat "$2/cur")/modules-full.erofs"' sh $IMAGES $WORK
+exec sh -c 'ls -A "$1"/.downloads' sh $IMAGES
+! stdout .
+stub_calls
+! stdout 'slim/build\.sh'
+rm $XDG_CONFIG_HOME/devvm/config.toml
+
+# A current bundle whose recipe changed (here, its key isn't the one its
+# record's versions give): devvm update takes the published one, which is
+# as new, and makes it current, building nothing.
+exec sh -c 'cur=$(cat "$2/cur") && cp -R "$1/kernels/$cur" "$1/kernels/cccccccccccc" && chmod -R u+w "$1/kernels/cccccccccccc" && sed "s/^key .*/key cccccccccccc/" "$1/kernels/$cur/bundle.txt" > "$1/kernels/cccccccccccc/bundle.txt" && sed "s/$cur/cccccccccccc/" "$1/kernel.json" > "$2/k.json" && cp "$2/k.json" "$1/kernel.json"' sh $IMAGES $WORK
+stub_reset
+exec devvm update --force
+stdout '^==> kernel_current version=7\.0\.0-44\.44$'
+! stdout 'kernel_building|kernel_download_fallback'
+exec sh -c 'grep -q "\"current\": \"$(cat "$2/cur")\"" "$1/kernel.json"' sh $IMAGES $WORK
+stub_calls
+! stdout 'slim/build\.sh'
+
+# A current kernel newer than the published one's: devvm update says it
+# can't download one and builds it, which fails here, off the made-up
+# archive's snapshots, and every VM keeps the kernel it has.
+exec sh -c 'cur=$(cat "$2/cur") && sed -e "s/^key .*/key dddddddddddd/" -e "s/^package-version .*/package-version 7.0.0-44.99/" "$1/kernels/$cur/bundle.txt" > "$2/b.txt" && cp -R "$1/kernels/$cur" "$1/kernels/dddddddddddd" && chmod -R u+w "$1/kernels/dddddddddddd" && cp "$2/b.txt" "$1/kernels/dddddddddddd/bundle.txt" && sed "s/$cur/dddddddddddd/" "$1/kernel.json" > "$2/k.json" && cp "$2/k.json" "$1/kernel.json"' sh $IMAGES $WORK
+exec devvm update --force
+stdout '^==> kernel_download_fallback why='
+! stdout 'kernel_current'
+exec sh -c 'cur=$(cat "$2/cur") && sed "s/dddddddddddd/$cur/" "$1/kernel.json" > "$2/k.json" && cp "$2/k.json" "$1/kernel.json"' sh $IMAGES $WORK
+
+# Never back: with the current bundle gone and its snapshot later than
+# the published base's, devvm update takes no published bundle, saying
+# why, and every VM keeps the kernel it has.
+exec sh -c 'cur=$(cat "$2/cur") && cp "$1/kernel.json" "$2/kernel.keep" && cp -R "$1/kernels/$cur" "$2/bundle.keep" && chmod -R u+w "$1/kernels/$cur" && rm -rf "$1/kernels/$cur" && sed "s/\"snapshot\": \"[^\"]*\"/\"snapshot\": \"20990101T000000Z\"/" "$2/kernel.keep" > "$1/kernel.json"' sh $IMAGES $WORK
+exec devvm update --force
+stdout '^==> kernel_download_fallback why='
+! stdout 'kernel_current'
+exec sh -c 'cur=$(cat "$2/cur") && test ! -e "$1/kernels/$cur" && cp "$2/kernel.keep" "$1/kernel.json" && cp -R "$2/bundle.keep" "$1/kernels/$cur"' sh $IMAGES $WORK
+
+# Ubuntu has a newer kernel, which the published base doesn't: devvm
+# update waits for it, building nothing, but gets the current kernel's
+# full set, when it's asked for and missing, from the published base.
+cp $WORK/full.toml $XDG_CONFIG_HOME/devvm/config.toml
+exec sh -c 'rm -f "$1/kernels/$(cat "$2/cur")/modules-full.erofs"' sh $IMAGES $WORK
+cp $WORK/newer.json $IMAGES/kernel-check.json
+stub_reset
+exec devvm update --force
+stdout '^==> kernel_not_published version=7\.0\.0-45\.45$'
+! stdout 'kernel_building|building_full_set'
+exec sh -c 'test -f "$1/kernels/$(cat "$2/cur")/modules-full.erofs"' sh $IMAGES $WORK
+stub_calls
+! stdout 'slim/build\.sh'
+rm $XDG_CONFIG_HOME/devvm/config.toml
+
+# A launch warns once the published base has lagged it for over a week,
+# and says a newer kernel once it's published.
+cp $WORK/behind.json $IMAGES/kernel-check.json
+ttyin -stdin $WORK/exit
+exec devvm
+stderr '^devvm: kernel_published_behind date=2026-01-01 version=7\.0\.0-45\.45$'
+! stdout kernel_newer
+cp $WORK/published.json $IMAGES/kernel-check.json
+ttyin -stdin $WORK/exit
+exec devvm
+stdout '^==> kernel_newer version=7\.0\.0-45\.45$'
+! stderr kernel_published_behind
+
+-- features.json --
+{"features": ["cli-tools", "fzf", "omb"]}
+-- full.toml --
+kernel-modules = "full"
+-- exit --
+exit
+-- newer.json --
+{"newest": "7.0.0-45.45", "since": "2099-01-01T00:00:00Z", "published": "7.0.0-44.44", "checked": "2099-01-01T00:00:00Z", "tried": "2099-01-01T00:00:00Z"}
+-- behind.json --
+{"newest": "7.0.0-45.45", "since": "2026-01-01T00:00:00Z", "published": "7.0.0-44.44", "checked": "2099-01-01T00:00:00Z", "tried": "2099-01-01T00:00:00Z"}
+-- published.json --
+{"newest": "7.0.0-45.45", "since": "2026-01-01T00:00:00Z", "published": "7.0.0-45.45", "checked": "2099-01-01T00:00:00Z", "tried": "2099-01-01T00:00:00Z"}
