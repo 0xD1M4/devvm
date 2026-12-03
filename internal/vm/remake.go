@@ -702,7 +702,7 @@ func (e remaking) finish(ctx context.Context, t *target, p remakeInVM, c chainOf
 			return err
 		}
 	}
-	if _, err := e.starter.bringUp(ctx, t, upOpts{}); err != nil {
+	if _, err := e.starter.bringUp(ctx, t, upOpts{remade: true}); err != nil {
 		return err
 	}
 	if p.Home {
@@ -718,6 +718,9 @@ func (e remaking) finish(ctx context.Context, t *target, p remakeInVM, c chainOf
 	committed.Store(true)
 	err = st.Update(ctx, func(st *state.VM) error {
 		st.Image, st.Chain, st.Layout = p.Image, c.chain, c.layout
+		if err := setRoot(e.Dirs, st, c.chain); err != nil {
+			return err
+		}
 		return edit(st, remakeSection, func(r *remakeInVM) error { r.Done = true; return nil })
 	})
 	if err != nil {

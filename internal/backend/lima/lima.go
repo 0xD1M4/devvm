@@ -261,6 +261,12 @@ func (l *images) Origin(f *backend.From, layout state.ImageLayout) ([]image.Step
 	if err != nil {
 		return nil, err
 	}
+	// A slim base's image key leaves out what only its build VM uses: the
+	// cloud image and base.yaml. Base's disk and slim.yaml make its
+	// image's instance.
+	for i := range steps {
+		steps[i].BuildVM = steps[i].Name == originUbuntu || steps[i].Name == originConfig
+	}
 	return append(steps, image.Step{Name: slimConfig, Data: slim}), nil
 }
 

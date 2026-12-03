@@ -634,7 +634,8 @@ const slimAt = "20261128T000000Z"
 // $STUB_DIR/slim-out.tar, its template as large as a real one's and
 // sparse. Each TIME after DIR is another snapshot of the same archive,
 // whose kernel bundle's build alone gives back $STUB_DIR/bundle-TIME.tar,
-// and with the full set $STUB_DIR/bundle-TIME-full.tar, after recording
+// and with the full set $STUB_DIR/bundle-TIME-full.tar, and a slim base's
+// build $STUB_DIR/slim-TIME.tar, after recording
 // $STUB_DIR/packages-TIME.tar, for a script to copy into place. DIR/live
 // is Ubuntu's live archive as it has kernel 7.0.0-45.45, which the daily
 // kernel check reads (DEVVM_ARCHIVE_URL).
@@ -658,6 +659,9 @@ func slimArchive(ts *testscript.TestScript, neg bool, args []string) {
 		_, err := k.Snapshot(filepath.Join(dir, "snapshot"))
 		ts.Check(err)
 		ts.Check(os.WriteFile(filepath.Join(stub, "packages-"+at+".tar"), k.Packages(), 0o600))
+		base, err := k.Files()
+		ts.Check(err)
+		ts.Check(os.WriteFile(filepath.Join(stub, "slim-"+at+".tar"), k.Out(base), 0o600))
 		for name, full := range map[string]bool{"bundle-" + at + ".tar": false, "bundle-" + at + "-full.tar": true} {
 			files, err := k.Bundle(full)
 			ts.Check(err)

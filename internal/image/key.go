@@ -43,11 +43,17 @@ type Input struct {
 	// Layout is the layout it's built in (state.ImageLayout): "" for
 	// legacy, which isn't hashed, so a legacy image keeps its key.
 	Layout string
+	// Root is a slim base's root's key (RootInput); "" for every other
+	// image. With it, the key is the slim base's own (slimKey).
+	Root string
 }
 
 // Key is the image's key: 12 hex digits of a SHA-256 over its input, each
 // field length-prefixed.
 func (in Input) Key() string {
+	if in.Root != "" {
+		return in.slimKey()
+	}
 	k := newKeyHash()
 	k.field("backend", in.Backend)
 	k.field("image", in.Image.String())
@@ -70,6 +76,62 @@ func (in Input) Key() string {
 	}
 	if in.Layout != "" {
 		k.field("layout", in.Layout)
+	}
+	return k.sum()
+}
+
+// slimKey is a slim base's image key: its backend, its root's key, the
+// origin's steps that the image's own instance is made with (Lima's
+// slim.yaml and base's disk) and its layout. Not its build VM's origin
+// steps (BuildVM), its recipe's steps or a rebuild counter: the root's
+// key holds every step, and whichever builder made the root gives the
+// same bytes, so a root built here and one downloaded get one image key.
+func (in Input) slimKey() string {
+	k := newKeyHash()
+	k.field("backend", in.Backend)
+	k.field("image", in.Image.String())
+	k.field("root", in.Root)
+	for _, s := range in.Recipe.Origin {
+		if !s.BuildVM {
+			k.step("origin", s)
+		}
+	}
+	k.field("layout", in.Layout)
+	return k.sum()
+}
+
+// rootFormat starts every root's key's input, apart from images' keys.
+const rootFormat = "devvm slim root 1"
+
+// RootInput is what a slim base's root's key hashes: the architecture
+// and every step of its recipe as it builds the root's bytes, with the
+// snapshot service's address as the snapshot's time, so a mirror of it
+// doesn't move the key. Nothing of a builder's own (Input's Origin, the
+// backend), which changes no byte of the root.
+type RootInput struct {
+	Arch  string // arm64, amd64
+	Steps []Step
+}
+
+// Key is the root's key: 12 hex digits, as an image's key, over every
+// field of every step, in order. The root holds it (devvm/base-key), its
+// file systems' UUIDs are made from it, and the kernel's command line
+// names it (devvm.base=), which the initrd checks.
+func (in RootInput) Key() string {
+	k := keyHash{sha256.New()}
+	k.field("format", rootFormat)
+	k.field("arch", in.Arch)
+	k.field("steps", strconv.Itoa(len(in.Steps)))
+	for _, s := range in.Steps {
+		k.field("step", s.Name)
+		k.bytes("script", s.Data)
+		k.field("args", strconv.Itoa(len(s.Args)))
+		for _, a := range s.Args {
+			k.field("arg", a)
+		}
+		k.field("root", strconv.FormatBool(s.Root))
+		k.field("chroot", s.Chroot)
+		k.field("build-vm", strconv.FormatBool(s.BuildVM))
 	}
 	return k.sum()
 }

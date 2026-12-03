@@ -87,7 +87,28 @@ func (r slimRecipe) plan(p planned, in inputs) (planned, error) {
 		image.Step{Name: "apt.sh", Data: apt, Args: []string{"end"}, Root: true},
 		step("seal"), step("image", strconv.Itoa(backend.SlimTemplateGiB)))
 	p.Recipe.Steps = steps
+	p.Root = rootKey(archOf(b.Arch), steps, url, in.snapshot)
 	return p, nil
+}
+
+// rootKey is the key of the root that steps build for arch
+// (image.RootInput): every step as it is, but each argument that's the
+// snapshot service's address (url) as the snapshot's time (at), so any
+// mirror of the service builds a root of the same key.
+func rootKey(arch string, steps []image.Step, url, at string) string {
+	in := image.RootInput{Arch: arch, Steps: make([]image.Step, len(steps))}
+	for i, s := range steps {
+		if url != "" && slices.Contains(s.Args, url) {
+			s.Args = slices.Clone(s.Args)
+			for j, a := range s.Args {
+				if a == url {
+					s.Args[j] = at
+				}
+			}
+		}
+		in.Steps[i] = s
+	}
+	return in.Key()
 }
 
 // files is the slim build's first step: slim/files.sh, with a base64 tar

@@ -92,6 +92,11 @@ type Env struct {
 	// resolve) starts then. It may be called for each image built.
 	Building func()
 
+	// Arch is the architecture a slim base's root is built for (arm64,
+	// amd64): "" for this machine's. devvm-basebuild builds the other's
+	// under emulation.
+	Arch string
+
 	// templateSize is the size a slim base's template must be, in bytes:
 	// 0 for backend.SlimTemplateGiB's; tests give a smaller one.
 	templateSize int64
@@ -108,6 +113,10 @@ type Env struct {
 	fresh    string
 	fellBack bool
 }
+
+// archOf is the architecture a slim base's root is built for: arch (an
+// Env's Arch), or this machine's.
+func archOf(arch string) string { return cmp.Or(arch, runtime.GOARCH) }
 
 // Builds builds images, and builds them again.
 type Builds struct{ *Env }
@@ -172,7 +181,7 @@ func (b Builds) lookUp(ctx context.Context) error {
 	if err := b.pin(ctx, backend.PinFirst); err != nil {
 		return err
 	}
-	if err := b.pinSnapshot(ctx, backend.PinFirst); err != nil {
+	if err := (snapshotPins{b}).first(ctx, backend.PinFirst); err != nil {
 		return err
 	}
 	b.looked = true
@@ -186,47 +195,74 @@ type Snapshotter interface {
 	Snapshot(ctx context.Context, at string) (state.SnapshotPin, error)
 }
 
-// pinSnapshot pins the snapshot of Ubuntu's archive a slim base's
-// packages come from, as how asks: when none is pinned (PinFirst), or
-// anew (PinNewest), at SnapshotAt or the start of the hour before now,
-// and says so; nothing for any other layout. One devvm at a time pins,
+// snapshotPins pins the snapshot of Ubuntu's archive a slim base's
+// packages come from (state.SnapshotPin). One devvm at a time pins,
 // under SnapshotPinLock, so two first builds pin the same snapshot.
-func (b Builds) pinSnapshot(ctx context.Context, how backend.Pin) error {
-	if b.ImageLayout() != state.SlimLayout || how == backend.PinOlder {
+type snapshotPins struct{ Builds }
+
+// first pins the snapshot when none is pinned (PinFirst), and says so;
+// nothing for any other layout, or another Pin: a rebuild pins anew with
+// newest and pin.
+func (s snapshotPins) first(ctx context.Context, how backend.Pin) error {
+	if s.ImageLayout() != state.SlimLayout || how != backend.PinFirst {
 		return nil
 	}
-	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
-		return err
-	}
-	unlock, err := platform.LockFile(ctx, b.Dirs.SnapshotPinLock(), msg.Waiting(b.Status, msg.SnapshotPinWaiting()))
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	_, err = state.ReadSnapshotPin(b.Dirs)
-	switch {
-	case how == backend.PinFirst && err == nil:
-		return nil
-	case how == backend.PinFirst && !errors.Is(err, fs.ErrNotExist):
+	_, err = state.ReadSnapshotPin(s.Dirs)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	at := b.SnapshotAt
+	p, err := s.newest(ctx)
+	if err != nil {
+		return err
+	}
+	return s.write(p)
+}
+
+// newest is the snapshot devvm pins now, at SnapshotAt or the start of
+// the hour before now, its InRelease files fetched and checked; it pins
+// nothing.
+func (s snapshotPins) newest(ctx context.Context) (state.SnapshotPin, error) {
+	at := s.SnapshotAt
 	if at == "" {
 		at = ubuntu.SnapshotBefore(time.Now())
 	}
-	snaps, err := b.snapshots()
+	snaps, err := s.snapshots()
+	if err != nil {
+		return state.SnapshotPin{}, err
+	}
+	return snaps.Snapshot(ctx, at)
+}
+
+// pin pins p, under SnapshotPinLock, and says so.
+func (s snapshotPins) pin(ctx context.Context, p state.SnapshotPin) error {
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
-	p, err := snaps.Snapshot(ctx, at)
-	if err != nil {
+	defer unlock()
+	return s.write(p)
+}
+
+// write writes p, its lock held, and says so.
+func (s snapshotPins) write(p state.SnapshotPin) error {
+	if err := state.WriteSnapshotPin(s.Dirs, p); err != nil {
 		return err
 	}
-	if err := state.WriteSnapshotPin(b.Dirs, p); err != nil {
-		return err
-	}
-	b.Info(msg.SnapshotPinned(at))
+	s.Info(msg.SnapshotPinned(p.Time))
 	return nil
+}
+
+// lock holds SnapshotPinLock, showing the wait.
+func (s snapshotPins) lock(ctx context.Context) (unlock func(), err error) {
+	if err := os.MkdirAll(s.Dirs.ImageLocks(), 0o700); err != nil {
+		return nil, err
+	}
+	return platform.LockFile(ctx, s.Dirs.SnapshotPinLock(), msg.Waiting(s.Status, msg.SnapshotPinWaiting()))
 }
 
 // snapshots is Snapshots, or Ubuntu's snapshot service (SnapshotURL's) as
@@ -496,7 +532,8 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	key := chain.Key()
 	// What its key hashes is what it's given.
 	spec := backend.ImageSpec{
-		Image: name.String(), Key: key, Parent: p.Parent, From: p.from, Recipe: p.Recipe, Layout: state.ImageLayout(p.Layout), Net: backend.NetInternet,
+		Image: name.String(), Key: key, Root: p.Root, Parent: p.Parent, From: p.from, Recipe: p.Recipe, Layout: state.ImageLayout(p.Layout),
+		Net: backend.NetInternet,
 	}
 	// One devvm at a time builds it: another waits, then finds it built,
 	// or left over from a build that didn't finish.
@@ -508,8 +545,11 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	// What building it needs, only when it's built: an image the backend
 	// has, with its record, needs none of it.
 	done, leftover, err := b.built(ctx, key)
-	if err != nil || done {
+	if err != nil {
 		return err
+	}
+	if done {
+		return onItsRoot(b.Dirs, name, chain)
 	}
 	if b.Building != nil {
 		b.Building()
@@ -526,7 +566,7 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 	for _, f := range p.unknown {
 		b.Warn(msg.UnknownFeature(f))
 	}
-	libc, glibc := "", ""
+	libc, glibc, rootSHA := "", "", ""
 	if parent := name.Parent(); parent != "" {
 		if err := b.build(ctx, parent); err != nil {
 			return err
@@ -535,7 +575,7 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 		if err != nil {
 			return err
 		}
-		libc, glibc = rec.Libc, rec.Glibc
+		libc, glibc, rootSHA = rec.Libc, rec.Glibc, rec.RootSHA256
 	}
 	// What a slim layer declares of the kernel, checked against the
 	// current bundle, which its parent's build made current, and the
@@ -573,21 +613,28 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 		b.Info(msg.BuildingImage(name.String(), key))
 	}
 	b.LogNote()
-	out, bundle, err := b.buildWith(ctx, spec, name, in.pin)
+	out, slim, err := b.buildWith(ctx, spec, name, in.pin)
 	if err != nil {
 		return err
 	}
 	// The record is written last: an image without one didn't finish.
-	// Every image on a --from base records it and its digest.
+	// Every image on a --from base records it and its digest, and every
+	// slim image its base's root's SHA-256.
 	rec := state.Image{
 		Name: name.String(), Chain: chain.String(), From: b.From, Digest: digest, Libc: libc, Glibc: glibc, Layout: spec.Layout,
-		Kernel: bundle, Built: time.Now().UTC().Truncate(time.Second), MadeBy: b.Version,
+		RootSHA256: rootSHA, Built: time.Now().UTC().Truncate(time.Second), MadeBy: b.Version,
 	}
 	if name == image.Base {
 		rec.Libc, rec.Glibc = out.Libc, out.Glibc
 		if b.From == "" {
 			rec.Digest = out.Origin
 		}
+	}
+	bundle := ""
+	if slim != nil {
+		bundle = slim.bundle
+		rec.Kernel, rec.Root, rec.RootSHA256 = bundle, spec.Root, slim.rootSHA
+		rec.Source = &state.ImageSource{Build: &state.BuildSource{CloudImage: out.Origin}}
 	}
 	if rec.Libc == "" {
 		rec.Libc = "gnu"
@@ -608,43 +655,76 @@ func (b Builds) buildOnce(ctx context.Context, name image.Name) error {
 // buildWith has the backend build spec, the image named name: base from
 // the backend's own Ubuntu with its packages (basePackages), which a
 // recording stores once the image is built, before its record, and a slim
-// base's files (slimTake), whose kernel bundle's key it returns. A slim
+// base's files (slimTake), which it returns once kept, with their kernel
+// bundle's key and the root's SHA-256; nil for any other image. A slim
 // base is checked against snapshot, the pin its key was worked out from.
-func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name image.Name, snapshot *state.SnapshotPin) (out backend.Built, bundle string, err error) {
+func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name image.Name, snapshot *state.SnapshotPin) (backend.Built, *slimTake, error) {
 	if name != image.Base || b.From != "" {
-		out, err = b.Backend.BuildImage(ctx, spec)
-		return out, "", err
+		out, err := b.Backend.BuildImage(ctx, spec)
+		return out, nil, err
 	}
 	if spec.Layout != state.SlimLayout {
 		snapshot = nil
 	} else if snapshot == nil {
-		return backend.Built{}, "", errors.New("a slim base without a pinned snapshot")
+		return backend.Built{}, nil, errors.New("a slim base without a pinned snapshot")
 	}
 	pk, err := cache{b.Dirs, b.Assets}.basePackages(spec.Key, snapshot)
 	if err != nil {
-		return backend.Built{}, "", err
+		return backend.Built{}, nil, err
 	}
 	spec.Packages = pk.spec
 	var slim *slimTake
 	if snapshot != nil {
 		slim = &slimTake{
-			dirs: b.Dirs, assets: b.Assets, key: spec.Key, arch: runtime.GOARCH, snapshot: snapshot.Time, packages: pk.set,
+			dirs: b.Dirs, assets: b.Assets, key: spec.Key, root: spec.Root, arch: archOf(b.Arch), snapshot: snapshot.Time, packages: pk.set,
 			templateSize: cmp.Or(b.templateSize, backend.SlimTemplateGiB<<30),
 		}
 		spec.Slim = &backend.Slim{Take: slim.take}
 	}
-	out, err = b.Backend.BuildImage(ctx, spec)
-	if slim != nil {
-		bundle = slim.bundle
+	out, err := b.Backend.BuildImage(ctx, spec)
+	if err != nil {
+		if pk.taken != nil {
+			pk.taken.discard()
+		}
+		return out, nil, err
 	}
 	if pk.taken == nil {
-		return out, bundle, err
+		return out, slim, nil
+	}
+	return out, slim, pk.taken.commit(ctx, spec.Key, b.LogWriter(), b.Status)
+}
+
+// onItsRoot checks that name, built in d with chain, is on the bytes of
+// its base's root it was built on: a slim layer records its base's root's
+// SHA-256, and a base of the same key built again, or downloaded, may
+// have other bytes, which the layer's disk, made over the first, can't go
+// on. Such a layer is refused, naming it, as nothing new can be built on
+// it under its key (slim_root_changed). A base whose record is missing or
+// damaged isn't checked, as a VM's start doesn't check it: building base
+// again in its place is refused while the layer's image boots its root
+// (the backend's image_in_use), so the layer goes on as it was, and the
+// next build of base, once nothing boots it, writes the record again.
+// Nothing for any other image, or a record from before the root's SHA-256
+// was kept.
+func onItsRoot(d paths.Dirs, name image.Name, chain image.Chain) error {
+	if name == image.Base || len(chain) < 2 {
+		return nil
+	}
+	rec, err := state.ReadImage(d, chain.Key())
+	if err != nil || rec.Layout != state.SlimLayout || rec.RootSHA256 == "" {
+		return err
+	}
+	base, err := state.ReadImage(d, chain[0].Key)
+	if _, corrupt := errors.AsType[*state.CorruptError](err); corrupt || errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
 	if err != nil {
-		pk.taken.discard()
-		return out, "", err
+		return err
 	}
-	return out, bundle, pk.taken.commit(ctx, spec.Key, b.LogWriter(), b.Status)
+	if base.RootSHA256 != rec.RootSHA256 {
+		return msg.SlimRootChanged(name.String(), chain.Key())
+	}
+	return nil
 }
 
 // firstKernel makes bundle, a slim base's new kernel bundle from the
@@ -862,11 +942,14 @@ func (b Images) List(ctx context.Context) ([]Image, error) {
 
 // Rebuild builds an image again, from its parent as it is: its rebuild
 // counter changes, so it gets a new key, and base first has the backend
-// pin the newest of what it starts from (PinOrigin's PinNewest). Then it
-// deletes the stale images
-// (the old one and those built on it among them) that no VM uses. When
-// images are built on it, it asks first, and where it can't ask returns
-// the question's refusal, unless Force.
+// pin the newest of what it starts from (PinOrigin's PinNewest). A slim
+// base has no counter: it pins the newest snapshot of Ubuntu's archive,
+// which gives a new key once the snapshot is newer than its own, and
+// builds nothing new until then (slimBaseCurrent), asking nothing. Then
+// it deletes the stale images (the old one and those built on it among
+// them) that no VM uses. When images are built on it, it asks first, and
+// where it can't ask returns the question's refusal, unless Force; a
+// refusal leaves every pin as it was.
 func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 	if err := Names(b).Check(name); err != nil {
 		return err
@@ -881,45 +964,36 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 	if err != nil {
 		return err
 	}
+	// Base starts again from the newest of what it starts from: a slim
+	// base from the newest snapshot alone, which moves its root's key, as
+	// it has no rebuild counter. Its key at that snapshot is worked out
+	// before anything is asked, and pinned only once it's answered.
+	slimBase := name == image.Base && b.ImageLayout() == state.SlimLayout
+	var newer state.SnapshotPin
+	if slimBase {
+		var same bool
+		if newer, same, err = (rebuilding{b}).slimBaseCurrent(ctx, old); err != nil || same {
+			return err
+		}
+	}
 	imgs, err := Images(b).List(ctx)
 	if err != nil {
 		return err
 	}
-	var above []string
-	for _, img := range imgs {
-		if img.Current && img.Name != name.String() && slices.Contains(img.Chain, image.Link{Name: name.String(), Key: old}) {
-			above = append(above, img.Name)
-		}
+	if ok, err := (rebuilding{b}).replaceAbove(imgs, name, old); err != nil || !ok {
+		return err
 	}
-	if len(above) > 0 {
-		b.Say(msg.RebuildReplaces(strings.Join(above, " "), name.String()))
-		if !b.Force {
-			ok, err := b.Confirm(msg.Continue().AnsweredBy("--force"))
-			if err != nil {
-				return err
-			}
-			if !ok {
-				b.Info(msg.NothingChanged())
-				return nil
-			}
-		}
-	}
-	// Base starts again from the newest of what it starts from.
 	if name == image.Base {
 		if err := b.pin(ctx, backend.PinNewest); err != nil {
 			return err
 		}
-		// A slim base's snapshot is fetched under a status line.
-		if b.ImageLayout() == state.SlimLayout {
-			stop := b.Status(msg.CheckingImage(name.String()))
-			err := b.pinSnapshot(ctx, backend.PinNewest)
-			stop()
-			if err != nil {
-				return err
-			}
-		}
 	}
-	if err := b.bumpRebuild(ctx, name); err != nil {
+	if slimBase {
+		err = (snapshotPins{b}).pin(ctx, newer)
+	} else {
+		err = b.bumpRebuild(ctx, name)
+	}
+	if err != nil {
 		return err
 	}
 	if err := b.build(ctx, name); err != nil {
@@ -952,6 +1026,82 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 		}
 	}
 	return nil
+}
+
+// rebuilding is Rebuild's steps.
+type rebuilding struct{ Builds }
+
+// replaceAbove says which of imgs are built on name at old, the images a
+// rebuild replaces, and asks whether to go on, unless Force: false, saying
+// nothing changed, when the answer is no.
+func (b rebuilding) replaceAbove(imgs []Image, name image.Name, old string) (bool, error) {
+	var above []string
+	for _, img := range imgs {
+		if img.Current && img.Name != name.String() && slices.Contains(img.Chain, image.Link{Name: name.String(), Key: old}) {
+			above = append(above, img.Name)
+		}
+	}
+	if len(above) == 0 {
+		return true, nil
+	}
+	b.Say(msg.RebuildReplaces(strings.Join(above, " "), name.String()))
+	if b.Force {
+		return true, nil
+	}
+	ok, err := b.Confirm(msg.Continue().AnsweredBy("--force"))
+	if err == nil && !ok {
+		b.Info(msg.NothingChanged())
+	}
+	return ok, err
+}
+
+// slimBaseCurrent works out a slim base's key at the newest snapshot
+// (snapshotPins' newest), pinning nothing: same when it's old, base's key
+// now, and the rebuild is then done. The same snapshot is the same base:
+// built, there's nothing new to build (slimBaseSame); not built, it's
+// built. Otherwise newer is the snapshot to pin.
+func (b rebuilding) slimBaseCurrent(ctx context.Context, old string) (newer state.SnapshotPin, same bool, err error) {
+	stop := b.Status(msg.CheckingImage(image.Base))
+	newer, same, done, err := b.slimBaseSame(ctx, old)
+	stop()
+	if err != nil || !same || done {
+		return newer, same, err
+	}
+	return newer, true, b.build(ctx, image.Base)
+}
+
+// slimBaseSame is slimBaseCurrent's checks, under its status line: newer
+// and whether base's key at it is old; then, when it is, the cloud image
+// pinned anew and whether base is built (done), its kernel made current
+// again when none is.
+func (b rebuilding) slimBaseSame(ctx context.Context, old string) (newer state.SnapshotPin, same, done bool, err error) {
+	if newer, err = snapshotPins(b).newest(ctx); err != nil {
+		return newer, false, false, err
+	}
+	in, err := b.inputs()
+	if err != nil {
+		return newer, false, false, err
+	}
+	in.snapshot, in.pin = newer.Time, &newer
+	c, err := b.chain(in, image.Base)
+	if err != nil || c.Key() != old {
+		return newer, false, false, err
+	}
+	if err := b.pin(ctx, backend.PinNewest); err != nil {
+		return newer, true, false, err
+	}
+	if done, _, err = b.built(ctx, old); err != nil || !done {
+		return newer, true, false, err
+	}
+	rec, err := state.ReadImage(b.Dirs, old)
+	if err != nil {
+		return newer, true, false, err
+	}
+	if err := b.firstKernel(ctx, rec.Kernel, newer.Time); err != nil {
+		return newer, true, false, err
+	}
+	b.Info(msg.RebuildBaseCurrent())
+	return newer, true, true, nil
 }
 
 // Outdated returns the images a VM was made from that have changed since,

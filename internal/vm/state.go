@@ -19,7 +19,7 @@ import (
 // The sections of a VM's state (state.VM) this package keeps: its size,
 // its project folder mount's cache mode, a --clone VM's clone, its
 // devcontainer.json, its desktop, its links, a remake that hasn't
-// finished and a move its setup hasn't followed yet.
+// finished, a move its setup hasn't followed yet and a slim VM's root.
 // The others are their packages':
 // netpolicy's, gitprotect's, ports', sshagent's, secrets' and tools'.
 const (
@@ -31,6 +31,7 @@ const (
 	linksSection        = "links"
 	remakeSection       = "remake"
 	movedSection        = "moved"
+	rootSection         = "root"
 )
 
 // movedInVM is a VM's moved section: the path its project folder had

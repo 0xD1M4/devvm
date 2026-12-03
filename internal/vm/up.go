@@ -438,6 +438,9 @@ func (e creation) create(ctx context.Context, o Options, f project.Folder, b bac
 	if err := n.record(st, tg, files); err != nil {
 		return err
 	}
+	if err := setRoot(e.Dirs, st, st.Chain); err != nil {
+		return err
+	}
 	if err := e.devcontainers.record(st, o, n.dc, n.dcGave, n.dcPorts); err != nil {
 		return err
 	}

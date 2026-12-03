@@ -28,6 +28,7 @@ import (
 const (
 	baseKey  = "0123456789ab"
 	layerKey = "ba9876543210"
+	rootKey  = "fedcba987654" // a slim base's root's
 )
 
 // buildLima is testLima with devvm's files in a temporary folder, a fixed
@@ -82,7 +83,7 @@ func baseSpec(t *testing.T, l *Lima) backend.ImageSpec {
 func slimSpec(t *testing.T, l *Lima) backend.ImageSpec {
 	t.Helper()
 	spec := baseSpec(t, l)
-	spec.Layout = state.SlimLayout
+	spec.Layout, spec.Root = state.SlimLayout, rootKey
 	origin, err := l.Origin(nil, state.SlimLayout)
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +242,7 @@ func TestBuildSlimBase(t *testing.T) {
 					}
 				},
 			}
-			console := strings.Fields(slimCmdline(l.OS, l.Arch, ""))[0] + " "
+			console := strings.Fields(slimCmdline(l.OS, l.Arch, backend.SlimFiles{}))[0] + " "
 			const inst = vmname.ImagePrefix + baseKey
 			spec := slimSpec(t, l)
 			spec.Recipe.Steps = []image.Step{
@@ -249,7 +250,7 @@ func TestBuildSlimBase(t *testing.T) {
 				{Name: "base.sh", Data: []byte("base\n"), Chroot: backend.SlimRoot},
 			}
 			spec.Trust = backend.Trust{Add: backend.Script{Name: "ca.sh", Data: []byte("add\n")}, Remove: backend.Script{Name: "ca.sh", Data: []byte("rm\n")}, Env: []byte("export CA=1; ")}
-			files := backend.SlimFiles{Template: "/d/images/" + baseKey + "/template.raw", Kernel: "/d/kernels/k/kernel", Initrd: "/d/kernels/k/initrd", Key: baseKey}
+			files := backend.SlimFiles{Template: "/d/images/" + baseKey + "/template.raw", Kernel: "/d/kernels/k/kernel", Initrd: "/d/kernels/k/initrd", Key: baseKey, Root: rootKey}
 			took := false
 			spec.Slim = &backend.Slim{Take: func(io.Reader) (backend.SlimFiles, error) { took = true; return files, nil }}
 			if _, err := l.BuildImage(t.Context(), spec); err != nil {
@@ -283,7 +284,7 @@ func TestBuildSlimBase(t *testing.T) {
 					limaArch(l.Arch) + "\",\"kernel\":{\"location\":\"" + files.Kernel + "\",\"cmdline\":\"" + console,
 			})
 			last := f.lines()[len(f.lines())-1]
-			if !strings.Contains(last, " devvm.base="+baseKey+"\"},\"initrd\":{\"location\":\""+files.Initrd+"\"}}]") || !strings.Contains(last, " --disk=4 ") {
+			if !strings.Contains(last, " devvm.base="+rootKey+" devvm.image="+baseKey+"\"},\"initrd\":{\"location\":\""+files.Initrd+"\"}}]") || !strings.Contains(last, " --disk=4 ") {
 				t.Errorf("the image's instance: %s", last)
 			}
 			// The build VM gets base.yaml, and the image's instance slim.yaml.
@@ -302,7 +303,7 @@ func TestBuildSlimBase(t *testing.T) {
 					inputs = append(inputs, c.stdin)
 				}
 			}
-			key := "export DEVVM_IMAGE_KEY=" + baseKey + "; "
+			key := "export DEVVM_ROOT_KEY=" + rootKey + "; "
 			if want := []string{"add\n", "export CA=1; " + key + "build\n", "add\n", "export CA=1; " + key + "base\n", "rm\n", "rm\n"}; !slices.Equal(inputs, want) {
 				t.Errorf("inputs %q, want %q", inputs, want)
 			}
@@ -348,15 +349,21 @@ func TestBuildBundleAlone(t *testing.T) {
 }
 
 // A slim VM's console is vz's virtio console on macOS, and QEMU's serial
-// port on Linux, ttyS0 on amd64 and ttyAMA0 on arm64; base's key ends the
-// command line.
+// port on Linux, ttyS0 on amd64 and ttyAMA0 on arm64; the root's key and
+// base's image key end the command line, and devvm reads the image key
+// back from an instance's config (slimBaseOf).
 func TestSlimCmdline(t *testing.T) {
 	for _, c := range []struct{ os, arch, console string }{
 		{"darwin", "arm64", "hvc0"}, {"linux", "amd64", "ttyS0"}, {"linux", "arm64", "ttyAMA0"},
 	} {
-		got := slimCmdline(c.os, c.arch, baseKey)
-		if !strings.HasPrefix(got, "console="+c.console+" quiet ") || !strings.HasSuffix(got, " net.ifnames=0 dummy.numdummies=0 devvm.base="+baseKey) {
+		got := slimCmdline(c.os, c.arch, backend.SlimFiles{Key: baseKey, Root: rootKey})
+		if !strings.HasPrefix(got, "console="+c.console+" quiet ") ||
+			!strings.HasSuffix(got, " net.ifnames=0 dummy.numdummies=0 devvm.base="+rootKey+" devvm.image="+baseKey) {
 			t.Errorf("%s/%s: %s", c.os, c.arch, got)
+		}
+		in := instance{Config: &config{Images: []limaImage{{Kernel: &limaKernel{Cmdline: got}}}}}
+		if key, ok := slimBaseOf(in); !ok || key != baseKey {
+			t.Errorf("%s/%s: read back %q, %v", c.os, c.arch, key, ok)
 		}
 	}
 }

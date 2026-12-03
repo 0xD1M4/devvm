@@ -116,6 +116,9 @@ func (s ImageSpec) Validate() error {
 	if s.Bundle && !slimBase {
 		return errors.New("only a slim base's build gives back a kernel bundle alone")
 	}
+	if root := slimBase && !s.Bundle; root != image.IsKey(s.Root) || !root && s.Root != "" {
+		return fmt.Errorf("a slim base's build, and only one, has a root's key: %q", s.Root)
+	}
 	for _, st := range s.Recipe.Steps {
 		if st.Chroot != "" && (!slimBase || st.Chroot != SlimRoot) {
 			return fmt.Errorf("the step %s runs in a chroot of %q, which only a slim base's root is", st.Name, st.Chroot)

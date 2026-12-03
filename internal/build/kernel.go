@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"runtime"
 	"slices"
 	"strconv"
 	"time"
@@ -341,7 +340,7 @@ func (b Builds) buildBundle(ctx context.Context, spec backend.ImageSpec, pin *st
 		return "", err
 	}
 	take := &slimTake{
-		dirs: b.Dirs, assets: b.Assets, arch: runtime.GOARCH, snapshot: pin.Time, packages: pk.set, bundleOnly: true, full: full,
+		dirs: b.Dirs, assets: b.Assets, arch: archOf(b.Arch), snapshot: pin.Time, packages: pk.set, bundleOnly: true, full: full,
 	}
 	spec.Packages, spec.Slim = pk.spec, &backend.Slim{Take: take.take}
 	_, err = b.Backend.BuildImage(ctx, spec)

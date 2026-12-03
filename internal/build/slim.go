@@ -75,6 +75,7 @@ type slimTake struct {
 	dirs     paths.Dirs
 	assets   fs.FS
 	key      string // base's; "" for a bundle alone
+	root     string // its root's key; "" for a bundle alone
 	arch     string // the build VM's: arm64, amd64
 	snapshot string // the pinned snapshot's time
 	// packages is base's packages as this build recorded or replayed
@@ -85,6 +86,7 @@ type slimTake struct {
 	templateSize     int64
 	bundleOnly, full bool
 	bundle           string // the bundle's key, once kept
+	rootSHA          string // root.erofs's SHA-256, once kept
 }
 
 // take reads the build's tar stream of out/ and keeps what it gives back,
@@ -296,7 +298,10 @@ func (s *slimTake) keep(dir string, rec kernel.Record) (backend.SlimFiles, error
 	if s.bundleOnly {
 		return files, nil
 	}
-	files.Template, files.Key = s.dirs.SlimTemplate(s.key), s.key
+	files.Template, files.Key, files.Root = s.dirs.SlimTemplate(s.key), s.key, s.root
+	if s.rootSHA, _, err = hashFile(filepath.Join(dir, slimRootFile)); err != nil {
+		return backend.SlimFiles{}, err
+	}
 	if err := os.MkdirAll(s.dirs.Image(s.key), 0o700); err != nil {
 		return backend.SlimFiles{}, err
 	}

@@ -368,7 +368,7 @@ func TestBuildLayout(t *testing.T) {
 	}
 	b.Layout = state.SlimLayout
 	// The snapshot is pinned as base starts to build, so its key holds it.
-	if err := (Builds{b}).pinSnapshot(ctx, backend.PinFirst); err != nil {
+	if err := (snapshotPins{Builds{b}}).first(ctx, backend.PinFirst); err != nil {
 		t.Fatal(err)
 	}
 	slim, err := b.Chain("foo")

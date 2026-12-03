@@ -150,15 +150,15 @@ func newVMID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// slimBaseOf is the key of the slim base in boots, as its config has it
-// from its image (slimImages): the kernel's command line's devvm.base=,
-// and whether it boots one.
+// slimBaseOf is the image key of the slim base in boots, as its config
+// has it from its image (slimImages): the kernel's command line's
+// devvm.image=, and whether it boots one.
 func slimBaseOf(in instance) (string, bool) {
 	if in.Config == nil || len(in.Config.Images) != 1 || in.Config.Images[0].Kernel == nil {
 		return "", false
 	}
 	for _, f := range strings.Fields(in.Config.Images[0].Kernel.Cmdline) {
-		if k, ok := strings.CutPrefix(f, "devvm.base="); ok && image.IsKey(k) {
+		if k, ok := strings.CutPrefix(f, imageParam); ok && image.IsKey(k) {
 			return k, true
 		}
 	}

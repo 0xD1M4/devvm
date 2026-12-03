@@ -30,8 +30,8 @@
 #                template, an ext4 file system of GIB GiB labelled devvm-disk, in out/
 #   out          a tar stream of out/ on standard output, the template sparse
 # Every time in what it makes is the snapshot's (TIME), or for the bundle its kernel package's, so the
-# same recipe makes the same bytes on any builder. DEVVM_IMAGE_KEY, which the backend exports, is
-# base's key, which the image's devvm/base-key holds and the initrd checks against the kernel's
+# same recipe makes the same bytes on any builder. DEVVM_ROOT_KEY, which the builder exports, is the
+# root's key, which the root's devvm/base-key holds and the initrd checks against the kernel's
 # command line.
 # DEVVM_SLIM_TEST is the tests' harness: a folder that stands for /var/lib/devvm-build, its vm/ for
 # the build VM's own / where a step reads or writes the VM's apt or CAs (V).
@@ -530,13 +530,21 @@ uuid() {
   printf '%s-%s-4%s-8%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"
 }
 
+# rootkey: DEVVM_ROOT_KEY, the root's key, which the builder exports.
+rootkey() {
+  [[ ${DEVVM_ROOT_KEY:-} =~ ^[0-9a-f]{12}$ ]] || die "no root key"
+  printf '%s\n' "$DEVVM_ROOT_KEY"
+}
+
 image() {
-  local gib=$1 key=${DEVVM_IMAGE_KEY:-} at
-  [[ $key =~ ^[0-9a-f]{12}$ ]] || die "no image key"
+  local gib=$1 key at
+  key=$(rootkey)
   [[ $gib =~ ^[0-9]+$ ]] || die "not a size in GiB: $gib"
   at=$(sed -n 's/^snapshot //p' "$OUT/bundle.txt")
   epoch "$at"
   mkdir -p "$ROOT/devvm"
+  # The root's key, where every kernel bundle's initrd looks for it (initrd-init), under the name it
+  # has had since before the root had a key of its own, so a bundle's key stays as it was.
   echo "$key" > "$ROOT/devvm/base-key"
   # The root as a tar of its own order and times, so mkfs.erofs gets the same input from the same
   # recipe, whatever order the file system lists it in. Every xattr but SELinux's labels, which a

@@ -53,7 +53,11 @@ func TestImageSpecValidate(t *testing.T) {
 		{"a slim base without its files", func(s *backend.ImageSpec) { slimBase(s); s.Slim = nil }, "slim base"},
 		{"a slim layer's slim files", func(s *backend.ImageSpec) { slimBase(s); s.Parent = layerKey }, "slim base"},
 		{"a slim --from base's files", func(s *backend.ImageSpec) { slimBase(s); s.From = &backend.From{Ref: "node:24"} }, "slim base"},
-		{"a kernel bundle alone", func(s *backend.ImageSpec) { slimBase(s); s.Bundle = true }, ""},
+		{"a kernel bundle alone", func(s *backend.ImageSpec) { slimBase(s); s.Bundle, s.Root = true, "" }, ""},
+		{"a kernel bundle alone with a root", func(s *backend.ImageSpec) { slimBase(s); s.Bundle = true }, "root's key"},
+		{"a slim base without its root's key", func(s *backend.ImageSpec) { slimBase(s); s.Root = "" }, "root's key"},
+		{"a slim base's bad root key", func(s *backend.ImageSpec) { slimBase(s); s.Root = "../x" }, "root's key"},
+		{"a legacy base with a root's key", func(s *backend.ImageSpec) { s.Root = "fedcba987654" }, "root's key"},
 		{"a legacy base's kernel bundle", func(s *backend.ImageSpec) { s.Bundle = true }, "kernel bundle"},
 		{"a slim layer's kernel bundle", func(s *backend.ImageSpec) { slimBase(s); s.Slim, s.Parent, s.Bundle = nil, layerKey, true }, "kernel bundle"},
 		{"a slim layer", func(s *backend.ImageSpec) { slimLayer(s) }, ""},
@@ -93,7 +97,7 @@ func TestImageSpecValidate(t *testing.T) {
 // slimBase makes s a slim base's: its files given back, base.sh in its
 // root.
 func slimBase(s *backend.ImageSpec) {
-	s.Layout, s.Slim = state.SlimLayout, &backend.Slim{}
+	s.Layout, s.Slim, s.Root = state.SlimLayout, &backend.Slim{}, "fedcba987654"
 	s.Recipe.Steps = []image.Step{{Name: "base.sh", Chroot: backend.SlimRoot}}
 }
 

@@ -30,8 +30,21 @@ stdout 'mountpoint -q'
 exec sh -c 'ls -ln "$DEVVM_LIMA_HOME"/_disks/*/datadisk'
 stdout -count=2 '^-rw-------[@.+]? '
 
-# Started again, both made again.
+# It keeps the SHA-256 of base's root it was made on. A base of the same
+# key with other bytes, built again or downloaded, is refused at its
+# start, naming the VM, and nothing starts; its own bytes again start it.
+exec sh -c 'sed -n "s/^  \"root_sha256\": \"\(.*\)\",$/\1/p" "$1"/????????????/record.json > "$2/rootsum"' sh $IMAGES $WORK
+exec sh -c 'grep -q "\"sha256\": \"$(cat "$1/rootsum")\"" "$2/vm.json"' sh $WORK $APP_dir
 exec devvm stop
+exec sh -c 'f=$(ls "$1"/????????????/record.json) && cp "$f" "$2/record.json" && sed "s/\"root_sha256\": \"[0-9a-f]*\"/\"root_sha256\": \"$(printf %064d 0)\"/" "$2/record.json" > "$f"' sh $IMAGES $WORK
+stub_reset
+! exec devvm
+stderr '^devvm: slim_vm_root_changed vm=devvm-app-[0-9a-f]{14}$'
+stub_calls
+! stdout 'limactl (start|disk import)'
+exec sh -c 'cp "$2/record.json" "$(ls "$1"/????????????/record.json)"' sh $IMAGES $WORK
+
+# Started again, both made again.
 stub_reset
 exec devvm
 stub_calls

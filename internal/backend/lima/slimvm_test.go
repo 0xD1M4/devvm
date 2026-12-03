@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/safefile"
@@ -873,7 +875,7 @@ func TestSlimOf(t *testing.T) {
 	in := func(k string, ds ...limaDisk) instance {
 		return instance{Name: slimVMName, Config: &config{
 			AdditionalDisks: ds,
-			Images:          []limaImage{{Location: "/t", Kernel: &limaKernel{Location: k, Cmdline: "quiet devvm.base=" + slimKey}}},
+			Images:          []limaImage{{Location: "/t", Kernel: &limaKernel{Location: k, Cmdline: "quiet devvm.base=fedcba987654 devvm.image=" + slimKey}}},
 		}}
 	}
 	s, ok, err := slimDisks{l}.of(in(kernel, root, mods), backend.Kernel{})
@@ -1106,5 +1108,58 @@ func TestOriginSlim(t *testing.T) {
 	}
 	if _, err := l.originOf(legacy, nil, true); err == nil {
 		t.Error("a slim base without slim.yaml")
+	}
+}
+
+// A slim base's origin marks the steps only its build VM uses, the cloud
+// image's pin and base.yaml, which its image key leaves out, so a slim
+// base's key doesn't move with the cloud image pinned and equals a
+// downloaded one's; base's disk and slim.yaml make its image's instance
+// and aren't marked. Nothing of a legacy or --from base's is marked, as
+// its key hashes every step.
+func TestOriginSlimBuildVM(t *testing.T) {
+	l, _, _ := testLima(t, "darwin")
+	l.User = func() (*user.User, error) { return &user.User{Username: "me", Uid: "501"}, nil }
+	marked := func(steps []image.Step) []string {
+		var names []string
+		for _, s := range steps {
+			if s.BuildVM {
+				names = append(names, s.Name)
+			}
+		}
+		return names
+	}
+	slim, err := l.Origin(nil, state.SlimLayout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := marked(slim); !slices.Equal(got, []string{originUbuntu, originConfig}) {
+		t.Errorf("slim: marked %q", got)
+	}
+	for name, f := range map[string]*backend.From{"legacy": nil, "--from": {Ref: "debian:12", Digest: "debian@sha256:aaaa"}} {
+		steps, err := l.Origin(f, state.LegacyLayout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := marked(steps); len(got) > 0 {
+			t.Errorf("%s: marked %q", name, got)
+		}
+	}
+	// Its key at two cloud images pinned, each in its step.
+	l.Arch = "arm64"
+	key := func(sum string) string {
+		pinUbuntu(t, l, testUbuntuURL, sum)
+		steps, err := l.Origin(nil, state.SlimLayout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(steps[0].Args[0], "sha256:"+sum) {
+			t.Fatalf("the cloud image's step: %q", steps[0].Args)
+		}
+		in := image.Input{Backend: Name, Image: image.Base, Root: "0123456789ab", Layout: string(state.SlimLayout), Recipe: image.Recipe{Origin: steps}}
+		return in.Key()
+	}
+	if before, after := key(testUbuntuSum), key(strings.Repeat("2", 64)); after != before {
+		t.Errorf("a slim base's key moved with the cloud image: %s, then %s", before, after)
 	}
 }

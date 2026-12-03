@@ -229,6 +229,11 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 - A VM made with `--from` stays on the legacy layout, as its base does, and `devvm update` makes it again on that base, never on the slim one ([details](https://next.devvm.dev/docs/releases/0.2.1/#bases-from-a-container-image-stay-legacy)).
 
 </details>
+<details><summary>If you use devvm rebuild base</summary>
+
+- On the slim layout, `devvm rebuild base` within the hour base was pinned in builds nothing new and says so, asking nothing, so run it again once the next hour starts ([rebuilding](https://next.devvm.dev/docs/internals/images/#rebuilding), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-first-runs-length)).
+
+</details>
 <details><summary>If you use devvm's --json output in scripts</summary>
 
 - `layout` in `devvm ls --json` and `devvm images --json` is now `slim` for new VMs and images, and stays `legacy` for those you had and for `--from` ones ([details](https://next.devvm.dev/docs/releases/0.2.1/#the-slim-layout)).

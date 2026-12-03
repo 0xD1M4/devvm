@@ -76,4 +76,9 @@ type Step struct {
 	Args   []string
 	Root   bool
 	Chroot string // a slim base's root being built (backend.SlimRoot); "" for none
+	// BuildVM marks an origin step that only a slim base's build VM
+	// uses, such as Lima's pinned cloud image and base.yaml: a slim
+	// base's image key leaves it out, as its root's key holds what
+	// decides the root's bytes (RootInput).
+	BuildVM bool
 }

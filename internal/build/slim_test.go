@@ -106,6 +106,22 @@ func newSlimTest(t *testing.T) *slimTest {
 	return &slimTest{b: b, f: f, s: s, snaps: snaps, out: out, said: said}
 }
 
+// at moves st's snapshot service and the files its builds give back to
+// the snapshot of time at, which its next pin pins.
+func (st *slimTest) at(t *testing.T, at string) {
+	t.Helper()
+	st.s.At, st.b.SnapshotAt = at, at
+	pin, err := st.s.Snapshot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.snaps.pin = pin
+	if st.out, err = st.s.Files(); err != nil {
+		t.Fatal(err)
+	}
+	st.f.PackagesOut, st.f.SlimOut = st.s.Packages(), st.s.Out(st.out)
+}
+
 // build builds base with the files as out has them.
 func (st *slimTest) build(t *testing.T) error {
 	t.Helper()
@@ -262,6 +278,96 @@ func TestSlimKey(t *testing.T) {
 	}
 }
 
+// rootAndKey is a slim base's root's key and image key as st's Env works
+// them out now.
+func rootAndKey(t *testing.T, st *slimTest) (root, key string) {
+	t.Helper()
+	in, err := st.b.inputs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err := st.b.plan(in, image.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !image.IsKey(plans[0].Root) {
+		t.Fatalf("a slim base's root's key: %q", plans[0].Root)
+	}
+	return plans[0].Root, plans[0].Key()
+}
+
+// A slim base's root's key moves with what decides the root's bytes: the
+// snapshot, the architecture, a slim file, a feature, the features' order
+// and the build's scripts; not with the backend, its build VM's origin
+// (the cloud image's pin, base.yaml), the rebuild counter, your CAs or the
+// snapshot service's address. Its image key moves with the root's key,
+// the backend and the origin's settings for the image (slim.yaml), and
+// not with the build VM's.
+func TestSlimRootKey(t *testing.T) {
+	type moves struct{ root, key bool }
+	origin := func() []image.Step {
+		return []image.Step{
+			{Name: "ubuntu-image", Args: []string{"pin"}, BuildVM: true},
+			{Name: "base.yaml", Data: []byte("cpus: 4\n"), BuildVM: true},
+			{Name: "slim.yaml", Data: []byte("vmType: vz\n")},
+		}
+	}
+	for name, c := range map[string]struct {
+		change func(t *testing.T, st *slimTest)
+		want   moves
+	}{
+		"the snapshot": {func(t *testing.T, st *slimTest) {
+			p := st.snaps.pin
+			p.Time = "20261129T000000Z"
+			if err := state.WriteSnapshotPin(st.b.Dirs, p); err != nil {
+				t.Fatal(err)
+			}
+		}, moves{true, true}},
+		"the architecture": {func(_ *testing.T, st *slimTest) {
+			st.b.Arch = map[string]string{"arm64": "amd64", "amd64": "arm64"}[runtime.GOARCH]
+		}, moves{true, true}},
+		"a slim file":         {func(t *testing.T, st *slimTest) { edit(t, filepath.Join(assetsDir(st.b), "slim", "devvm-init")) }, moves{true, true}},
+		"the build script":    {func(t *testing.T, st *slimTest) { edit(t, filepath.Join(assetsDir(st.b), "slim", "build.sh")) }, moves{true, true}},
+		"base.sh":             {func(t *testing.T, st *slimTest) { edit(t, filepath.Join(assetsDir(st.b), "layers", "base.sh")) }, moves{true, true}},
+		"a feature":           {func(t *testing.T, st *slimTest) { saveFeatures(t, st.b.Dirs, []string{"fzf"}) }, moves{true, true}},
+		"the features' order": {func(t *testing.T, st *slimTest) { saveFeatures(t, st.b.Dirs, []string{"tools", "fzf"}) }, moves{true, true}},
+		"the backend": {func(_ *testing.T, st *slimTest) {
+			b := backendtest.New("other", st.f.Caps())
+			b.OriginSteps = origin()
+			st.b.Backend = b
+		}, moves{false, true}},
+		"slim.yaml":                        {func(_ *testing.T, st *slimTest) { st.f.OriginSteps[2].Data = []byte("vmType: qemu\n") }, moves{false, true}},
+		"the cloud image":                  {func(_ *testing.T, st *slimTest) { st.f.OriginSteps[0].Args = []string{"newer"} }, moves{false, false}},
+		"base.yaml":                        {func(_ *testing.T, st *slimTest) { st.f.OriginSteps[1].Data = []byte("cpus: 2\n") }, moves{false, false}},
+		"base's counter":                   {func(t *testing.T, st *slimTest) { bump(t, st.b, "fake", "", "base") }, moves{false, false}},
+		"a mirror of the snapshot service": {func(_ *testing.T, st *slimTest) { st.b.SnapshotURL = "https://mirror.example/ubuntu" }, moves{false, false}},
+		"config.toml's ubuntu-mirror": {func(t *testing.T, st *slimTest) {
+			write(t, st.b.Dirs.ConfigFile(), "ubuntu-mirror = \"https://mirror.example/ubuntu\"\n")
+		}, moves{false, false}},
+		"your CAs": {func(t *testing.T, st *slimTest) {
+			write(t, filepath.Join(st.b.Dirs.TrustedCAs(), "corp.pem"), "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n")
+		}, moves{false, false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newSlimTest(t)
+			for _, f := range []string{"fzf", "tools"} {
+				write(t, filepath.Join(assetsDir(st.b), "features", f+".sh"), "#!/bin/bash\necho "+f+"\n")
+			}
+			saveFeatures(t, st.b.Dirs, []string{"fzf", "tools"})
+			st.f.OriginSteps = origin()
+			if err := state.WriteSnapshotPin(st.b.Dirs, st.snaps.pin); err != nil {
+				t.Fatal(err)
+			}
+			root, key := rootAndKey(t, st)
+			c.change(t, st)
+			root2, key2 := rootAndKey(t, st)
+			if got := (moves{root2 != root, key2 != key}); got != c.want {
+				t.Errorf("moved %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
 // A slim base's build pins the snapshot once, says so, keeps its root and
 // template in its folder and its kernel bundle in the bundle's, each
 // read-only, gives the backend the template, kernel and initrd, and
@@ -283,12 +389,21 @@ func TestBuildSlim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Layout != state.SlimLayout || rec.Kernel != bundle.Key() {
-		t.Errorf("record: %+v", rec)
+	root, _ := rootAndKey(t, st)
+	rootSum, _, err := hashFile(st.b.Dirs.SlimRoot(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Layout != state.SlimLayout || rec.Kernel != bundle.Key() || rec.Root != root || rec.RootSHA256 != rootSum ||
+		rec.Source == nil || rec.Source.Build == nil || rec.Source.Build.CloudImage != st.f.Built.Origin {
+		t.Errorf("record: %+v, its source %+v", rec, rec.Source)
+	}
+	if spec := lastSpec(t, st.f); spec.Root != root {
+		t.Errorf("the spec's root key %q, want %q", spec.Root, root)
 	}
 	kd := st.b.Dirs.Kernel(bundle.Key())
 	want := backend.SlimFiles{
-		Template: st.b.Dirs.SlimTemplate(key), Kernel: filepath.Join(kd, "kernel"), Initrd: filepath.Join(kd, "initrd"), Key: key,
+		Template: st.b.Dirs.SlimTemplate(key), Kernel: filepath.Join(kd, "kernel"), Initrd: filepath.Join(kd, "initrd"), Key: key, Root: root,
 	}
 	if st.f.SlimFiles != want {
 		t.Errorf("gave the backend %+v, want %+v", st.f.SlimFiles, want)
@@ -460,6 +575,7 @@ func TestSlimRebuildChildrenFirst(t *testing.T) {
 	}
 	st.f.ImageKeys = append(st.f.ImageKeys, "000000000000")
 	st.b.Force = true
+	st.at(t, "20261129T000000Z")
 	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
 		t.Fatal(err)
 	}
@@ -471,6 +587,185 @@ func TestSlimRebuildChildrenFirst(t *testing.T) {
 	}
 	if want := []string{"000000000000", old}; !slices.Equal(deleted, want) {
 		t.Errorf("deleted %q, want %q", deleted, want)
+	}
+}
+
+// devvm rebuild base on the slim layout pins a newer snapshot, which moves
+// its root's key, and bumps no rebuild counter, as a slim base has none;
+// at the snapshot it has, it builds nothing new.
+func TestSlimRebuildPinsOnly(t *testing.T) {
+	st := newSlimTest(t)
+	if err := st.build(t); err != nil {
+		t.Fatal(err)
+	}
+	old, err := st.b.Key(image.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.b.Force = true
+	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := st.b.Key(image.Base); err != nil || now != old {
+		t.Errorf("the same snapshot: %s, then %s, %v", old, now, err)
+	}
+	if !slices.Contains(st.said.Names(), "rebuild_base_current") {
+		t.Errorf("a rebuild that builds nothing new said %q", st.said.Names())
+	}
+	// At the same snapshot it still mends what it can: a kernel that isn't
+	// current any more is made current again, and a base that isn't built
+	// is built.
+	if err := os.Remove(st.b.Dirs.KernelPin()); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
+		t.Fatal(err)
+	}
+	if pin, err := state.ReadKernelPin(st.b.Dirs); err != nil || pin.Current == "" {
+		t.Errorf("the current kernel after a same-snapshot rebuild: %+v, %v", pin, err)
+	}
+	if err := (Images{st.b}).DeleteKey(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	n := len(st.f.Calls())
+	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(st.f.Calls()[n:], func(c backendtest.Call) bool { return c.Method == "BuildImage" }) {
+		t.Error("a base that isn't built wasn't built")
+	}
+	st.at(t, "20261129T000000Z")
+	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := st.b.Key(image.Base); err != nil || now == old {
+		t.Errorf("a newer snapshot: %s, then %s, %v", old, now, err)
+	}
+	if r, err := state.ReadRebuilds(st.b.Dirs); err != nil || r.Counter("fake", "", "base") != "" {
+		t.Errorf("base's counter: %q, %v", r.Counter("fake", "", "base"), err)
+	}
+}
+
+// A slim base's rebuild with a layer built on it, without --force: within
+// the hour its key doesn't move, so it says nothing of the layer and asks
+// nothing; at a newer snapshot it says what it replaces and asks, and a
+// refusal pins nothing, so base's key stays as it was.
+func TestSlimRebuildAsksOnlyForANewBase(t *testing.T) {
+	st := newSlimTest(t)
+	write(t, filepath.Join(st.b.Dirs.Layers(), "wg.sh"), "#!/bin/bash\necho wg\n")
+	st.f.SlimOut = st.s.Out(st.out)
+	builds := Builds{st.b}
+	if err := builds.Build(t.Context(), "wg"); err != nil {
+		t.Fatal(err)
+	}
+	old, err := st.b.Key(image.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := fake(st.b)
+	ui.Terminal = false
+	// It looks for the image and pins under a status line.
+	var off []string
+	st.f.OnCall = func(method string) {
+		if _, on := ui.Showing(); !on {
+			off = append(off, method)
+		}
+	}
+	n := len(st.said.Names())
+	if err := builds.Rebuild(t.Context(), image.Base); err != nil {
+		t.Fatalf("the same snapshot: %v", msg.NamesOf(err))
+	}
+	if len(off) > 0 {
+		t.Errorf("the same snapshot called %q off a status line", off)
+	}
+	st.f.OnCall = nil
+	// Whether names, said since n, has one named name.
+	has := func(names []string, name string) bool {
+		return slices.ContainsFunc(names, func(s string) bool { return strings.Fields(s)[0] == name })
+	}
+	said := st.said.Names()[n:]
+	if has(said, "rebuild_replaces") || has(said, "continue") || !has(said, "rebuild_base_current") {
+		t.Errorf("the same snapshot said %q", said)
+	}
+	st.at(t, "20261129T000000Z")
+	n = len(st.said.Names())
+	err = builds.Rebuild(t.Context(), image.Base)
+	if !strings.HasPrefix(msg.NamesOf(err), "no_input") {
+		t.Errorf("a newer snapshot without a terminal: %q", msg.NamesOf(err))
+	}
+	if said := st.said.Names()[n:]; !has(said, "rebuild_replaces") || has(said, "snapshot_pinned") {
+		t.Errorf("a newer snapshot said %q", said)
+	}
+	if now, err := st.b.Key(image.Base); err != nil || now != old {
+		t.Errorf("base's key after a refusal: %s, then %s, %v", old, now, err)
+	}
+}
+
+// A slim layer records its base's root's SHA-256, and is refused, naming
+// it, once base of the same key has a root of other bytes: its disk was
+// made over the first.
+func TestSlimLayerOnItsRoot(t *testing.T) {
+	st := newSlimTest(t)
+	write(t, filepath.Join(st.b.Dirs.Layers(), "wg.sh"), "#!/bin/bash\necho wg\n")
+	st.f.SlimOut = st.s.Out(st.out)
+	builds := Builds{st.b}
+	if err := builds.Build(t.Context(), "wg"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := st.b.Chain("wg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, layer := record(t, st.b, c[0].Key), record(t, st.b, c.Key())
+	if base.RootSHA256 == "" || layer.RootSHA256 != base.RootSHA256 || layer.Root != "" {
+		t.Fatalf("base's %q, the layer's %q (root %q)", base.RootSHA256, layer.RootSHA256, layer.Root)
+	}
+	if err := builds.Build(t.Context(), "wg"); err != nil {
+		t.Errorf("built on its root: %v", err)
+	}
+	base.RootSHA256 = strings.Repeat("0", 64)
+	if err := state.WriteImage(st.b.Dirs, c[0].Key, base); err != nil {
+		t.Fatal(err)
+	}
+	if err := builds.Build(t.Context(), "wg"); msg.NamesOf(err) != "slim_root_changed image=wg key="+c.Key() {
+		t.Errorf("on other bytes: %v", msg.NamesOf(err))
+	}
+}
+
+// A built slim layer whose base's record is missing or damaged isn't
+// checked against base's root, as building base again in its place is
+// refused while the layer's image boots it: the layer goes on as it was,
+// with nothing built, rather than failing on the record's error.
+func TestSlimLayerBaseRecordLost(t *testing.T) {
+	for name, lose := range map[string]func(t *testing.T, path string){
+		"missing": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"damaged": func(t *testing.T, path string) { write(t, path, "{") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newSlimTest(t)
+			write(t, filepath.Join(st.b.Dirs.Layers(), "wg.sh"), "#!/bin/bash\necho wg\n")
+			st.f.SlimOut = st.s.Out(st.out)
+			builds := Builds{st.b}
+			if err := builds.Build(t.Context(), "wg"); err != nil {
+				t.Fatal(err)
+			}
+			chain, err := st.b.Chain("wg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			lose(t, st.b.Dirs.ImageRecord(chain[0].Key))
+			n := len(st.f.Calls())
+			if err := builds.Build(t.Context(), "wg"); err != nil {
+				t.Fatalf("Build: %v", msg.NamesOf(err))
+			}
+			if slices.ContainsFunc(st.f.Calls()[n:], func(c backendtest.Call) bool { return c.Method == "BuildImage" || c.Method == "DeleteImage" }) {
+				t.Errorf("built or deleted: %v", st.f.Calls()[n:])
+			}
+		})
 	}
 }
 

@@ -130,16 +130,25 @@ func (sv *slimVMs) relaunch(dir string) (Res, error) {
 	return sv.s.Run(Cmd{Args: []string{sv.s.sb.devvm}, Dir: dir, Stdin: "exit\n", Env: sv.env})
 }
 
-// files finds the slim base's key and kernel bundle from vm's command
-// line and the base's record.
+// files finds the slim base's image key and kernel bundle from vm's
+// command line (devvm.image=) and the base's record, and checks that the
+// command line's root key (devvm.base=) is the record's, which the root
+// the VM booted holds.
 func (sv *slimVMs) files(vm string) {
 	if vm == "" {
 		return
 	}
-	r, _ := sv.s.InVM(vm, `grep -o 'devvm\.base=[0-9a-f]*' /proc/cmdline`)
-	sv.key = strings.TrimPrefix(strings.TrimSpace(r.Stdout), "devvm.base=")
+	r, _ := sv.s.InVM(vm, `tr ' ' '\n' < /proc/cmdline | grep -E '^devvm\.(base|image)=[0-9a-f]*$'`)
+	root := CaptureLine(r.Stdout, `devvm\.base=([0-9a-f]{12})`)
+	sv.key = CaptureLine(r.Stdout, `devvm\.image=([0-9a-f]{12})`)
 	rec := readText(filepath.Join(sv.s.Paths.Images, sv.key, "record.json"))
 	sv.bundle = CaptureLine(rec, `"kernel": "([0-9a-f]{12})"`)
+	sv.s.Check("a slim VM boots its base's root by the root's key", func() error {
+		if want := CaptureLine(rec, `"root": "([0-9a-f]{12})"`); root == "" || root != want {
+			return fmt.Errorf("the command line's root key %q, the record's %q:\n%s", root, want, r.Stdout)
+		}
+		return nil
+	})
 }
 
 // hostFiles are the slim base's files on this machine that a VM's disks

@@ -346,7 +346,8 @@ func runToken(prefix string) string {
 // checkVM makes name a copy of the image with key, booted without devvm
 // (no setup), recorded for the run's cleanup: what the image holds. A
 // slim image's copy gets, as devvm gives a VM, an ID of its own and its
-// base's root and its kernel's modules as Lima disks of its own, which
+// base's root, in the folder its command line's devvm.image= names, and
+// its kernel's modules as Lima disks of its own, which
 // dropCheckVM deletes with it.
 func checkVM(s *S, key, name string) error {
 	if key == "" {
@@ -355,7 +356,9 @@ func checkVM(s *S, key, name string) error {
 	img := "devvm-img-" + key
 	args := []string{"clone", "--tty=false", "--mount-none", img, name}
 	conf := readText(filepath.Join(s.sb.lima, img, "lima.yaml"))
-	if base := regexp.MustCompile(`devvm\.base=([0-9a-f]{12})`).FindStringSubmatch(conf); base != nil {
+	// The base's folder is its image key's (devvm.image=); devvm.base= is
+	// its root's key.
+	if base := regexp.MustCompile(`devvm\.image=([0-9a-f]{12})`).FindStringSubmatch(conf); base != nil {
 		bundle := regexp.MustCompile(`kernels/([0-9a-f]{12})/kernel`).FindStringSubmatch(conf)
 		if bundle == nil {
 			return errors.New(img + " names no kernel")

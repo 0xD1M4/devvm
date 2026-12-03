@@ -37,9 +37,31 @@ type Image struct {
 	Layout ImageLayout `json:"layout,omitempty"`
 	// Kernel is the key of a slim base's kernel bundle (paths.Dirs'
 	// Kernel), the one its build made: "" for every other image.
-	Kernel string    `json:"kernel,omitempty"`
-	Built  time.Time `json:"built"`   // when its build finished
-	MadeBy string    `json:"made_by"` // the version of the devvm that built it
+	Kernel string `json:"kernel,omitempty"`
+	// Root is a slim base's root's key (image.RootInput), which its
+	// root.erofs holds: "" for every other image.
+	Root string `json:"root,omitempty"`
+	// RootSHA256 is a slim base's root.erofs's SHA-256, and on a slim
+	// layer its base's as it was built on it: two builds of one key may
+	// give other bytes, and an image or VM made on the first stays on
+	// them. "" for every other image.
+	RootSHA256 string `json:"root_sha256,omitempty"`
+	// Source is where a slim base came from: nil for every other image.
+	Source *ImageSource `json:"source,omitempty"`
+	Built  time.Time    `json:"built"`   // when its build finished
+	MadeBy string       `json:"made_by"` // the version of the devvm that built it
+}
+
+// ImageSource is where a slim base came from: a build on this machine.
+type ImageSource struct {
+	Build *BuildSource `json:"build,omitempty"`
+}
+
+// BuildSource is a slim base built on this machine: its build VM's
+// origin, Lima's cloud image by its address and digest, which its root's
+// bytes don't depend on.
+type BuildSource struct {
+	CloudImage string `json:"cloud_image"`
 }
 
 // ImageLayout is how an image and the VMs made from it boot and keep

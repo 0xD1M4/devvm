@@ -11,7 +11,7 @@
 # its old base goes too. The legacy VM stays throughout.
 [!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
 env IMAGES=$XDG_DATA_HOME/devvm/images
-slim_archive $WORK/archive
+slim_archive $WORK/archive 20261201T000000Z
 mkdir $HOME/src/old $HOME/src/app
 
 # A legacy VM, then a slim one.
@@ -27,8 +27,12 @@ exec sh -c 'sed -n "s/^  \"chain\": \"base=\([0-9a-f]*\)\",$/\1/p" "$1/vm.json" 
 exec sh -c 'sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$IMAGES/kernel.json" > "$WORK/cur"'
 exec sh -c 'test -s "$WORK/oldbase" && test -s "$WORK/cur"'
 
-# base built again: the old slim base is stale, and the slim VM boots its
-# root, so it stays (image_in_use).
+# base built again from a newer snapshot, as a slim base has no rebuild
+# counter: the old slim base is stale, and the slim VM boots its root, so
+# it stays (image_in_use).
+env DEVVM_SNAPSHOT=20261201T000000Z
+cp $STUB_DIR/packages-20261201T000000Z.tar $STUB_DIR/packages-out.tar
+cp $STUB_DIR/slim-20261201T000000Z.tar $STUB_DIR/slim-out.tar
 exec devvm rebuild base --force
 stderr '^devvm: image_in_use key=[0-9a-f]{12} vms=devvm-app-[0-9a-f]{14}$'
 exec sh -c 'test -f "$IMAGES/$(cat "$WORK/oldbase")/root.erofs"'
@@ -54,9 +58,10 @@ mkdir $DEVVM_LIMA_HOME/_disks/devvm-build-01234567-root
 exec sh -c 'echo data > "$DEVVM_LIMA_HOME/_disks/devvm-build-01234567-root/datadisk"'
 cp $WORK/check.json $IMAGES/kernel-check.json
 
-# devvm space: the bundles and what gc frees of them, the disk a leftover.
+# devvm space: the bundles and what gc frees of them, the disk a leftover;
+# the new base's bundle, from its newer snapshot, is new and stays.
 exec devvm space
-stdout '^kernels +3 +\S+ +remade +\S+ +- +-$'
+stdout '^kernels +4 +\S+ +remade +\S+ +- +-$'
 stdout '^leftover state +1 +\S+ +leftover +- +gc --orphans +-$'
 
 # gc: the old slim base stays, listed nowhere; the bundle no VM boots

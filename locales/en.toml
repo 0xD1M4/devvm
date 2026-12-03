@@ -805,6 +805,17 @@ other = "devvm refused the {{.image}} image that {{.vm}} built, as its disk can'
 description = "dir is the folder of the kernel bundle kept already under the key of the one base's build made; file is the bundle's file that differs from the build's, or is missing there"
 other = "The kernel kept in {{.dir}} isn't the one base's build made, as its {{.file}} differs or is missing. Delete that folder if no base you keep was built with it, or wait an hour and run devvm rebuild base, which then pins a newer snapshot of Ubuntu's archive."
 
+[rebuild_base_current]
+other = "base is already built from the snapshot of Ubuntu's archive that devvm pins now, so devvm builds nothing new. A newer snapshot comes at the start of each hour, so run devvm rebuild base again then, and devvm update in each VM's folder."
+
+[slim_root_changed]
+description = "image is a slim layer's image name (base+docker); key is its key"
+other = "The {{.image}} image ({{.key}}) was built on base's root as it was before base was built again with other bytes, so devvm won't use it. Delete it with devvm images rm {{.image}}, and its next build makes it again on base as it is now."
+
+[slim_vm_root_changed]
+description = "vm is the slim VM, made on base's root as it was before base was built again with other bytes"
+other = "{{.vm}} doesn't start, because it was made on base's root before base was built again with other bytes, and its disk can't be used on the new one. Its home folder and any commits you haven't fetched are only on that disk, so copy the VM's folder in devvm's Lima home before you delete it."
+
 [packages_stale]
 description = "suite is the archive's suite (resolute-updates), date its InRelease's date, release the pinned cloud image's (release-YYYYMMDD)"
 other = "Ubuntu's archive gave base's build {{.suite}} as of {{.date}}, older than the cloud image {{.release}}, so devvm keeps none of its packages. Check that nothing between you and Ubuntu's archive serves an old copy, then run the command again."

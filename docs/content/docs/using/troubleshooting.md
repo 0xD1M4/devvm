@@ -63,7 +63,7 @@ devvm limactl shell --start devvm-img-<key>
 - The next build of that image deletes the VM and starts over, and `devvm gc` also deletes it.
 - A build whose create or clone fails deletes the image, once devvm has shown the end of the log, because there's nothing in the image to look at.
 - A first build of base also fails when the packages its VM gives back aren't exactly the packages apt downloaded, each named by its own checksum with apt's entry for it. devvm then keeps none of them, so nothing it didn't check reaches its package cache ([base's packages](../internals/images.md#bases-packages)).
-- A build of base on the slim layout fails when the root, the template or the kernel it gives back doesn't pass devvm's checks, and devvm keeps none of them ([what devvm checks](../internals/images.md#what-devvm-checks-of-a-slim-bases-files)). A layer on the slim base fails when its disk could hold a disk image's header, and its build VM stays, stopped, for you to look at, until its next launch builds the layer again.
+- A build of base on the slim layout fails when the root, the template or the kernel it gives back doesn't pass devvm's checks, and devvm keeps none of them ([what devvm checks](../internals/images.md#what-devvm-checks-of-a-slim-bases-files)). A layer on the slim base fails when its disk could hold a disk image's header, and its build VM stays, stopped, for you to look at, until its next launch builds the layer again. A layer whose base now has other bytes under the same key than the layer was built on is refused too: delete it with `devvm images rm` and the layer's name, and its next build makes it on base as it is ([a slim base's root key](../internals/images.md#a-slim-bases-root-key)). When base's record is missing or damaged, the layer isn't checked and goes on as it is.
 
 Either way, the images under it, which are already built, stay. devvm deletes and builds again any image it finds without its record, such as a failed build's or one devvm couldn't clean up after a crash or a power cut.
 
@@ -327,9 +327,20 @@ Before every start of a VM on the slim layout, devvm checks the files it boots a
 - **The VM didn't boot.** Its boot stops, without changing its disk, when the disk is damaged, and devvm names the VM's console log, which says why. Read its end before you start the VM again, as in [a VM won't boot](#a-vm-wont-boot).
 - **The VM isn't stopped,** so devvm can't make its disks again. Run `devvm stop`, then the command again.
 - **Something wrote to the first 1024 bytes of the VM's disk,** where Lima reads a disk image's header. On macOS, devvm asks in a terminal whether to zero them, which leaves the file system as it is, and without a terminal it doesn't start the VM, so run devvm again in one and answer yes. `--force` never answers this question.
-- **A file the VM boots is damaged,** such as its kernel or base's root. devvm names it and what to do: delete the kernel's folder it names and run `devvm update`, or run `devvm rebuild base` and then `devvm update` in the VM's folder. A kernel that differs from the one base's build made names its folder too, which you delete once no base you keep was built with it, or wait an hour and run `devvm rebuild base`, which then pins a newer snapshot of Ubuntu's archive.
+- **A file the VM boots is damaged,** such as its kernel or base's root. devvm names it and what to do: delete the kernel's folder it names and run `devvm update`, or run `devvm rebuild base` and then `devvm update` in the VM's folder once the next hour starts, as a rebuild within the hour base was pinned in builds the same base. A kernel that differs from the one base's build made names its folder too, which you delete once no base you keep was built with it, or wait an hour and run `devvm rebuild base`, which then pins a newer snapshot of Ubuntu's archive.
 - **Lima's settings for the VM aren't as devvm made them,** or Lima can't read them. devvm names the file, and `devvm update` makes the VM again, while a file Lima can't read also keeps `devvm gc` from deleting any image, kernel or disk of the slim layout until you mend it or delete the VM.
 - **Lima couldn't make or delete the disks.** The run log says why ([a command fails](#a-command-fails)), and the next start tries again.
+- **base was built again with other bytes** since the VM was made, so its own disk, made over the old root, can't go on the new one ([a slim base's root key](../internals/images.md#a-slim-bases-root-key)). Its home folder is only on that disk, and so are a `--clone` VM's commits that you haven't fetched and the agents' worktrees, which `devvm rm` can't check, as it would have to start the VM. Copy the VM's folder first, as below, then delete the VM, and its next launch makes it again, with your project folder as it is.
+
+When base was built again with other bytes, keep a copy of the VM's disk before you delete it:
+
+```sh
+cp -cR ~/.local/share/devvm/lima/<vm> ~/<vm>-copy           # on macOS: copy the VM's folder in devvm's Lima home, with its disk
+cp -a --reflink=auto ~/.local/share/devvm/lima/<vm> ~/<vm>-copy  # the same on Linux
+devvm rm --no-export --no-clone-check --no-worktree-check   # then delete the VM without the checks that would start it
+```
+
+The copy keeps everything that was on the VM's disk, so nothing on it is lost when the VM goes. Use the path in `DEVVM_LIMA_HOME` in place of `~/.local/share/devvm/lima` when you set it.
 
 ## Ubuntu's snapshot service doesn't answer
 

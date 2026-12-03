@@ -36,9 +36,10 @@ func buildable(spec backend.ImageSpec) error {
 // slimCmdline is a slim VM's kernel command line on a host of goos and
 // goarch: its console, which Lima logs (vz's virtio console, QEMU's
 // serial port), quiet, systemd told the console's size so it doesn't
-// ask, eth0 by its name and no dummy device, and the key of the base
-// whose root the initrd mounts.
-func slimCmdline(goos, goarch, key string) string {
+// ask, eth0 by its name and no dummy device, the key of the root the
+// initrd mounts (devvm.base=), and the image key of the base whose folder
+// holds it (devvm.image=), which devvm reads back (slimBaseOf).
+func slimCmdline(goos, goarch string, f backend.SlimFiles) string {
 	console := "hvc0"
 	if goos == "linux" {
 		console = "ttyS0"
@@ -47,8 +48,12 @@ func slimCmdline(goos, goarch, key string) string {
 		}
 	}
 	return "console=" + console + " quiet systemd.show_status=0 TERM=linux systemd.tty.term.console=linux " +
-		"systemd.tty.rows.console=24 systemd.tty.columns.console=80 net.ifnames=0 dummy.numdummies=0 devvm.base=" + key
+		"systemd.tty.rows.console=24 systemd.tty.columns.console=80 net.ifnames=0 dummy.numdummies=0 devvm.base=" + f.Root +
+		" " + imageParam + f.Key
 }
+
+// imageParam names a slim base's image key on the kernel's command line.
+const imageParam = "devvm.image="
 
 // slimImages is a slim base's instance's images on a host of goos and
 // goarch: its template as the disk, its bundle's kernel and initrd, and
@@ -56,7 +61,7 @@ func slimCmdline(goos, goarch, key string) string {
 func slimImages(goos, goarch string, f backend.SlimFiles) []limaImage {
 	return []limaImage{{
 		Location: f.Template, Arch: limaArch(goarch),
-		Kernel: &limaKernel{Location: f.Kernel, Cmdline: slimCmdline(goos, goarch, f.Key)},
+		Kernel: &limaKernel{Location: f.Kernel, Cmdline: slimCmdline(goos, goarch, f)},
 		Initrd: &limaFile{Location: f.Initrd},
 	}}
 }
@@ -114,13 +119,14 @@ func (l *images) remakeSlim(ctx context.Context, inst vmname.VM, spec backend.Im
 }
 
 // slimExports are a slim base's build's own variables, which each step
-// gets before its script: base's key, which the root's devvm/base-key
-// holds (assets/slim/build.sh image). Nothing for any other build.
+// gets before its script: its root's key, which the root's devvm/root-key
+// holds (assets/slim/build.sh image). Nothing for any other build, a
+// kernel bundle's alone among them.
 func slimExports(spec backend.ImageSpec) []byte {
-	if spec.Slim == nil {
+	if spec.Root == "" {
 		return nil
 	}
-	return []byte("export DEVVM_IMAGE_KEY=" + spec.Key + "; ")
+	return []byte("export DEVVM_ROOT_KEY=" + spec.Root + "; ")
 }
 
 // takeSlim hands s.Take a tar stream of the build VM's out/

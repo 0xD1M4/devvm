@@ -310,8 +310,13 @@ func (e *RemountError) Unwrap() error { return e.Msg }
 // of them; the rest is how its build runs, which the image keeps nothing
 // of.
 type ImageSpec struct {
-	Image  string       // its name: base, or base's layers joined with + (docker+foo; image.Name)
-	Key    string       // its key (image.Input's); the backend stores it under it
+	Image string // its name: base, or base's layers joined with + (docker+foo; image.Name)
+	Key   string // its key (image.Input's); the backend stores it under it
+	// Root is a slim base's root's key (image.RootInput's), which its
+	// build's steps get as DEVVM_ROOT_KEY and the kernel's command line
+	// names: "" for every other image, a kernel bundle's build alone
+	// among them.
+	Root   string
 	Parent string       // its parent's key; "" for base
 	From   *From        // base only: the container image it starts from; nil for Ubuntu
 	Recipe image.Recipe // what the build runs, in order, as it is
@@ -423,7 +428,8 @@ type Slim struct {
 // kernel's command line.
 type SlimFiles struct {
 	Template, Kernel, Initrd string
-	Key                      string // base's key, which the root's devvm/base-key holds
+	Key                      string // base's image key, its folder's name
+	Root                     string // its root's key, which the root's devvm/base-key holds
 }
 
 // ErrBoot marks a build whose VM didn't boot from what base starts from

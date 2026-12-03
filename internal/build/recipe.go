@@ -176,10 +176,13 @@ func (b *Env) basePlan(in inputs) (planned, error) {
 }
 
 // keyed is p on this backend, with its rebuild counter and its base's
-// layout.
+// layout. A slim base (its Root set) has no counter: devvm rebuild base
+// pins a newer snapshot, which moves its root's key.
 func (b *Env) keyed(in inputs, p planned) planned {
 	p.Backend = b.Backend.Name()
-	p.Rebuild = in.rebuilds.Counter(p.Backend, in.ref(), p.Image.String())
+	if p.Root == "" {
+		p.Rebuild = in.rebuilds.Counter(p.Backend, in.ref(), p.Image.String())
+	}
 	p.Layout = string(in.layout(b.Layout))
 	return p
 }

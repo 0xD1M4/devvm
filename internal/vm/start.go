@@ -40,6 +40,10 @@ type upOpts struct {
 	// its next start offers to restart (restartForNextStart), as a launch
 	// does.
 	agentDirs bool
+	// remade: its machine was just made again on its image as it is now,
+	// which its state's chain and root section don't name yet, so it isn't
+	// checked against them (onItsRoot).
+	remade bool
 }
 
 // bringUp takes t's VM, made and finished, to running, confined as its
@@ -64,6 +68,12 @@ func (s starter) bringUp(ctx context.Context, t *target, o upOpts) (backend.Conf
 	mountsLater, err := s.check(ctx, t, o)
 	if err != nil {
 		return backend.Confinement{}, err
+	}
+	// A slim VM boots its base's root as it was made on it.
+	if !o.remade {
+		if err := onItsRoot(s.Dirs, vm, st); err != nil {
+			return backend.Confinement{}, err
+		}
 	}
 	// The kernel a stopped slim VM boots, which may ask: never under a
 	// status line.

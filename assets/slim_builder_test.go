@@ -316,9 +316,9 @@ func TestSlimToolsReplay(t *testing.T) {
 	}
 }
 
-// build.sh image writes base's key, DEVVM_IMAGE_KEY, into the root's
+// build.sh image writes the root's key, DEVVM_ROOT_KEY, into the root's
 // devvm/base-key and its file systems' UUIDs, and tars the root with
-// every xattr but SELinux's labels; without a key it fails.
+// every xattr but SELinux's labels; without a root key it fails.
 func TestSlimImage(t *testing.T) {
 	h := newSlimHarness(t)
 	h.lend(t, "sed", "mkdir", "rm", "cut")
@@ -330,15 +330,20 @@ func TestSlimImage(t *testing.T) {
 	h.fake(t, "sha256sum", `echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  -`)
 	must(t, os.MkdirAll(filepath.Join(h.dir, "out"), 0o750))
 	must(t, os.WriteFile(filepath.Join(h.dir, "out", "bundle.txt"), []byte("snapshot 20261128T000000Z\n"), 0o600))
-	if out, code := h.exit(t, slimBash(t), "build.sh", "image", "4"); code == 0 || !strings.Contains(out, "no image key") {
+	if out, code := h.exit(t, slimBash(t), "build.sh", "image", "4"); code == 0 || !strings.Contains(out, "no root key") {
 		t.Errorf("no key: exit %d: %s", code, out)
 	}
-	h.env = []string{"DEVVM_IMAGE_KEY=0123456789ab"}
+	h.env = []string{"DEVVM_ROOT_KEY=0123456789ab"}
 	if out, code := h.exit(t, slimBash(t), "build.sh", "image", "4"); code != 0 {
 		t.Fatalf("exit %d: %s", code, out)
 	}
+	// devvm/base-key holds it, the name every kernel bundle's initrd reads,
+	// and no other file does.
 	if got := h.read(t, "devvm/base-key"); got != "0123456789ab\n" {
 		t.Errorf("devvm/base-key: %q", got)
+	}
+	if entries, err := os.ReadDir(filepath.Join(h.root, "devvm")); err != nil || len(entries) != 1 {
+		t.Errorf("the root's devvm/: %v, %v", entries, err)
 	}
 	calls := h.calls(t)
 	i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "tar ") })

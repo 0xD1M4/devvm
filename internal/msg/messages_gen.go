@@ -4633,6 +4633,11 @@ func ReadingVMs() M {
 	return M{id: "reading_vms"}
 }
 
+// RebuildBaseCurrent is [rebuild_base_current]: "base is already built from the snapshot of Ubuntu's archive that devvm pins now, so devvm builds nothing new. A newer snapshot comes at the start of each hour, so run devvm rebuild base again then, and devvm update in each VM's folder."
+func RebuildBaseCurrent() M {
+	return M{id: "rebuild_base_current"}
+}
+
 // RebuildReplaces is [rebuild_replaces]: "Rebuilding {{.image}} replaces it and deletes the images built on it: {{.above}}.\ndevvm builds them again when they're next needed, and VMs keep the images they have."
 func RebuildReplaces(above string, image string) M {
 	return M{id: "rebuild_replaces", vals: []val{{"above", above}, {"image", image}}}
@@ -5303,6 +5308,11 @@ func SlimRefused(why string) M {
 	return M{id: "slim_refused", vals: []val{{"why", why}}}
 }
 
+// SlimRootChanged is [slim_root_changed]: "The {{.image}} image ({{.key}}) was built on base's root as it was before base was built again with other bytes, so devvm won't use it. Delete it with devvm images rm {{.image}}, and its next build makes it again on base as it is now."
+func SlimRootChanged(image string, key string) M {
+	return M{id: "slim_root_changed", vals: []val{{"image", image}, {"key", key}}}
+}
+
 // SlimTakeFailed is [slim_take_failed]: "Taking base's root, template and kernel out of {{.vm}} failed."
 func SlimTakeFailed(vm vmname.VM) M {
 	return M{id: "slim_take_failed", vals: []val{{"vm", string(vm)}}}
@@ -5321,6 +5331,11 @@ func SlimVMConfigRefused(file string, vm vmname.VM, why string) M {
 // SlimVMConfigUnreadable is [slim_vm_config_unreadable]: "Lima can't read {{.vm}}'s settings in {{.file}}, so devvm can't tell which images, kernels and disks it uses, and deletes no image, kernel or disk of the slim layout while it's there. Mend that file or delete the VM, then run the command again."
 func SlimVMConfigUnreadable(file string, vm vmname.VM) M {
 	return M{id: "slim_vm_config_unreadable", vals: []val{{"file", file}, {"vm", string(vm)}}}
+}
+
+// SlimVMRootChanged is [slim_vm_root_changed]: "{{.vm}} doesn't start, because it was made on base's root before base was built again with other bytes, and its disk can't be used on the new one. Its home folder and any commits you haven't fetched are only on that disk, so copy the VM's folder in devvm's Lima home before you delete it."
+func SlimVMRootChanged(vm vmname.VM) M {
+	return M{id: "slim_vm_root_changed", vals: []val{{"vm", string(vm)}}}
 }
 
 // SnapshotPinWaiting is [snapshot_pin_waiting]: "waiting for another devvm to finish pinning Ubuntu's archive"
@@ -7145,6 +7160,7 @@ var specs = map[string]spec{
 	"reading_pasted":                  {fields: []string{"dir", "vm"}},
 	"reading_space":                   {},
 	"reading_vms":                     {},
+	"rebuild_base_current":            {},
 	"rebuild_replaces":                {fields: []string{"above", "image"}},
 	"rebuilds_waiting":                {},
 	"remade":                          {fields: []string{"image", "vm"}},
@@ -7279,10 +7295,12 @@ var specs = map[string]spec{
 	"slim_disks_unnamed_failed":       {},
 	"slim_layer_refused":              {fields: []string{"image", "vm", "why"}},
 	"slim_refused":                    {fields: []string{"why"}},
+	"slim_root_changed":               {fields: []string{"image", "key"}},
 	"slim_take_failed":                {fields: []string{"vm"}},
 	"slim_vm_busy":                    {fields: []string{"vm"}},
 	"slim_vm_config_refused":          {fields: []string{"file", "vm", "why"}},
 	"slim_vm_config_unreadable":       {fields: []string{"file", "vm"}},
+	"slim_vm_root_changed":            {fields: []string{"vm"}},
 	"snapshot_pin_waiting":            {},
 	"snapshot_pinned":                 {fields: []string{"time"}},
 	"snapshot_refused":                {fields: []string{"suite", "url", "why"}},
