@@ -5,7 +5,9 @@
 #   sources URL  the snapshot of Ubuntu's archive at URL as a source of its own, at priority 900, so
 #                its signed lists decide every version, with apt.sh's sources (Ubuntu's archive and
 #                any mirror) at apt's default 500 for the same files' bytes; nothing when replaying
-#   tools        the build's own tools, from the same sources: mmdebstrap, erofs-utils, kmod, zstd, cpio
+#   tools        the build's own tools, from the same sources, each with every package it needs held
+#                at the snapshot's version, so a build VM of any cloud image, or a container, runs the
+#                same programs and libraries for every step that writes a byte
 #   root TIME    mmdebstrap's minbase of Ubuntu with packages.txt, in root/, from those sources and
 #                devvm's copy of the archive key alone, at the snapshot's TIME
 #   enter        root/ made ready for a chroot: /proc, /sys and /dev, this VM's apt sources, lists and
@@ -15,8 +17,9 @@
 #                too when full is given
 #   finish       the guest (install.sh), the root's own settings, and the check that apt can't put a
 #                kernel in it
-#   leave URL    root/ out of the chroot: its own apt sources (Ubuntu's archive, never the snapshot at
-#                URL), no lists or packages; and this VM's lists down to the snapshot's (lists)
+#   leave URL    root/ out of the chroot: its own apt sources, devvm's file of Ubuntu's archive for
+#                its architecture (never the snapshot at URL), no lists or packages; and this VM's
+#                lists down to the snapshot's (lists)
 #   lists URL    this VM's lists down to the snapshot's at URL, which apt.sh end then gives back: a
 #                kernel bundle's build alone, which makes no root, runs sources, tools, bundle and this
 #   seal         the checks that the root holds nothing of the build or of anyone
@@ -27,8 +30,9 @@
 #                template, an ext4 file system of GIB GiB labelled devvm-disk, in out/
 #   out          a tar stream of out/ on standard output, the template sparse
 # Every time in what it makes is the snapshot's (TIME), or for the bundle its kernel package's, so the
-# same recipe makes the same bytes. DEVVM_IMAGE_KEY, which the backend exports, is base's key, which
-# the image's devvm/base-key holds and the initrd checks against the kernel's command line.
+# same recipe makes the same bytes on any builder. DEVVM_IMAGE_KEY, which the backend exports, is
+# base's key, which the image's devvm/base-key holds and the initrd checks against the kernel's
+# command line.
 # DEVVM_SLIM_TEST is the tests' harness: a folder that stands for /var/lib/devvm-build, its vm/ for
 # the build VM's own / where a step reads or writes the VM's apt or CAs (V).
 set -euo pipefail
@@ -105,8 +109,105 @@ unreached() {
   exit 75
 }
 
+# The builder's tools that write the bytes of what the build makes, or read them: each is held, with
+# every package it needs, at the snapshot's version (tools).
+toolset=(mmdebstrap apt dpkg perl-base tar gzip coreutils findutils sed grep mawk cpio zstd kmod e2fsprogs erofs-utils)
+
+# The tools' pin. apt takes the first pin in preferences.d's files, in C order, that matches a source,
+# so this one sorts before the snapshot's own (devvm-snapshot, 900) and any of the cloud image's.
+toolspin=00devvm-tools
+
+# tools_source: where the build's tools come from: the snapshot's address, as sources wrote it, or,
+# replaying, the recorded packages' local source, as apt.sh begin wrote it. Without the snapshot's
+# source the build fails, as nothing would hold the tools at its versions.
+tools_source() {
+  local u
+  if replaying; then
+    printf 'file:%s/in' "$P"
+    return 0
+  fi
+  u=$(sed -n 's/^URIs: *//p' "$V/etc/apt/sources.list.d/$snapsrc" 2>/dev/null || true)
+  [[ -n $u ]] || die "the build's tools have no snapshot to come from: $V/etc/apt/sources.list.d/$snapsrc names none"
+  printf '%s' "$u"
+}
+
+# candidate PKG SRC: the version apt installs of PKG, "(none)" or nothing when it has none, and fails
+# unless that version is SRC's at priority 1001: under tools' pin, the snapshot's, or what a replay
+# recorded, even when what's installed is newer. A pin that didn't take leaves apt a newer version
+# installed, which no source of the snapshot lists, so the check doesn't rest on apt's candidate. A
+# replay has only the packages its recording downloaded, so a package of the closure that the
+# recording's builder had already, at the snapshot's version, isn't there: it passes when it's
+# installed and apt's candidate, as the recording left it.
+candidate() {
+  local replay=
+  replaying && replay=1
+  apt-cache policy "$1" | awk -v src="$2" -v replay="$replay" '
+    /^  Candidate: / { want = $2; next }
+    /^ \*\*\* / || /^     [^ ]/ {
+      cur = $(NF - 1) == want && $NF == 1001
+      if ($1 == "***" && $2 == want) installed = 1
+      next
+    }
+    $2 == src || $2 == src "/" { listed = 1; if (cur && $1 == 1001) ok = 1 }
+    END { print want; exit !(ok || (replay && !listed && installed)) }'
+}
+
+# not_snapshot PKG VERSION SRC: the build fails, as apt has no VERSION of PKG, or one that isn't SRC's.
+not_snapshot() {
+  [[ -n $2 && $2 != "(none)" ]] || die "apt has no version of $1, which the build's tools need"
+  die "apt would install $1 $2, which isn't from the snapshot at $3, so the build's tools wouldn't be the snapshot's"
+}
+
+# pin_tools SRC: every package of SRC's origin, the snapshot's host (or, replaying, the recorded
+# packages' local source, whose origin is empty) at priority 1001, which apt needs before it goes
+# down to an older version than the one installed; the snapshot's own 900 only picks versions among
+# those not older. tools takes it out again, so nothing else in the build VM gets it.
+pin_tools() {
+  local host=
+  if ! replaying; then
+    host=${1#*://}
+    host=${host%%/*}
+  fi
+  printf 'Package: *\nPin: origin "%s"\nPin-Priority: 1001\n' "$host" > "$V/etc/apt/preferences.d/$toolspin"
+}
+
+# closure: each package installed that the toolset needs, itself included, one a line.
+closure() {
+  apt-cache depends --recurse --installed --no-recommends --no-suggests --no-conflicts --no-breaks \
+    --no-replaces --no-enhances "${toolset[@]}" | sed -n 's/:.*//; /^[a-z0-9]/p' | sort -u
+}
+
+# tools: the toolset installed, then each package of its closure moved to its candidate, the
+# snapshot's version (candidate), up or down, until every one is there, checked with dpkg-query: a
+# cloud image or a container newer or older than the snapshot then runs the same tools. A package
+# that won't get there, or whose candidate isn't the snapshot's, fails the build, naming it.
+# needrestart, which a cloud image has, restarts nothing meanwhile, as its ssh and network carry the
+# build.
 tools() {
-  apt-get install -y --no-install-recommends mmdebstrap erofs-utils e2fsprogs kmod zstd cpio
+  local p have want round src
+  local moves=()
+  export NEEDRESTART_SUSPEND=1
+  src=$(tools_source)
+  pin_tools "$src"
+  for p in "${toolset[@]}"; do
+    want=$(candidate "$p" "$src") || not_snapshot "$p" "$want" "$src"
+    moves+=("$p=$want")
+  done
+  apt-get install -y --no-install-recommends --allow-downgrades "${moves[@]}"
+  for round in 1 2 3 4; do
+    moves=()
+    for p in $(closure); do
+      want=$(candidate "$p" "$src") || not_snapshot "$p" "$want" "$src"
+      have=$(dpkg-query -W -f='${Version}' "$p" 2>/dev/null || true)
+      [[ $have == "$want" ]] || moves+=("$p=$want")
+    done
+    if [[ ${#moves[@]} == 0 ]]; then
+      rm -f "$V/etc/apt/preferences.d/$toolspin"
+      return 0
+    fi
+    [[ $round -lt 4 ]] || die "the build's tools aren't the snapshot's: ${moves[*]}"
+    apt-get install -y --no-install-recommends --allow-downgrades "${moves[@]}"
+  done
 }
 
 root() {
@@ -252,6 +353,10 @@ finish() {
   done
   # No tldr pages (the cli-tools feature's tldr --update): tldr fetches them at its first use instead.
   rm -rf "$ROOT/etc/skel/.cache/tealdeer"
+  # Nothing of oh-my-bash's install (the omb feature) that differs from one build to the next: its
+  # backup of /etc/skel/.bashrc, named by the time, and its clone's .git, whose index and logs hold
+  # the builder's times and host name. It's pinned, so nothing updates it in a VM.
+  rm -rf "$ROOT"/etc/skel/.bashrc.omb-backup-* "$ROOT/etc/skel/.oh-my-bash/.git"
   mkdir -p "$ROOT/etc/skel/.config/tealdeer"
   printf '[updates]\nauto_update = true\n' > "$ROOT/etc/skel/.config/tealdeer/config.toml"
   echo localhost > "$ROOT/etc/hostname"
@@ -273,13 +378,17 @@ leave() {
   for m in "$F" /var/cache/devvm /var/lib/apt/lists /var/cache/apt/archives /dev/pts /dev /sys /proc; do
     ! mountpoint -q "$ROOT$m" || umount "$ROOT$m"
   done
+  # An empty /dev, where the initrd moves devtmpfs at boot: mmdebstrap makes device nodes there
+  # where the builder may (a VM, rootful Docker) and not where it can't (rootless podman).
+  ! mountpoint -q "$ROOT/dev" || die "the root's /dev is still mounted"
+  find "$ROOT/dev" -mindepth 1 -delete
   rm -rf "$ROOT/etc/apt/sources.list.d" "$ROOT/etc/apt/sources.list" "$ROOT$S" "$ROOT/var/cache/devvm"
   mkdir -p "$ROOT/etc/apt/sources.list.d"
-  # Ubuntu's archive, as the cloud image's own sources name it (apt.sh moved them aside).
-  for f in /etc/apt/devvm-sources/sources.list.d/*.sources; do
-    [[ -f $f ]] && cp "$f" "$ROOT/etc/apt/sources.list.d/"
-  done
-  compgen -G "$ROOT/etc/apt/sources.list.d/*.sources" >/dev/null || die "the cloud image has no apt sources to give the root"
+  # Ubuntu's archive for the root's architecture, from devvm's own file: never the builder's, which
+  # differs from one cloud image or container to the next.
+  f=$F/ubuntu-$(dpkg --print-architecture).sources
+  [[ -f $f ]] || die "devvm has no apt sources for $(dpkg --print-architecture)"
+  cp "$f" "$ROOT/etc/apt/sources.list.d/ubuntu.sources"
   # mmdebstrap keeps its --aptopt settings, the build's, in 99mmdebstrap.
   rm -f "$ROOT/etc/apt/preferences.d/devvm-snapshot" "$ROOT"/etc/apt/apt.conf.d/50devvm-* "$ROOT/etc/apt/apt.conf.d/99mmdebstrap"
   rm -rf "${ROOT:?}"/var/lib/apt/lists/* "${ROOT:?}"/var/cache/apt/archives/*.deb "${ROOT:?}"/var/cache/apt/*.bin
@@ -375,6 +484,7 @@ seal() {
   }
   if [[ -z $layer ]]; then
     [[ -z $(ls -A "$r/home" 2>/dev/null) ]] || no "something in /home"
+    [[ -z $(ls -A "$r/dev" 2>/dev/null) ]] || no "something in /dev"
     while IFS= read -r u; do no "the user $u"; done < <(awk -F: '$3 >= 1000 && $3 != 65534 { print $1 }' "$r/etc/passwd")
   fi
   [[ -z $(ls -A "$r/root/.ssh" 2>/dev/null) ]] || no "something in /root/.ssh"
@@ -429,10 +539,11 @@ image() {
   mkdir -p "$ROOT/devvm"
   echo "$key" > "$ROOT/devvm/base-key"
   # The root as a tar of its own order and times, so mkfs.erofs gets the same input from the same
-  # recipe, whatever order the file system lists it in.
+  # recipe, whatever order the file system lists it in. Every xattr but SELinux's labels, which a
+  # builder on an SELinux host, such as a container on Fedora, puts on each file it writes.
   tar -C "$ROOT" --sort=name --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" --clamp-mtime \
     --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
-    --xattrs --xattrs-include='*' --format=posix -cf "$S/root.tar" .
+    --xattrs --xattrs-include='*' --xattrs-exclude='security.selinux' --format=posix -cf "$S/root.tar" .
   rm -f "$OUT/root.erofs" "$OUT/template.raw"
   mkfs.erofs --quiet --tar=f -T"$SOURCE_DATE_EPOCH" -U"$(uuid "devvm-root $key")" -L devvm-root \
     -zlz4hc,12 -C65536 "$OUT/root.erofs" "$S/root.tar"

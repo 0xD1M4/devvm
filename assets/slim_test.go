@@ -17,6 +17,7 @@ import (
 // real commands a test lends it.
 type slimHarness struct {
 	dir, root, bin string
+	env            []string // more of the script's environment, NAME=value
 }
 
 // newSlimHarness makes an empty harness in a folder of the test's own.
@@ -95,7 +96,7 @@ func (h *slimHarness) exit(t *testing.T, shell, name string, args ...string) (st
 	script := filepath.Join(h.dir, name)
 	must(t, os.WriteFile(script, b, 0o755))                                              //nolint:gosec // G306: the script under test, which runs itself again
 	cmd := exec.CommandContext(t.Context(), shell, append([]string{script}, args...)...) //nolint:gosec // G204: devvm's own embedded script, with the test's arguments
-	cmd.Env = []string{"DEVVM_SLIM_TEST=" + h.dir, "PATH=" + h.bin, "HOME=" + h.dir}
+	cmd.Env = append([]string{"DEVVM_SLIM_TEST=" + h.dir, "PATH=" + h.bin, "HOME=" + h.dir}, h.env...)
 	out, err := cmd.CombinedOutput()
 	if e, ok := errors.AsType[*exec.ExitError](err); ok {
 		return string(out), e.ExitCode()
