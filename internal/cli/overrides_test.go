@@ -7,6 +7,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/lima"
 	"github.com/devvmhq/devvm/internal/minisign"
+	"github.com/devvmhq/devvm/internal/minisign/minisigntest"
 	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/testbuild"
@@ -105,17 +106,24 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 }
 
 // keysOf reads a test build's ROLE=KEY words when it's given them,
-// and otherwise kind's keys built in, but for a placeholder.
+// and otherwise kind's keys built in, but for a placeholder: none of
+// either kind until the real keys are made.
 func TestKeysOf(t *testing.T) {
-	if got := keysOf(minisign.Base, "ci=RWa cosign=RWb"); len(got) != 2 || got[minisign.CI] != "RWa" || got[minisign.Cosign] != "RWb" {
+	ci, cosign := minisigntest.NewKey().Public(), minisigntest.NewKey().Public()
+	if got := keysOf(minisign.Base, "ci="+ci+" cosign="+cosign); len(got) != 2 || got[minisign.CI] != ci || got[minisign.Cosign] != cosign {
 		t.Errorf("the override: %v", got)
 	}
-	for _, r := range minisign.Roles() {
-		if !packaging.Placeholder(minisign.KeyFile(minisign.Base, r)) {
-			t.Skip("the base keys aren't placeholders")
+	for _, kind := range []minisign.Kind{minisign.Base, minisign.Release} {
+		got := keysOf(kind, "")
+		for _, r := range minisign.Roles() {
+			name := minisign.KeyFile(kind, r)
+			want := packaging.Key(name)
+			if packaging.Placeholder(name) {
+				want = ""
+			}
+			if k, ok := got[r]; k != want || ok != (want != "") {
+				t.Errorf("%s's %s key %q, want %q", kind, r, k, want)
+			}
 		}
-	}
-	if got := keysOf(minisign.Base, ""); len(got) != 0 {
-		t.Errorf("placeholders built in: %v", got)
 	}
 }

@@ -130,12 +130,11 @@ func TestCheckReleaseKeys(t *testing.T) {
 	}
 }
 
-// A release key marked PLACEHOLDER in keys/, such as a stand-in nobody
-// holds the secret half of, fails here before scripts/release.sh refuses
-// it. The base keys are placeholders until the real ones are made, which
-// release.sh refuses too (TestBaseKeys).
+// A release or base key marked PLACEHOLDER in keys/, such as a stand-in
+// nobody holds the secret half of, fails here before scripts/release.sh
+// refuses it.
 func TestReleaseRefusesPlaceholders(t *testing.T) {
-	names, err := fs.Glob(files, "keys/release-*")
+	names, err := fs.Glob(files, "keys/*")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,46 +152,48 @@ func TestReleaseRefusesPlaceholders(t *testing.T) {
 	}
 }
 
-// baseKeys are keys/'s base keys, by role, and whether each is a
-// placeholder.
-func baseKeys() (map[minisign.Role]string, map[minisign.Role]bool) {
-	pub, marked := map[minisign.Role]string{}, map[minisign.Role]bool{}
+// baseKeys are keys/'s base keys, by role: none until the real keys are
+// made, and a role without a key has no entry.
+func baseKeys() map[minisign.Role]string {
+	pub := map[minisign.Role]string{}
 	for _, r := range minisign.Roles() {
 		if k := Key(minisign.KeyFile(minisign.Base, r)); k != "" {
-			pub[r], marked[r] = k, Placeholder(minisign.KeyFile(minisign.Base, r))
+			pub[r] = k
 		}
 	}
-	return pub, marked
+	return pub
 }
 
-// The base keys in keys/ are three different minisign keys, one for each
-// role, none of them a release key or the old release key, so a release's
-// signature never counts for a base. Until the real keys are made they're
-// placeholders, which Placeholder reads from each file's comment, and
-// scripts/release.sh refuses to build a release with them
-// (testdata/script/release.txtar). Every base-*.pub there is a key Key
-// reads.
-func TestBaseKeys(t *testing.T) {
-	pub, marked := baseKeys()
-	if _, err := minisign.NewKeys(minisign.Base, pub); err != nil {
-		t.Fatal(err)
+// checkBaseKeys checks pub, the base keys by role: none, or three
+// different minisign keys, one for each role, none of them one of others
+// (the release keys and the old release key), so a release's signature
+// never counts for a base.
+func checkBaseKeys(pub map[minisign.Role]string, others []string) error {
+	if len(pub) == 0 {
+		return nil
 	}
+	if _, err := minisign.NewKeys(minisign.Base, pub); err != nil {
+		return err
+	}
+	for _, r := range minisign.Roles() {
+		if slices.Contains(others, pub[r]) {
+			return fmt.Errorf("the base %s key is a release key", r)
+		}
+	}
+	return nil
+}
+
+// The base keys in keys/ are none, until the real keys are made, or three
+// (checkBaseKeys), none marked PLACEHOLDER (TestReleaseRefusesPlaceholders).
+// Every base-*.pub there is a key Key reads.
+func TestBaseKeys(t *testing.T) {
+	pub := baseKeys()
 	others := []string{MinisignKey()}
 	for _, k := range releaseKeys() {
 		others = append(others, k)
 	}
-	for r, k := range pub {
-		if slices.Contains(others, k) {
-			t.Errorf("the base %s key is a release key", r)
-		}
-		b, err := files.ReadFile("keys/" + minisign.KeyFile(minisign.Base, r))
-		if err != nil {
-			t.Fatal(err)
-		}
-		first, _, _ := strings.Cut(string(b), "\n")
-		if marked[r] != strings.Contains(first, "PLACEHOLDER") {
-			t.Errorf("the base %s key's comment %q, but Placeholder says %v", r, first, marked[r])
-		}
+	if err := checkBaseKeys(pub, others); err != nil {
+		t.Error(err)
 	}
 	names, err := fs.Glob(files, "keys/base-*.pub")
 	if err != nil {
@@ -203,6 +204,46 @@ func TestBaseKeys(t *testing.T) {
 	}
 	if Placeholder("nope.pub") || Placeholder("../minisign.pub") {
 		t.Error("Placeholder read a key that isn't in keys/")
+	}
+}
+
+// checkBaseKeys passes none or three good keys, and refuses one or two, a
+// key that isn't one, one key in two roles, and a release key as a base
+// key, so the keys, once added, are checked as TestBaseKeys checks them.
+func TestCheckBaseKeys(t *testing.T) {
+	ci, cosign, recovery, rel := minisigntest.NewKey().Public(), minisigntest.NewKey().Public(), minisigntest.NewKey().Public(), minisigntest.NewKey().Public()
+	for _, tc := range []struct {
+		name string
+		pub  map[minisign.Role]string
+		ok   bool
+	}{
+		{"none", nil, true},
+		{"three", map[minisign.Role]string{minisign.CI: ci, minisign.Cosign: cosign, minisign.Recovery: recovery}, true},
+		{"one", map[minisign.Role]string{minisign.CI: ci}, false},
+		{"two", map[minisign.Role]string{minisign.CI: ci, minisign.Cosign: cosign}, false},
+		{"not a key", map[minisign.Role]string{minisign.CI: ci, minisign.Cosign: "nope", minisign.Recovery: recovery}, false},
+		{"one key twice", map[minisign.Role]string{minisign.CI: ci, minisign.Cosign: cosign, minisign.Recovery: ci}, false},
+		{"a release key", map[minisign.Role]string{minisign.CI: ci, minisign.Cosign: rel, minisign.Recovery: recovery}, false},
+	} {
+		if err := checkBaseKeys(tc.pub, []string{rel}); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// placeholder reads the PLACEHOLDER mark from a key file's comment line
+// alone: a key of a test's own, marked or not.
+func TestPlaceholderMark(t *testing.T) {
+	k := minisigntest.NewKey().Public()
+	for file, want := range map[string]bool{
+		"untrusted comment: PLACEHOLDER base-ci key\n" + k + "\n": true,
+		"untrusted comment: minisign public key\n" + k + "\n":     false,
+		"untrusted comment: a key\n" + k + " PLACEHOLDER\n":       false,
+		"": false,
+	} {
+		if got := placeholder([]byte(file)); got != want {
+			t.Errorf("placeholder(%q) = %v, want %v", file, got, want)
+		}
 	}
 }
 

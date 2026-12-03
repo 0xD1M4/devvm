@@ -30,13 +30,17 @@ func Key(name string) string { return publicKey("keys/" + name) }
 // Placeholder is whether the key in keys/name is a placeholder: a key
 // marked PLACEHOLDER in its comment, a stand-in whose secret half nobody
 // holds, which scripts/release.sh refuses to build a release with, and
-// which no devvm trusts.
+// which no devvm trusts. None is committed: keys/ has no key until the
+// real ones are made.
 func Placeholder(name string) bool {
 	b, err := files.ReadFile("keys/" + name)
-	if err != nil {
-		return false
-	}
-	first, _, _ := strings.Cut(string(b), "\n")
+	return err == nil && placeholder(b)
+}
+
+// placeholder is whether a key file, as minisign writes one, is marked
+// PLACEHOLDER in its comment, its first line.
+func placeholder(file []byte) bool {
+	first, _, _ := strings.Cut(string(file), "\n")
 	return strings.Contains(first, "PLACEHOLDER")
 }
 

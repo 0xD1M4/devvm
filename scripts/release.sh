@@ -467,8 +467,8 @@ if ! $snapshot; then
     [[ $line == "release_${r}_key=$k" ]] || die "$ref's install.sh has ${line:-no release_${r}_key=}, not $f's key"
   done
   # The base keys, which its devvm checks a published base's index with: none, or all three, each a
-  # minisign key of its own, none a release key or the old one, and none a placeholder, as the
-  # committed ones are until the real base keys are made.
+  # minisign key of its own, none a release key or the old one, and none a placeholder. None is
+  # committed until the real base keys are made, and its devvm then builds base on each machine.
   have=0 missing=
   for r in ci cosign recovery; do
     if git cat-file -e "$commit:packaging/keys/base-$r.pub" 2>/dev/null; then

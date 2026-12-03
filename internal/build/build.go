@@ -78,9 +78,9 @@ type Env struct {
 	// before it can download one.
 	BaseURL string
 	// BaseKeys are the base keys' public halves, by role, two of which
-	// sign each published base's index: devvm's own, but for a
-	// placeholder, or a test build's DEVVM_BASE_KEYS; none checks nothing
-	// out.
+	// sign each published base's index: devvm's own (none until the real
+	// keys are made), or a test build's DEVVM_BASE_KEYS; none checks
+	// nothing out.
 	BaseKeys map[minisign.Role]string
 	// Now is the clock a published base's dates are checked against; nil
 	// for time.Now.

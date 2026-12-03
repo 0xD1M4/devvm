@@ -50,7 +50,7 @@ Each package's concerns and identifiers: [The packages](docs/content/docs/contri
 | `internal/stubtest/`, `internal/leaktest/`, `internal/memnet/` | the test stubs; the goroutine leak checks (`Main`, `Check`); the network in memory for synctest bubbles |
 | `testdata/` | CLI tests, golden fixtures, coverage baselines, each release's frozen state (`v<release>/`), `lint/` |
 | `tests/e2e/`, `tests/e2e-mise.lock` | end-to-end tests on real VMs |
-| `scripts/`, `packaging/`, `.goreleaser.yaml`, `VERSION`, `CHANGELOG.md` | pins, releases, the test tasks' scripts, the Homebrew formula, devvm upgrade's keys and the base keys (`packaging/keys/`: no release keys, and placeholder base keys `release.sh` refuses, until the real keys are made) |
+| `scripts/`, `packaging/`, `.goreleaser.yaml`, `VERSION`, `CHANGELOG.md` | pins, releases, the test tasks' scripts, the Homebrew formula, devvm upgrade's keys and the base keys (`packaging/keys/`: no release or base keys until the real ones are made) |
 | `install.sh` | `curl \| bash`, asking before doctor's fixes |
 | `docs/` | the docs site (Hugo + Hextra); `content/docs/cli/` is generated, never edit it |
 | `mise.toml`, `.golangci.yml`, `.vale*`, `.markdownlint-cli2.yaml`, `.github/` | tools, tasks, linters, CI and Pages |
