@@ -237,7 +237,8 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 </details>
 <details><summary>If you use devvm rebuild base</summary>
 
-- On the slim layout, `devvm rebuild base` within the hour base was pinned in builds nothing new and says so, asking nothing, so run it again once the next hour starts ([rebuilding](https://next.devvm.dev/docs/internals/images/#rebuilding), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-first-runs-length)).
+- On the slim layout, `devvm rebuild base` downloads devvm's newest published base when it's newer than this machine's base, and otherwise builds base, as `--local` always does ([rebuilding](https://next.devvm.dev/docs/using/images/#rebuilding), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+- On the slim layout, when `devvm rebuild base` builds base within the hour base was pinned in, it builds nothing new and says so, asking nothing, so run it again once the next hour starts ([rebuilding](https://next.devvm.dev/docs/internals/images/#rebuilding), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-first-runs-length)).
 
 </details>
 <details><summary>If you use devvm's --json output in scripts</summary>

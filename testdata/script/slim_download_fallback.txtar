@@ -81,13 +81,14 @@ exec devvm rebuild base --local
 stdout '^==> building_image image=base key='
 ! exists $IMAGES/published.json
 
-# A rebuild pins the snapshot of the hour before now, newer than any
-# published base, so it doesn't look for one either.
-exec devvm images rm --force base
-exec devvm rebuild base
-! stdout 'base_download'
-stdout '^==> building_image image=base key='
-! exists $IMAGES/published.json
+# A rebuild without --local takes the published base, whose snapshot is
+# newer than the pin, downloading it rather than building, and deletes
+# the base it replaces.
+exec devvm rebuild base --force
+stdout '^==> base_downloaded tag=base-\d{14}$'
+! stdout 'building_image'
+stdout '^==> deleted_old_image image=base key='
+exists $IMAGES/published.json
 
 -- features.json --
 {"features": ["cli-tools", "fzf", "omb"]}

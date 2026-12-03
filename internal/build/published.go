@@ -62,8 +62,12 @@ const (
 	// base keys to check one with.
 	PublishedNone
 	// PublishedOlder is an index whose snapshot is older than this
-	// machine's pin.
+	// machine's pin, or for a rebuild no newer.
 	PublishedOlder
+	// PublishedOff is config.toml's base-download turned off.
+	PublishedOff
+	// PublishedBackend is a backend without the base-download feature.
+	PublishedBackend
 )
 
 // A PublishedError is why devvm doesn't take the newest published base,
@@ -72,8 +76,8 @@ type PublishedError struct {
 	Reason PublishedReason
 	Err    error
 	// published and pinned are, for PublishedOlder, the index's snapshot
-	// and this machine's pin.
-	published, pinned string
+	// and this machine's pin; backend is, for PublishedBackend, its name.
+	published, pinned, backend string
 }
 
 func (e *PublishedError) Error() string { return e.Err.Error() }
@@ -302,6 +306,25 @@ func (b PublishedBases) notOlder(i baseindex.Index) error {
 		return &PublishedError{
 			Reason: PublishedOlder, published: i.Snapshot, pinned: pin.Time,
 			Err: fmt.Errorf("%s's snapshot %s is older than this machine's, %s", baseindex.Tag(i.Serial), i.Snapshot, pin.Time),
+		}
+	}
+	return nil
+}
+
+// newerThanPin refuses i for a rebuild unless its snapshot is newer than
+// this machine's pin (PublishedOlder): the same snapshot gives the same
+// base, which a rebuild doesn't want.
+func (b PublishedBases) newerThanPin(i baseindex.Index) error {
+	pin, err := state.ReadSnapshotPin(b.Dirs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case i.Snapshot <= pin.Time:
+		return &PublishedError{
+			Reason: PublishedOlder, published: i.Snapshot, pinned: pin.Time,
+			Err: fmt.Errorf("%s's snapshot %s is no newer than this machine's, %s", baseindex.Tag(i.Serial), i.Snapshot, pin.Time),
 		}
 	}
 	return nil

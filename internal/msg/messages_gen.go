@@ -723,7 +723,7 @@ func BaseDownloadOff() M {
 	return M{id: "base_download_off"}
 }
 
-// BaseDownloadOlder is [base_download_older]: "devvm's newest published base is from Ubuntu's archive at {{.published}}, older than this machine's {{.pinned}}, so devvm builds base on this machine."
+// BaseDownloadOlder is [base_download_older]: "devvm's newest published base is from Ubuntu's archive at {{.published}}, no newer than this machine's {{.pinned}}, so devvm builds base on this machine."
 func BaseDownloadOlder(pinned string, published string) M {
 	return M{id: "base_download_older", vals: []val{{"pinned", pinned}, {"published", published}}}
 }

@@ -983,9 +983,11 @@ func (b Images) List(ctx context.Context) ([]Image, error) {
 // Rebuild builds an image again, from its parent as it is: its rebuild
 // counter changes, so it gets a new key, and base first has the backend
 // pin the newest of what it starts from (PinOrigin's PinNewest). A slim
-// base has no counter: it pins the newest snapshot of Ubuntu's archive,
-// which gives a new key once the snapshot is newer than its own, and
-// builds nothing new until then (slimBaseCurrent), asking nothing. Then
+// base has no counter: it downloads the newest published base when that's
+// newer than the pin, unless Local (published), and otherwise pins the
+// newest snapshot of Ubuntu's archive, which gives a new key once the
+// snapshot is newer than its own, and builds nothing new until then
+// (slimBaseCurrent), asking nothing. Then
 // it deletes the stale images (the old one and those built on it among
 // them) that no VM uses. When images are built on it, it asks first, and
 // where it can't ask returns the question's refusal, unless Force; a
@@ -1005,26 +1007,35 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 		return err
 	}
 	// Base starts again from the newest of what it starts from: a slim
-	// base from the newest snapshot alone, which moves its root's key, as
+	// base from the newest published base, when it's newer than the pin,
+	// else from the newest snapshot alone, which moves its root's key, as
 	// it has no rebuild counter. Its key at that snapshot is worked out
 	// before anything is asked, and pinned only once it's answered.
 	slimBase := name == image.Base && b.ImageLayout() == state.SlimLayout
 	var newer state.SnapshotPin
+	asked := false
 	if slimBase {
-		// It pins the snapshot of the hour before now, which no published
-		// base is as new as, so it builds, never looking for one.
+		done, answered, err := (rebuilding{b}).published(ctx, old)
+		if err != nil || done {
+			return err
+		}
+		asked = answered
+		// It builds from here on, never looking for the published base
+		// again in this run.
 		b.Local = true
 		var same bool
 		if newer, same, err = (rebuilding{b}).slimBaseCurrent(ctx, old); err != nil || same {
 			return err
 		}
 	}
-	imgs, err := Images(b).List(ctx)
-	if err != nil {
-		return err
-	}
-	if ok, err := (rebuilding{b}).replaceAbove(imgs, name, old); err != nil || !ok {
-		return err
+	if !asked {
+		imgs, err := Images(b).List(ctx)
+		if err != nil {
+			return err
+		}
+		if ok, err := (rebuilding{b}).replaceAbove(imgs, name, old); err != nil || !ok {
+			return err
+		}
 	}
 	if name == image.Base {
 		if err := b.pin(ctx, backend.PinNewest); err != nil {
@@ -1042,7 +1053,18 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 	if err := b.build(ctx, name); err != nil {
 		return err
 	}
-	if imgs, err = Images(b).List(ctx); err != nil {
+	return rebuilding{b}.deleteStale(ctx)
+}
+
+// rebuilding is Rebuild's steps.
+type rebuilding struct{ Builds }
+
+// deleteStale deletes the stale images a rebuild left that no VM uses,
+// children first on the slim layout; one a VM uses, or one another devvm
+// has started building since, stays, saying so.
+func (b rebuilding) deleteStale(ctx context.Context) error {
+	imgs, err := Images{b.Env}.List(ctx)
+	if err != nil {
 		return err
 	}
 	if b.ImageLayout() == state.SlimLayout {
@@ -1071,8 +1093,38 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 	return nil
 }
 
-// rebuilding is Rebuild's steps.
-type rebuilding struct{ Builds }
+// published is a slim base's rebuild from the newest published base,
+// before anything is pinned: when downloading is on and its snapshot is
+// newer than the pin, it asks about the images on base at old, as any
+// rebuild does (answered), downloads it, which moves the pin, and deletes
+// what's stale (done). Otherwise, and when the download is refused or
+// can't be made, it says why (fallBackFrom), and base is built on this
+// machine, with no second question once answered. A no is done, changing
+// nothing, and a stall fails, keeping what came. Nothing for --local.
+func (b rebuilding) published(ctx context.Context, old string) (done, answered bool, err error) {
+	d := downloads(b)
+	if !d.wanted() || b.Local {
+		return false, false, nil
+	}
+	p, err := d.newest(ctx)
+	if err == nil {
+		err = PublishedBases(b.Builds).newerThanPin(p.Index)
+	}
+	if err != nil {
+		return false, false, d.fallBackFrom(ctx, err)
+	}
+	imgs, err := Images{b.Env}.List(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	if ok, err := b.replaceAbove(imgs, image.Base, old); err != nil || !ok {
+		return true, true, err
+	}
+	if err := d.download(ctx, p); err != nil {
+		return false, true, d.fallBackFrom(ctx, err)
+	}
+	return true, true, b.deleteStale(ctx)
+}
 
 // replaceAbove says which of imgs are built on name at old, the images a
 // rebuild replaces, and asks whether to go on, unless Force: false, saying

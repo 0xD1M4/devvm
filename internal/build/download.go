@@ -79,30 +79,45 @@ type downloads struct{ Builds }
 // with base_download_stalled, keeping what came. made is whether base was
 // made from the published base, by this devvm or one it waited for.
 func (b downloads) try(ctx context.Context) (made bool, err error) {
-	if b.BaseURL == "" || b.From != "" || b.ImageLayout() != state.SlimLayout || b.Local {
+	if !b.wanted() || b.Local {
 		return false, nil
 	}
 	if done, err := b.baseBuilt(ctx); err != nil || done {
 		return false, err
 	}
-	on, err := settings.BaseDownload(b.Dirs)
-	switch {
-	case err != nil:
-		return false, err
-	case !on:
-		b.Info(msg.BaseDownloadOff())
-		return false, nil
-	case !b.Review.Allowed(b.Backend, backend.FeatureBaseDownload):
-		b.Info(msg.BaseDownloadBackend(b.Backend.Name()))
-		return false, nil
-	}
-	p, err := PublishedBases(b.Builds).Newest(ctx)
+	p, err := b.newest(ctx)
 	if err == nil {
 		if err = b.download(ctx, p); err == nil {
 			return true, nil
 		}
 	}
 	return false, b.fallBackFrom(ctx, err)
+}
+
+// wanted reports whether base could come from the published base: a slim
+// base of Ubuntu's own, with a BaseURL, which the tests' Env has none of.
+func (b downloads) wanted() bool {
+	return b.BaseURL != "" && b.From == "" && b.ImageLayout() == state.SlimLayout
+}
+
+// newest is the newest published base for this devvm, checked
+// (PublishedBases.Newest), when downloading is on: a PublishedError of
+// PublishedOff when config.toml's base-download is false, and of
+// PublishedBackend for a backend without the base-download feature.
+func (b downloads) newest(ctx context.Context) (Published, error) {
+	on, err := settings.BaseDownload(b.Dirs)
+	switch {
+	case err != nil:
+		return Published{}, err
+	case !on:
+		return Published{}, &PublishedError{Reason: PublishedOff, Err: errors.New("config.toml's base-download is false")}
+	case !b.Review.Allowed(b.Backend, backend.FeatureBaseDownload):
+		return Published{}, &PublishedError{
+			Reason: PublishedBackend, backend: b.Backend.Name(),
+			Err: fmt.Errorf("the %s backend lacks the %s feature", b.Backend.Name(), backend.FeatureBaseDownload),
+		}
+	}
+	return PublishedBases(b.Builds).Newest(ctx)
 }
 
 // baseBuilt reports whether base is built at its key now: never before a
@@ -137,6 +152,10 @@ func (b downloads) fallBackFrom(ctx context.Context, err error) error {
 // rather than downloaded, for e's reason.
 func (e *PublishedError) fallBack() msg.M {
 	switch e.Reason {
+	case PublishedOff:
+		return msg.BaseDownloadOff()
+	case PublishedBackend:
+		return msg.BaseDownloadBackend(e.backend)
 	case PublishedUnreachable:
 		return msg.BaseDownloadUnreachable(e.Err.Error())
 	case PublishedNone:

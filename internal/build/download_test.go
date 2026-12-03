@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/backend/backendtest"
 	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build/buildtest"
 	"github.com/devvmhq/devvm/internal/fetch"
@@ -601,6 +602,123 @@ func TestDownloadLocks(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(d.b.Dirs.Downloads()); len(left) != 0 {
 		t.Errorf("downloads left: %v", left)
+	}
+}
+
+// devvm rebuild base takes the newest published base when its snapshot
+// is newer than the pin: it downloads it, moving the pin, with no build,
+// and deletes the old base. One no newer than the pin, and a download
+// refused after the question, say why and build at the newest snapshot;
+// --local (Local) asks the server nothing and builds.
+func TestRebuildDownloads(t *testing.T) {
+	rebuild := func(t *testing.T, d *dlTest) {
+		t.Helper()
+		d.b.Force, d.b.looked = true, false
+		if err := (Builds{d.b}).Rebuild(t.Context(), image.Base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// builtAt builds base on this machine at the snapshot of at, before
+	// anything is published, then moves the snapshot service back to the
+	// published base's.
+	builtAt := func(t *testing.T, d *dlTest, at string) string {
+		t.Helper()
+		published := d.s.At
+		d.at(t, at)
+		if err := d.build(t); err != nil {
+			t.Fatal(err)
+		}
+		old, err := d.b.Key(image.Base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.at(t, published)
+		return old
+	}
+	pinned := func(t *testing.T, d *dlTest) string {
+		t.Helper()
+		pin, err := state.ReadSnapshotPin(d.b.Dirs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pin.Time
+	}
+	t.Run("newer", func(t *testing.T) {
+		d := newDLTest(t)
+		old := builtAt(t, d, "20261127T000000Z")
+		d.publish(t, d.root, nil)
+		n := len(d.f.Calls())
+		rebuild(t, d)
+		calls := d.f.Calls()[n:]
+		if slices.ContainsFunc(calls, func(c backendtest.Call) bool { return c.Method == "BuildImage" }) ||
+			!slices.ContainsFunc(calls, func(c backendtest.Call) bool { return c.Method == "ImportBase" }) {
+			t.Errorf("called %q", d.f.Methods())
+		}
+		if got := pinned(t, d); got != d.s.At {
+			t.Errorf("pinned %s", got)
+		}
+		if !slices.ContainsFunc(calls, func(c backendtest.Call) bool { return c.Method == "DeleteImage" && c.Args[0] == old }) {
+			t.Errorf("the old base %s stays", old)
+		}
+	})
+	t.Run("no newer", func(t *testing.T) {
+		d := newDLTest(t)
+		d.publish(t, d.root, nil)
+		if err := d.build(t); err != nil {
+			t.Fatal(err)
+		}
+		d.at(t, "20261129T000000Z")
+		n := len(d.f.Calls())
+		rebuild(t, d)
+		if !slices.ContainsFunc(d.f.Calls()[n:], func(c backendtest.Call) bool { return c.Method == "BuildImage" }) {
+			t.Errorf("not built: %q", d.f.Methods())
+		}
+		if !slices.Contains(d.said.Names(), "base_download_older pinned=20261128T000000Z published=20261128T000000Z") {
+			t.Errorf("said %q", d.said.Names())
+		}
+		if got := pinned(t, d); got != "20261129T000000Z" {
+			t.Errorf("pinned %s", got)
+		}
+	})
+	t.Run("refused", func(t *testing.T) {
+		d := newDLTest(t)
+		builtAt(t, d, "20261127T000000Z")
+		d.publish(t, d.root, baseAlterQcow2)
+		n := len(d.f.Calls())
+		rebuild(t, d)
+		calls := d.f.Calls()[n:]
+		if !slices.ContainsFunc(calls, func(c backendtest.Call) bool { return c.Method == "BuildImage" }) ||
+			slices.ContainsFunc(calls, func(c backendtest.Call) bool { return c.Method == "ImportBase" }) {
+			t.Errorf("called %q", d.f.Methods())
+		}
+		if !slices.ContainsFunc(d.said.Names(), func(s string) bool { return strings.HasPrefix(s, "base_download_refused") }) {
+			t.Errorf("said %q", d.said.Names())
+		}
+		if got := pinned(t, d); got != d.s.At {
+			t.Errorf("pinned %s", got)
+		}
+	})
+	t.Run("local", func(t *testing.T) {
+		d := newDLTest(t)
+		builtAt(t, d, "20261127T000000Z")
+		d.publish(t, d.root, nil)
+		asked := d.srv.Requests()
+		d.b.Local = true
+		n := len(d.f.Calls())
+		rebuild(t, d)
+		if got := d.srv.Requests(); got != asked {
+			t.Errorf("asked the server %d times", got-asked)
+		}
+		if !slices.ContainsFunc(d.f.Calls()[n:], func(c backendtest.Call) bool { return c.Method == "BuildImage" }) {
+			t.Errorf("not built: %q", d.f.Methods())
+		}
+	})
+}
+
+// baseAlterQcow2 puts a disk image's header in a published root.
+func baseAlterQcow2(_ string, in map[string][]byte) {
+	if f, ok := in["root.erofs"]; ok {
+		in["root.erofs"] = append([]byte("QFI\xfb"), f[4:]...)
 	}
 }
 

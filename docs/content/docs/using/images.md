@@ -166,15 +166,15 @@ The first time devvm needs base on this machine, it downloads devvm's published 
 | `base-download` is false | your `config.toml` turns downloads off ([downloading base](settings.md#downloading-base)) |
 | the backend can't use it | the backend lacks the download, which Lima has |
 | no published base to download | none is published for your devvm's version, or for the features you chose, as the published base has every feature; a devvm built without devvm's base keys, such as one built from its source, downloads none |
-| older than this machine's | this machine's base is from a newer state of Ubuntu's archive than the published base, so devvm never goes back |
+| no newer than this machine's | this machine's base is from a newer state of Ubuntu's archive than the published base, and devvm never goes back. `devvm rebuild base` also builds when they're from the same state, which would be the same base |
 | couldn't reach it | the network, a company proxy or a firewall refused GitHub |
 | refused it | a file or a signature failed devvm's checks, which names what failed |
 
-A download that starts and then stalls is the one case that doesn't build: devvm keeps what came and stops, and the next command that needs base goes on from where it stopped, because a network too slow for the download would be slower still for a build. `devvm rebuild base --local` builds base on this machine instead.
+A download that starts and then stalls builds nothing. devvm keeps what came and stops, and the next command that needs base goes on from where it stopped, because a network too slow for the download would be slower still for a build. `devvm rebuild base --local` builds base on this machine instead.
 
 ```sh
 devvm images rm base         # base again later: the newest published base, or, when devvm can't download it, the same base built from devvm's copies of its packages
-devvm rebuild base           # start again from the newest cloud image and packages
+devvm rebuild base           # start again from the newest published base, or else build from the newest packages
 devvm rebuild base --local   # build base on this machine, never downloading it
 ```
 
@@ -332,14 +332,17 @@ A new VM gets the tools chosen for it when devvm makes it, and keeps those versi
 When you edit a layer's script, devvm builds that layer again the next time it's used, together with every layer built on it, and it reuses the layers below. A new choice of base's features rebuilds base and everything on it in the same way. To build an image again yourself:
 
 ```sh
-devvm rebuild base           # base again from the newest packages (on Lima, the newest cloud image too)
-devvm rebuild base --local   # the same: a rebuild builds base on this machine, never downloading it
+devvm rebuild base           # base again: the newest published base when it's newer, or else built from the newest packages
+devvm rebuild base --local   # base built on this machine from the newest packages, never downloaded
 devvm rebuild docker         # the docker layer again, on base as it is now
 ```
 
-`devvm rebuild IMAGE` builds an image again from its parent as the parent is now, where IMAGE is base or a stack of layers, such as `docker` or `foo+bar`. That's how you get the newest packages that a script installs without a pin. On Lima, `devvm rebuild base` also pins the newest cloud image and Ubuntu's archive as it was an hour before, so a slim base rebuilt within that hour builds nothing new, and says so ([rebuilding](../internals/images.md#rebuilding)). devvm also builds the images on it again, on the new image, the next time they're needed. When there are such images, devvm lists them first and, in a terminal, asks before it goes on. After the build, devvm deletes the old images that no VM uses.
+`devvm rebuild IMAGE` builds an image again from its parent as the parent is now, where IMAGE is base or a stack of layers, such as `docker` or `foo+bar`. That's how you get the newest packages that a script installs without a pin. devvm also builds the images on it again, on the new image, the next time they're needed. When there are such images, devvm lists them first and, in a terminal, asks before it goes on. After the build, devvm deletes the old images that no VM uses. Shared tools aren't images, so `devvm rebuild` refuses a shared tool's name, and `devvm update` and `devvm tools update` get their newer versions.
 
-Shared tools aren't images, so `devvm rebuild` refuses a shared tool's name, and `devvm update` and `devvm tools update` get their newer versions. [Rebuilding](../internals/images.md#rebuilding) explains how devvm tells which images to build again.
+- **On the slim layout, `devvm rebuild base`** first looks for devvm's newest published base, and when it's from a newer state of Ubuntu's archive than base on this machine, devvm downloads it rather than building one, as on a [first run](#where-base-comes-from).
+- **Otherwise, or with `--local`,** devvm builds base, and without `--local` it says why it didn't download. On Lima it pins the newest cloud image and Ubuntu's archive as it was an hour before, so a slim base rebuilt within that hour builds nothing new, and says so.
+
+[Rebuilding](../internals/images.md#rebuilding) explains how devvm tells which images to build again.
 
 ## Outdated VMs
 
