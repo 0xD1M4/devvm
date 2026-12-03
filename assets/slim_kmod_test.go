@@ -186,6 +186,48 @@ func TestDevvmKmodMirrors(t *testing.T) {
 	}
 }
 
+// devvm-kmod's apt goes through this start's proxy, as cidata names it,
+// whatever the VM's apt config says: devvm writes the proxy's address into
+// apt's config (95devvm-proxy) once the VM boots, after devvm-kmod, so
+// there it's the last start's, which on a Linux host differs between the
+// open tier and a confined one, and apt's config wins over the
+// environment. With no proxy in cidata, apt goes direct.
+func TestDevvmKmodProxy(t *testing.T) {
+	const pw = "http://devvm:pw@192.168.5.4:3128" //nolint:gosec // G101: a stand-in password
+	for name, c := range map[string]struct {
+		env         string // cidata's etc_environment, "" for none
+		http, https string // apt's proxies
+	}{
+		"both, lowercase first": {"HTTP_PROXY=http://old.example:1\nhttp_proxy=" + pw + "\nhttps_proxy=" + pw + "\n", pw, pw},
+		"uppercase alone":       {"HTTP_PROXY=" + pw + "\nHTTPS_PROXY=http://devvm:pw@192.168.5.4:3129\n", pw, "http://devvm:pw@192.168.5.4:3129"},
+		"none":                  {"", "DIRECT", "DIRECT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := kmodHarness(t)
+			must(t, os.Remove(filepath.Join(h.root, "mnt/lima-cidata/etc_environment")))
+			if c.env != "" {
+				h.put(t, "mnt/lima-cidata/etc_environment", c.env)
+			}
+			out, ok := h.run(t, slimBash(t), "devvm-kmod")
+			var apt []string
+			for _, l := range h.calls(t) {
+				if strings.HasPrefix(l, "apt-get ") {
+					apt = append(apt, l)
+				}
+			}
+			want := " -o Acquire::http::Proxy=" + c.http + " -o Acquire::https::Proxy=" + c.https + " "
+			if !ok || len(apt) != 2 {
+				t.Fatalf("ok %v, apt's calls %q:\n%s", ok, apt, out)
+			}
+			for _, l := range apt {
+				if !strings.Contains(l, want) {
+					t.Errorf("apt's call lacks %q:\n%s", want, l)
+				}
+			}
+		})
+	}
+}
+
 // devvm-kmod names each package that came from the snapshot service, as
 // Ubuntu's archive didn't give it, and none that the archive gave, on
 // success and in the report of a failure, a build stopped while apt still

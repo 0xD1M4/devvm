@@ -323,12 +323,17 @@ sudo modprobe e2ehello && sudo modprobe e2eonce`
 		if r, _ := s.Devvm(dir, "network"); FirstLine(r.Stdout) != "allowlist" {
 			return fmt.Errorf("it isn't on the allowlist tier: %s", lastLines(r.Out, 5))
 		}
+		// inVM: for a failure, what devvm-kmod left, its report and its
+		// journal, and the proxy cidata gave it, its password hidden.
+		inVM := func() string {
+			r, _ := s.InVM(vm, "echo '== kmod-failed'; sudo cat /var/lib/devvm/kmod-failed; echo '== dkms status'; dkms status; echo '== devvm-kmod'; sudo journalctl -b -u devvm-kmod --no-pager -o cat | tail -60; echo '== cidata proxy'; sudo grep -i '^https\\?_proxy=' /mnt/lima-cidata/etc_environment | sed 's/:[^:@]*@/:***@/'")
+			return r.Out
+		}
 		if r, err := s.InVM(vm, "sudo modprobe e2ehello && lsmod | grep -q '^e2ehello '"); err != nil {
-			return fmt.Errorf("its module doesn't load: %w: %s", err, r.Out)
+			return fmt.Errorf("its module doesn't load: %w: %s\n%s\nin the VM:\n%s", err, r.Out, lastLines(res.Out, 20), inVM())
 		}
 		if oldRel != newRel && !strings.Contains(res.Out, "kernel_dkms_failed modules=e2eonce/1.0") {
-			r, _ := s.InVM(vm, "echo '== kmod-failed'; sudo cat /var/lib/devvm/kmod-failed; echo '== dkms status'; time dkms status; echo '== devvm-kmod'; sudo journalctl -b -u devvm-kmod --no-pager | tail -30")
-			return fmt.Errorf("the module that doesn't build wasn't named\n%s\nin the VM:\n%s", lastLines(res.Out, 20), r.Out)
+			return fmt.Errorf("the module that doesn't build wasn't named\n%s\nin the VM:\n%s", lastLines(res.Out, 20), inVM())
 		}
 		s.Note(fmt.Sprintf("slim: a move with a DKMS module, its rebuild included, in %s", took.Round(time.Second)))
 		// apt names each file's real server, Ubuntu's archive or the snapshot

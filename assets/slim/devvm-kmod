@@ -6,10 +6,10 @@
 # at the time the kernel's bundle was built from (the modules image's devvm/snapshot), through a
 # source of its own for that one package, as the live archive's lists drop an older kernel's
 # packages once a newer one supersedes it, and through the proxy in cidata, as /etc/environment
-# isn't written yet. The source is a mirror list: apt takes every list from the snapshot, so it
-# checks every file against the snapshot's SHA-256s, and each file from the VM's own archive first,
-# as the snapshot service can be far slower, then from the snapshot service, which keeps every
-# version, naming each file that came from it.
+# isn't written yet and apt's own config names the last start's. The source is a mirror list: apt
+# takes every list from the snapshot, so it checks every file against the snapshot's SHA-256s, and
+# each file from the VM's own archive first, as the snapshot service can be far slower, then from
+# the snapshot service, which keeps every version, naming each file that came from it.
 # It checks the headers' build link rather than the package, as headers that apt upgrade
 # installed ahead of a kernel leave their link on the root overlay, hidden under the modules
 # overlay. Then it builds the modules with dkms autoinstall.
@@ -156,7 +156,15 @@ build() {
     done > "$src/sources.list"
     # A server that sends nothing for 10 s is tried again, at most three times, so an archive that
     # stalls costs under a minute before the snapshot service's turn, of the 230 s.
+    # apt's proxies are cidata's, or DIRECT with none: devvm writes the proxy into apt's config
+    # (95devvm-proxy) once the VM boots, after this, so there it's the last start's, whose port
+    # can differ, as can its address between the open tier and a confined one on a Linux host,
+    # and apt's config wins over the environment. The URL, password included, goes on apt's
+    # command line: it's world-readable in the VM anyway, in /etc/environment once Lima's boot.sh
+    # writes it, and in 95devvm-proxy.
     apt=(-q -o "Dir::Etc::SourceList=$src/sources.list" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$lists"
+      -o "Acquire::http::Proxy=${http_proxy:-${HTTP_PROXY:-DIRECT}}"
+      -o "Acquire::https::Proxy=${https_proxy:-${HTTPS_PROXY:-DIRECT}}"
       -o APT::Get::List-Cleanup=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10
       -o DPkg::Lock::Timeout=60)
     apt-get "${apt[@]}" update || fail "can't install $headers: apt can't read the snapshot of $snap"
