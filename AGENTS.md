@@ -16,6 +16,7 @@ Each package's concerns and identifiers: [The packages](docs/content/docs/contri
 | `internal/project/`, `internal/gitprotect/`, `internal/hostsafety/`, `internal/hostgit/` | a project folder; `.git` protection; the folder's other host checks; every host git command devvm runs |
 | `internal/sshconfig/`, `internal/sshagent/` | the ssh config for running VMs by name; each VM's SSH agent and devvm's own |
 | `internal/build/`, `internal/image/` | building images and their records, `buildtest/` (tests only); image keys and names, and the shared tools' registry (`SharedTools`) |
+| `cmd/devvm-basebuild/`, `internal/basebuild/` | the published base's builder, a program of its own that CI and the co-signer run: devvm's slim recipe in a pinned container, stdlib and devvm's packages only, imported by nothing of devvm's |
 | `internal/kernel/` | the kernel slim VMs boot: each VM's bundle, a bundle's record, when a VM moves and is asked first, the bundles none boots |
 | `internal/fetch/` | every HTTP client |
 | `internal/upgrade/` | devvm upgrade; `upgradetest/` (tests only); `legacy.go`, the bridge from the old release key |

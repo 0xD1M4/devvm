@@ -354,3 +354,56 @@ func TestSlimImage(t *testing.T) {
 		t.Errorf("no file systems: %q", calls)
 	}
 }
+
+// build.sh pack makes the published files of out/: the root and the
+// template, when there, and the bundle, each a tar of its files in a
+// fixed order, root's, 0444, the snapshot's time, holes read raw, in gzip
+// with no name or time; and the full set's image in gzip when there.
+func TestSlimPack(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		h := newSlimHarness(t)
+		h.lend(t, "sed", "mkdir", "rm")
+		h.fake(t, "date", "echo 1795824000")
+		h.fake(t, "dpkg", "echo arm64")
+		h.fake(t, "tar", "")
+		h.fake(t, "gzip", "")
+		h.env = []string{"DEVVM_ROOT_KEY=0123456789ab"}
+		must(t, os.MkdirAll(filepath.Join(h.dir, "out"), 0o750))
+		must(t, os.WriteFile(filepath.Join(h.dir, "out", "bundle.txt"), []byte("key ba9876543210\nsnapshot 20261128T000000Z\n"), 0o600))
+		files := []string{"kernel-ba9876543210-arm64.tar.gz"}
+		if !full {
+			must(t, os.WriteFile(filepath.Join(h.dir, "out", "root.erofs"), nil, 0o600))
+			files = append([]string{"base-0123456789ab-arm64.tar.gz"}, files...)
+		} else {
+			must(t, os.WriteFile(filepath.Join(h.dir, "out", "modules-full.erofs"), nil, 0o600))
+			files = append(files, "modules-full-ba9876543210-arm64.erofs.gz")
+		}
+		if out, code := h.exit(t, slimBash(t), "build.sh", "pack"); code != 0 {
+			t.Fatalf("full %v: exit %d: %s", full, code, out)
+		}
+		entries, err := os.ReadDir(filepath.Join(h.dir, "publish"))
+		must(t, err)
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Name())
+		}
+		slices.Sort(got)
+		slices.Sort(files)
+		if !slices.Equal(got, files) {
+			t.Errorf("full %v: published %q, want %q", full, got, files)
+		}
+		const flags = " --format=gnu --sparse --hole-detection=raw --numeric-owner --owner=0 --group=0 --mode=0444 --mtime=@1795824000 -cf - "
+		calls := h.calls(t)
+		for _, want := range []string{
+			"tar -C " + filepath.Join(h.dir, "out") + flags + "kernel initrd modules.erofs config modules.map bundle.txt",
+			"gzip -9 -n",
+		} {
+			if !slices.Contains(calls, want) {
+				t.Errorf("full %v: no %q in:\n%s", full, want, strings.Join(calls, "\n"))
+			}
+		}
+		if root := "tar -C " + filepath.Join(h.dir, "out") + flags + "root.erofs template.raw"; slices.Contains(calls, root) == full {
+			t.Errorf("full %v: the root's tar: %v", full, calls)
+		}
+	}
+}

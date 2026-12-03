@@ -7,6 +7,7 @@ internal/backend 97.1
 internal/backend/backendtest 74.4
 internal/backend/lima 91.5
 internal/backend/registry 100.0
+internal/basebuild 78.3
 internal/build 89.2
 internal/build/buildtest 62.9
 internal/cli 91.9
@@ -51,7 +52,7 @@ internal/testbuild 100.0
 internal/tools 91.1
 internal/trust 95.0
 internal/ubuntu 97.9
-internal/ubuntu/ubuntutest 93.3
+internal/ubuntu/ubuntutest 95.0
 internal/ui 97.3
 internal/upgrade 93.9
 internal/upgrade/upgradetest 98.8

@@ -2,8 +2,6 @@ package lima
 
 import (
 	"context"
-	"io"
-	"path"
 	"sync/atomic"
 
 	"github.com/devvmhq/devvm/internal/backend"
@@ -118,34 +116,15 @@ func (l *images) remakeSlim(ctx context.Context, inst vmname.VM, spec backend.Im
 	return nil
 }
 
-// slimExports are a slim base's build's own variables, which each step
-// gets before its script: its root's key, which the root's devvm/root-key
-// holds (assets/slim/build.sh image). Nothing for any other build, a
-// kernel bundle's alone among them.
-func slimExports(spec backend.ImageSpec) []byte {
-	if spec.Root == "" {
-		return nil
-	}
-	return []byte("export DEVVM_ROOT_KEY=" + spec.Root + "; ")
-}
-
-// takeSlim hands s.Take a tar stream of the build VM's out/
-// (assets/slim/build.sh out), made as root, the template in it sparse,
+// takeSlim hands s.Take what the build VM's build made (backend.TakeSlim)
 // as a step of the build's under a status line of its own; nothing for a
 // build without s.
 func takeSlim(ctx context.Context, l *Lima, vm vmname.VM, s *backend.Slim) (backend.SlimFiles, error) {
-	var files backend.SlimFiles
 	if s == nil {
-		return files, nil
+		return backend.SlimFiles{}, nil
 	}
 	defer l.StepStatus(ctx, msg.TakingSlim(vm))()
-	err := takeOut(ctx, l, vm, []string{"sudo", "bash", path.Join(backend.SlimDir, "files", "build.sh"), "out"},
-		func(r io.Reader) error {
-			var err error
-			files, err = s.Take(r)
-			return err
-		}, msg.SlimTakeFailed(vm))
-	return files, err
+	return backend.TakeSlim(ctx, buildVM{l, vm}, s)
 }
 
 // chrootArgv is the argv of limactl shell that runs a script on its

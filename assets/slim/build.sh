@@ -29,6 +29,8 @@
 #   image GIB    the root as an lz4hc EROFS image labelled devvm-root, with devvm/base-key, and the
 #                template, an ext4 file system of GIB GiB labelled devvm-disk, in out/
 #   out          a tar stream of out/ on standard output, the template sparse
+#   pack         what a published base holds of out/, in publish/: devvm-basebuild's, after the
+#                recipe, and no step of it
 # Every time in what it makes is the snapshot's (TIME), or for the bundle its kernel package's, so the
 # same recipe makes the same bytes on any builder. DEVVM_ROOT_KEY, which the builder exports, is the
 # root's key, which the root's devvm/base-key holds and the initrd checks against the kernel's
@@ -567,6 +569,35 @@ out() {
   tar -C "$OUT" --sparse --format=gnu --numeric-owner -cf - .
 }
 
+# pack: what's published of out/, in publish/, the same bytes from the same files on any builder: the
+# root and the template as base-ROOTKEY-ARCH.tar.gz, when out/ has them; the kernel bundle as
+# kernel-BUNDLEKEY-ARCH.tar.gz; and its full set of modules, when out/ has it, as
+# modules-full-BUNDLEKEY-ARCH.erofs.gz. Each tar's files are in a fixed order, root's with mode 0444
+# and the snapshot's time, their holes found by reading them (raw), as file systems report holes
+# their own way, then gzip, with no name or time.
+pack() {
+  local p=$S/publish arch bundle at key
+  arch=$(dpkg --print-architecture)
+  bundle=$(sed -n 's/^key //p' "$OUT/bundle.txt")
+  at=$(sed -n 's/^snapshot //p' "$OUT/bundle.txt")
+  [[ $bundle =~ ^[0-9a-f]{12}$ ]] || die "the bundle has no key"
+  epoch "$at"
+  rm -rf "$p"
+  mkdir -p "$p"
+  if [[ -f $OUT/root.erofs ]]; then
+    key=$(rootkey)
+    packed root.erofs template.raw > "$p/base-$key-$arch.tar.gz"
+  fi
+  packed kernel initrd modules.erofs config modules.map bundle.txt > "$p/kernel-$bundle-$arch.tar.gz"
+  [[ ! -f $OUT/modules-full.erofs ]] || gzip -9 -n < "$OUT/modules-full.erofs" > "$p/modules-full-$bundle-$arch.erofs.gz"
+}
+
+# packed FILE...: the files of out/, in that order, as pack's tar in gzip on standard output.
+packed() {
+  tar -C "$OUT" --format=gnu --sparse --hole-detection=raw --numeric-owner --owner=0 --group=0 --mode=0444 \
+    --mtime="@$SOURCE_DATE_EPOCH" -cf - "$@" | gzip -9 -n
+}
+
 case ${1:-} in
   sources | root | leave | lists | image)
     [[ $# == 2 ]] || die "usage: build.sh $1 ARG"
@@ -576,7 +607,7 @@ case ${1:-} in
     [[ $# == 2 || $# == 3 ]] || die "usage: build.sh bundle TIME [full]"
     bundle "$2" "${3:-}"
     ;;
-  tools | enter | finish | seal | out)
+  tools | enter | finish | seal | out | pack)
     [[ $# == 1 ]] || die "usage: build.sh $1"
     "$1"
     ;;
@@ -584,5 +615,5 @@ case ${1:-} in
     [[ $# == 1 ]] || die "usage: build.sh $1"
     seal layer
     ;;
-  *) die "usage: build.sh sources|tools|root|enter|bundle|finish|leave|lists|seal|seal-layer|image|out" ;;
+  *) die "usage: build.sh sources|tools|root|enter|bundle|finish|leave|lists|seal|seal-layer|image|out|pack" ;;
 esac

@@ -131,6 +131,13 @@ func devvmLayers() []layer {
 			to: []string{"internal/cosign"},
 		},
 		{
+			// The published base's builder is a program of its own,
+			// which CI and the co-signer run: devvm never runs it.
+			name: "only cmd/devvm-basebuild runs the base builder",
+			from: []string{"..."}, exceptFrom: []string{"cmd/devvm-basebuild", "internal/basebuild"},
+			to: []string{"internal/basebuild"},
+		},
+		{
 			name: "the co-signer imports only internal/minisign",
 			from: []string{"internal/cosign", "cmd/devvm-cosign"}, exceptTo: []string{"internal/minisign", "internal/cosign"},
 			to: []string{"..."},
@@ -342,6 +349,7 @@ func devvmExecSites() map[string]string {
 		"internal/hostgit/hostgit.go":            "the host git runner: git without the repo's fsmonitor, hooks or filters",
 		"internal/cosign/build.go":               "devvm-cosign's git and release.sh, its own program's, logged to the journal and the build's log",
 		"internal/cosign/notify.go":              "devvm-cosign's notify command, the maintainer's own, with a fixed environment, logged to the journal",
+		"internal/basebuild/container.go":        "devvm-basebuild's docker or podman, its own program's, the build's container, logged to its stderr",
 		"internal/backend/lima/limactl.go":       "limactl's command, which Lima's Runner runs into the run log",
 		"internal/backend/lima/lima.go":          "qemu-img's command, which Lima's Runner runs",
 		"internal/backend/lima/oci.go":           "docker save's command, which Lima's Runner runs",
@@ -374,8 +382,8 @@ func devvmGoroutineSites() map[string]string {
 	return map[string]string{
 		"internal/backend/lima/buildproxy.go: buildProxy":   detached + "the build VM's logs' keeper (vmlog.KeepVM), which the build's done or the end of its context stops",
 		"internal/vmlog/rotate.go: Keep":                    "Keep's wg.Wait, each log's look ending with ctx",
-		"internal/backend/lima/packages.go: sendPackages":   "sendPackages, on sent, once the VM's tar has stopped reading and the pipe is closed",
-		"internal/backend/lima/packages.go: takeOut":        "takeOut, on taken, once the VM's tar has ended and the pipe is closed",
+		"internal/backend/steps.go: SendPackages":           "SendPackages, on sent, once the build's tar has stopped reading and the pipe is closed",
+		"internal/backend/steps.go: TakeOut":                "TakeOut, on taken, once the build's tar has ended and the pipe is closed",
 		"internal/backend/lima/qemu.go: Connect":            detached + "QEMU's side to the connection, which ends as Connect closes it; devvm _qemu connect exits once Connect returns",
 		"internal/cli/release.go: releaseNotice":            detached + "the release check's refresh, which the run waits for up to releaseWait and then leaves: the run's context and the fetch client's timeout bound it",
 		"internal/cli/kernel.go: kernelNotice":              detached + "the daily kernel check's refresh, which the run waits for up to releaseWait and then leaves: the run's context and the check's own timeout bound it",
@@ -455,6 +463,7 @@ func devvmStatusFree() map[string]string {
 		"internal/structure": "the structure test",
 		"cmd":                "the entry point, which runs the UI",
 		"internal/cosign":    "devvm-cosign, a program of its own that a systemd timer runs, with no terminal: it logs each step to the journal",
+		"internal/basebuild": "devvm-basebuild, a program of its own that CI and the co-signer run, with no terminal: it logs each step to its stderr",
 	}
 }
 

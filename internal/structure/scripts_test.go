@@ -29,8 +29,8 @@ func dynamicScripts() map[string]string {
 	return map[string]string{
 		"internal/backend/lima/lima.go " + `"cd " + shell.Quote(dir) + " && " + colorTerm(o.ColorTerm) + "exec " + shell.QuoteJoin(argv)`: "Exec's own wrapper: a cd, COLORTERM's export (colorTerm) and an exec of words each quoted (shell.Quote)",
 		"internal/backend/lima/lima.go " + "colorTerm(o.ColorTerm) + `exec \"$SHELL\" --login`":                                           "Shell's login shell after COLORTERM's export, its value quoted (shell.Quote)",
-		"internal/backend/lima/packages.go " + `"rm -rf " + d + " && mkdir -p " + d + " && tar -x -C " + d`:                               "a fixed command around a quoted path",
-		"internal/backend/lima/packages.go " + `"mkdir -p " + d + "/out && tar -c -C " + d + "/out ."`:                                    "a fixed command around a quoted path",
+		"internal/backend/steps.go " + `"rm -rf " + d + " && mkdir -p " + d + " && tar -x -C " + d`:                                       "a fixed command around a quoted path",
+		"internal/backend/steps.go " + `"mkdir -p " + d + "/out && tar -c -C " + d + "/out ."`:                                            "a fixed command around a quoted path",
 		"internal/backend/lima/remount.go script":                                                                                         "a fixed umount and mount around a quoted path, which start_test compares word for word",
 		"internal/backend/lima/remount.go check":                                                                                          "a fixed mountpoint test around quoted paths",
 		"internal/vm/mountcache.go script":                                                                                                "a fixed mountpoint test around a quoted path",

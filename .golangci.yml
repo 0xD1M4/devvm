@@ -82,6 +82,19 @@ linters:
             - github.com/BurntSushi/toml
             - github.com/devvmhq/devvm/internal/minisign
             - github.com/devvmhq/devvm/internal/cosign
+        # The published base's builder, a program of its own: the
+        # standard library and devvm's own packages alone, whose recipe
+        # and checks it runs; the structure test keeps devvm from
+        # importing it.
+        basebuild:
+          list-mode: strict
+          files:
+            - "**/internal/basebuild/**"
+            - "**/cmd/devvm-basebuild/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/devvmhq/devvm
         main:
           list-mode: strict
           files:
@@ -89,6 +102,8 @@ linters:
             - "!$test"
             - "!**/internal/cosign/**"
             - "!**/cmd/devvm-cosign/**"
+            - "!**/internal/basebuild/**"
+            - "!**/cmd/devvm-basebuild/**"
             - "!**/internal/proxy/**"
             - "!**/internal/landlock/**"
             - "!**/internal/daemon/**"
@@ -229,6 +244,13 @@ linters:
       - path: ^cmd/devvm-cosign/
         linters: [forbidigo]
         text: os\.(Exit|Stderr)|context\.(Background|TODO)
+      # devvm-basebuild is a program of its own, which CI and the
+      # co-signer run with no terminal: it exits with its status, makes
+      # its run's context, and logs to its stderr and prints a key on its
+      # stdout.
+      - path: ^cmd/devvm-basebuild/
+        linters: [forbidigo]
+        text: os\.(Exit|Stdout|Stderr)|context\.(Background|TODO)
       - path: ^internal/cosign/(github|app)\.go$
         linters: [forbidigo]
         text: reach the web through internal/fetch

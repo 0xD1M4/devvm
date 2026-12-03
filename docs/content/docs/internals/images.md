@@ -175,13 +175,15 @@ Lima then hands devvm a tar stream of `/var/lib/devvm-build/out`, made by `build
 
 ### One recipe for every builder
 
-The published base will be built by CI and the co-signer, in a container rather than a Lima VM, and checked against a local build of the same root's key, so every builder runs the same recipe and makes the same bytes. What a builder could change of the bytes is held fixed by the recipe itself:
+The published base will be built by CI and the co-signer, in a container rather than a Lima VM, and checked against a local build of the same root's key, so every builder runs the same recipe and makes the same bytes. The recipe's steps run through one sequence in devvm's code, which puts your CAs, a company proxy's settings and the root's key around each step as the list above says, whatever runs them: Lima runs each step with `limactl shell` in its build VM, and `devvm-basebuild` with `docker exec` or `podman exec` in a container of Ubuntu 26.04, pinned by digest in `scripts/base-builder.digest`, which it runs `--privileged`, as mmdebstrap's root mode and `build.sh enter`'s mounts need. Both take what the build gives back through the same checks. What a builder could change of the bytes is held fixed by the recipe itself:
 
 - the builder's tools and every library they need are the snapshot's versions (`build.sh tools`), so a cloud image newer or older than the snapshot, or a container, makes the same files;
 - the root's apt sources are devvm's own file (`build.sh leave`), never the builder's;
 - SELinux's labels, which a container on an SELinux host puts on every file, stay out of the root;
 - the root's `/dev` is empty, as rootless podman can't make the device nodes that mmdebstrap makes in a VM, and nothing that a feature's install leaves of its build's time or host stays in it;
 - every time in what the build makes is the snapshot's or the kernel package's, and the root's key, not the image key, is what the root and its UUIDs hold.
+
+`devvm-basebuild` also packs what's published of one architecture's base (`build.sh pack`), so that two builders' files are the same bytes too: the root and the template as `base-<root key>-<arch>.tar.gz`, the kernel bundle as `kernel-<bundle key>-<arch>.tar.gz`, and the bundle's full set of modules as `modules-full-<bundle key>-<arch>.erofs.gz`. Each tar holds its files in a fixed order, root's, mode 0444 and the snapshot's time, with their holes found by reading the files (`--hole-detection=raw`), as file systems report holes their own way, and gzip leaves out the name and time. It writes the build's record, `record-<root key>-<arch>.tar.gz`, which holds the snapshot's `InRelease` files and package lists the build used and the packages its root and bundle were made of, and the index's entries for the files, `index-<arch>.json`, each file's SHA-256 and size and those of the files inside it, each checked against what the take step kept. [The packages](../contributing/structure.md#the-packages) has how to run it, under `internal/basebuild`.
 
 ### The snapshot
 

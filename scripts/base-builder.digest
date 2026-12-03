@@ -1,0 +1,4 @@
+# The container image devvm-basebuild builds the published base in: Ubuntu 26.04 by the digest of
+# its index of every architecture, so CI's builders and the co-signer's run the same one. It isn't in
+# any key, as the builder's tools are held at the snapshot's versions (assets/slim/build.sh tools).
+docker.io/library/ubuntu:26.04@sha256:2431ef40ba297198424288808116592542a461063c4abe97e2bbe048582b8d49

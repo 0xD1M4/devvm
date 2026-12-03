@@ -436,9 +436,18 @@ func SHA256File(path string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
+	sum, _, err := SHA256Of(f)
+	return sum, err
+}
+
+// SHA256Of is the SHA-256 of what r gives, in hex, and how many bytes it
+// gave: the one hash of a file's or a stream's contents that keys, records
+// and published files hold.
+func SHA256Of(r io.Reader) (sum string, size int64, err error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	n, err := io.Copy(h, r)
+	if err != nil {
+		return "", n, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }

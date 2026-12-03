@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -217,67 +218,39 @@ func proxySteps(host backend.HostProxy) int {
 	return 2
 }
 
-// buildScripts runs a build's scripts in its VM (inst), in order: the
-// user's CAs added and sudo told to keep the build's proxy (hp) as root,
-// spec's recipe as it is, each step after the CAs' and hp's variables
-// (and a slim base's own, slimExports), then both taken out again. A step
-// in a slim base's root gets the CAs and sudo's proxy in that root, added
-// before it and taken out after it, so the root keeps neither. A slim
-// layer's seal (backend.LayerSeal), its last step, runs once both are out
-// of the VM, with none of the build's variables, as it checks that the
-// layer's disk keeps neither.
+// buildScripts runs a build's steps in its VM (inst) as every builder
+// does (backend.RunSteps), with sudo told to keep the build's proxy (hp)
+// and its variables around them.
 func buildScripts(ctx context.Context, l *Lima, inst vmname.VM, spec backend.ImageSpec, hp backend.HostProxy) error {
-	sudoOn, sudoOff := sudoScripts(hp)
-	for _, s := range []backend.Script{spec.Trust.Add, sudoOn} {
-		if err := l.runScript(ctx, inst, s, true); err != nil {
-			return err
-		}
-	}
-	if err := sendPackages(ctx, l, inst, spec.Packages); err != nil {
-		return err
-	}
-	env := slices.Concat(spec.Trust.Env, proxyExports(hp), slimExports(spec))
-	steps := spec.Recipe.Steps
-	var seal []image.Step
-	if n := len(steps); n > 0 && backend.LayerSeal(steps[n-1]) {
-		steps, seal = steps[:n-1], steps[n-1:]
-	}
-	for _, s := range steps {
-		if !inRoot(s) {
-			if err := l.runStep(ctx, inst, s, env); err != nil {
-				return err
-			}
-			continue
-		}
-		for _, sc := range []backend.Script{spec.Trust.Add, sudoOn} {
-			if err := l.runIn(ctx, inst, sc, s.Chroot); err != nil {
-				return err
-			}
-		}
-		if err := l.runStep(ctx, inst, s, env); err != nil {
-			return err
-		}
-		for _, sc := range []backend.Script{sudoOff, spec.Trust.Remove} {
-			if err := l.runIn(ctx, inst, sc, s.Chroot); err != nil {
-				return err
-			}
-		}
-	}
-	if err := takePackages(ctx, l, inst, spec.Packages); err != nil {
-		return err
-	}
-	for _, s := range []backend.Script{sudoOff, spec.Trust.Remove} {
-		if err := l.runScript(ctx, inst, s, true); err != nil {
-			return err
-		}
-	}
-	for _, s := range seal {
-		if err := l.runStep(ctx, inst, s, nil); err != nil {
-			return err
-		}
-	}
-	return nil
+	on, off := sudoScripts(hp)
+	return backend.RunSteps(ctx, buildVM{l, inst}, spec, backend.Around{On: on, Off: off, Env: proxyExports(hp)})
 }
+
+// buildVM is a build VM's steps through limactl shell (backend.Steps).
+type buildVM struct {
+	l  *Lima
+	vm vmname.VM
+}
+
+func (b buildVM) Step(ctx context.Context, s image.Step, env []byte) error {
+	return b.l.runStep(ctx, b.vm, s, env)
+}
+
+func (b buildVM) Script(ctx context.Context, s backend.Script, root bool) error {
+	return b.l.runScript(ctx, b.vm, s, root)
+}
+
+func (b buildVM) In(ctx context.Context, s backend.Script, dir string) error {
+	return b.l.runIn(ctx, b.vm, s, dir)
+}
+
+func (b buildVM) Exec(ctx context.Context, argv []string, o backend.ExecOpts) error {
+	return b.l.Exec(ctx, b.vm, argv, o)
+}
+
+func (b buildVM) Log() io.Writer { return b.l.LogWriter() }
+
+func (b buildVM) VM() vmname.VM { return b.vm }
 
 // limaImage is an entry in a Lima config's images: a disk image, or a
 // disk with the kernel and initrd Lima boots directly.

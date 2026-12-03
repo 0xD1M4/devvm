@@ -145,9 +145,7 @@ func hashFile(name string) (sum string, size int64, err error) {
 		return "", 0, err
 	}
 	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	return hex.EncodeToString(h.Sum(nil)), n, err
+	return image.SHA256Of(f)
 }
 
 // sendMirrors is a recording's input: in/mirrors, the mirror to try first
