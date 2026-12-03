@@ -9,8 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
+
+	"github.com/devvmhq/devvm/internal/baseindex"
 )
 
 // stateFormat is state.json's format; a file of another is refused.
@@ -128,6 +131,24 @@ type ReleaseState struct {
 	// Tags is the tag object each signed version's rebuild checked, which
 	// the tag must still name when its release is published.
 	Tags map[string]string `json:"tags"`
+	// Held is when each version was first held back from publishing, in
+	// Unix seconds, as the newest base had no root built from its recipe
+	// (waitForBase); Now is each version a maintainer let publish at once
+	// (devvm-cosign release-now).
+	Held map[string]int64 `json:"held,omitempty"`
+	Now  map[string]bool  `json:"now,omitempty"`
+	// Keys is each held version's roots' keys at the newest base's
+	// snapshot, as its tag's devvm-basebuild worked them out, so they're
+	// worked out once a snapshot while it waits, and dropped once it's
+	// published.
+	Keys map[string]HeldKeys `json:"keys,omitempty"`
+}
+
+// HeldKeys is a held release's roots' keys on each architecture at a
+// snapshot (Cosigner.rootKeys).
+type HeldKeys struct {
+	Snapshot string            `json:"snapshot"`
+	Keys     map[string]string `json:"keys"`
 }
 
 // BaseState is the bases the co-signer signed.
@@ -146,6 +167,54 @@ type BaseState struct {
 	// is re-signed without a rebuild, so an older base's files can't come
 	// back with a new serial.
 	Shape string `json:"shape"`
+	// Snapshot is the snapshot of the last index it signed: a newly built
+	// base's may not be older.
+	Snapshot string `json:"snapshot,omitempty"`
+	// Fragments are what the co-signer's own build made each file it
+	// checked as, by its SHA-256: an index's entry must say the same of
+	// it, so CI can't relabel a checked file as another root's, another
+	// architecture's or another role's. They're pruned with the releases
+	// (prune), as Checked is.
+	Fragments map[string]Fragment `json:"fragments,omitempty"`
+	// Withdrawals are the roots a maintainer asked to withdraw, by key
+	// (devvm-cosign withdraw), each with the serial of the index that
+	// withdrew it, 0 while none has.
+	Withdrawals map[string]uint64 `json:"withdrawals,omitempty"`
+	// Watermark is the highest release ID the base repository showed
+	// when the state was made, and InitLatest its latest release then:
+	// a release published there since that isn't the co-signer's is an
+	// alert, as for devvm's own.
+	Watermark  int64 `json:"watermark,omitempty"`
+	InitLatest int64 `json:"init_latest,omitempty"`
+	// Pruned is when the co-signer last pruned the base repository, in
+	// Unix seconds.
+	Pruned int64 `json:"pruned,omitempty"`
+}
+
+// A Fragment is what the co-signer's own build made one file as: its
+// role and name, the entry's key and architecture, the kernel a root
+// boots, the kernel's versions, the file's size and contents, and for a
+// root's files each release tag and commit whose recipe the co-signer
+// built it from.
+type Fragment struct {
+	Role           string            `json:"role"`
+	Name           string            `json:"name"`
+	Key            string            `json:"key"`
+	Arch           string            `json:"arch"`
+	Kernel         string            `json:"kernel,omitempty"`
+	PackageVersion string            `json:"package_version,omitempty"`
+	Release        string            `json:"release,omitempty"`
+	Busybox        string            `json:"busybox,omitempty"`
+	Size           int64             `json:"size"`
+	Contents       []baseindex.Inner `json:"contents"`
+	Builds         []Recipe          `json:"builds,omitempty"`
+}
+
+// A Recipe is a devvm release tag and its commit, whose recipe a root is
+// built from.
+type Recipe struct {
+	Tag    string `json:"tag"`
+	Commit string `json:"commit"`
 }
 
 // newState is an empty state, from last, the newest release published,
@@ -170,8 +239,23 @@ func (s *State) fill() {
 	if s.Release.Done == nil {
 		s.Release.Done = map[string]bool{}
 	}
+	if s.Release.Held == nil {
+		s.Release.Held = map[string]int64{}
+	}
+	if s.Release.Now == nil {
+		s.Release.Now = map[string]bool{}
+	}
+	if s.Release.Keys == nil {
+		s.Release.Keys = map[string]HeldKeys{}
+	}
 	if s.Base.Checked == nil {
 		s.Base.Checked = map[string]uint64{}
+	}
+	if s.Base.Fragments == nil {
+		s.Base.Fragments = map[string]Fragment{}
+	}
+	if s.Base.Withdrawals == nil {
+		s.Base.Withdrawals = map[string]uint64{}
 	}
 	if s.Others == nil {
 		s.Others = map[string]Alert{}
@@ -321,16 +405,53 @@ func (s State) behind(was State) error {
 		return fmt.Errorf("its last release %s is older than %s", s.Release.Last, was.Release.Last)
 	case s.Base.Last < was.Base.Last:
 		return fmt.Errorf("its last base %d is older than %d", s.Base.Last, was.Base.Last)
-	case s.Watermark != was.Watermark || !slices.Equal(s.InitDrafts, was.InitDrafts) || s.InitLatest != was.InitLatest:
+	case s.Base.Snapshot < was.Base.Snapshot:
+		return fmt.Errorf("its last base's snapshot %s is older than %s", s.Base.Snapshot, was.Base.Snapshot)
+	case s.Watermark != was.Watermark || !slices.Equal(s.InitDrafts, was.InitDrafts) || s.InitLatest != was.InitLatest ||
+		s.Base.Watermark != was.Base.Watermark || s.Base.InitLatest != was.Base.InitLatest:
 		return fmt.Errorf("its watermark %d, drafts or latest release at init aren't the %d and the ones init recorded", s.Watermark, was.Watermark)
 	case !kept(was.Others, s.Others, func(w, n Alert) bool { return n.Raised >= w.Raised && n.Acked >= w.Acked }):
 		return errors.New("it drops or counts back an alert on a release or a tap formula it didn't make")
 	case !s.Release.keeps(was.Release.Ledger) || !s.Base.keeps(was.Base.Ledger) ||
 		!kept(was.Release.Done, s.Release.Done, same) || !kept(was.Release.Kept, s.Release.Kept, same) || !kept(was.Release.Tags, s.Release.Tags, same) ||
-		!kept(was.Base.Checked, s.Base.Checked, same):
+		!kept(was.Release.Held, s.Release.Held, same) || !kept(was.Release.Now, s.Release.Now, same) ||
+		!kept(was.Base.Withdrawals, s.Base.Withdrawals, func(w, n uint64) bool { return w == 0 || n == w }) ||
+		!s.Base.keepsChecked(was.Base) || s.Base.Pruned < was.Base.Pruned:
 		return errors.New("it drops or changes what the file on disk records")
 	}
 	return nil
+}
+
+// keepsChecked is whether b's checked files and fragments are was's,
+// each with the value it had there, but for those pruning dropped: a
+// file dropped is only built again, which a rebuild then records anew,
+// but a file's fragment can't change, but for a root's file built from
+// one more recipe.
+func (b BaseState) keepsChecked(was BaseState) bool {
+	for sum, n := range b.Checked {
+		if w, ok := was.Checked[sum]; ok && w != n {
+			return false
+		}
+	}
+	for sum, f := range b.Fragments {
+		w, ok := was.Fragments[sum]
+		if !ok {
+			continue
+		}
+		if !slices.Equal(prefixOf(f.Builds, len(w.Builds)), w.Builds) || !reflect.DeepEqual(withoutBuilds(f), withoutBuilds(w)) {
+			return false
+		}
+	}
+	return true
+}
+
+// prefixOf is rs's first n recipes, or rs whole when it has fewer.
+func prefixOf(rs []Recipe, n int) []Recipe { return rs[:min(n, len(rs))] }
+
+// withoutBuilds is f without the recipes it was built from.
+func withoutBuilds(f Fragment) Fragment {
+	f.Builds = nil
+	return f
 }
 
 // keeps is whether l holds everything was does: each draft list as a

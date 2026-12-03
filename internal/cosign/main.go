@@ -16,10 +16,14 @@ import (
 const usage = `devvm-cosign: the co-signer of devvm's releases and bases.
 
   devvm-cosign [-config FILE] run          sign and publish each build CI handed over whose rebuild matches
+  devvm-cosign [-config FILE] releases     the same for releases only, while a base's build holds run
   devvm-cosign [-config FILE] init         write the first state.json, from what GitHub has published
   devvm-cosign [-config FILE] check        check the config, the keys and the devvm checkout, offline
   devvm-cosign [-config FILE] retry TAG    rebuild TAG again, though its last rebuild didn't match
   devvm-cosign [-config FILE] ack TAG      clear TAG's alert, once you've dealt with it
+  devvm-cosign [-config FILE] withdraw KEY sign the next index CI hands over without the root KEY, unbuilt
+  devvm-cosign [-config FILE] release-now VERSION
+                                           publish VERSION without waiting for its base
   devvm-cosign [-config FILE] failed       tell the config's notify command that a run failed
 
 FILE is /etc/devvm-cosign/config.toml by default. run, init and check read
@@ -56,9 +60,9 @@ func Main(ctx context.Context, args []string, env Env, log io.Writer) int {
 	cmd, tag := "run", ""
 	switch a := fs.Args(); {
 	case len(a) == 0:
-	case len(a) == 1 && (a[0] == "run" || a[0] == "init" || a[0] == "check" || a[0] == "failed"):
+	case len(a) == 1 && (a[0] == "run" || a[0] == "releases" || a[0] == "init" || a[0] == "check" || a[0] == "failed"):
 		cmd = a[0]
-	case len(a) == 2 && (a[0] == "retry" || a[0] == "ack"):
+	case len(a) == 2 && (a[0] == "retry" || a[0] == "ack" || a[0] == "withdraw" || a[0] == "release-now"):
 		cmd, tag = a[0], a[1]
 	default:
 		fmt.Fprintf(log, "devvm-cosign: not a command: %s\n", strings.Join(a, " "))
@@ -77,17 +81,28 @@ func run(ctx context.Context, cmd, tag, path string, env Env, log io.Writer) err
 	if cmd == "failed" {
 		return failed(ctx, path, log)
 	}
-	if cmd == "retry" || cmd == "ack" {
+	if cmd == "retry" || cmd == "ack" || cmd == "withdraw" || cmd == "release-now" {
 		c, err := ReadConfig(path)
 		if err != nil {
 			return err
 		}
-		unlock, err := Lock(c.StateDir)
+		lock := filepath.Join(c.StateDir, "lock")
+		unlock, err := LockFile(lock, false)
 		if err != nil {
-			return err
+			// A run holds it, a release's build perhaps: wait, saying so.
+			fmt.Fprintf(log, "devvm-cosign: waiting for a run to let the state's lock go (%v)\n", err)
+			if unlock, err = LockFile(lock, true); err != nil {
+				return err
+			}
 		}
 		defer unlock()
 		co := &Cosigner{State: Store{Path: filepath.Join(c.StateDir, "state.json")}, Log: log}
+		switch cmd {
+		case "withdraw":
+			return co.Withdraw(tag)
+		case "release-now":
+			return co.ReleaseNow(tag)
+		}
 		return co.Clear(tag, cmd == "retry")
 	}
 	s, err := LoadConfig(path, env.Credentials)
@@ -106,23 +121,31 @@ func run(ctx context.Context, cmd, tag, path string, env Env, log io.Writer) err
 			path, len(s.Signers), keyID(s.Release), s.Devvm.Commit[:12])
 		return nil
 	}
-	unlock, err := Lock(s.StateDir)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	if cmd == "init" {
+		unlock, err := Lock(s.StateDir)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		return c.Init(ctx)
 	}
+	// run and releases take the state's lock themselves, and a base's
+	// build lets it go while it builds.
+	c.Lock = func(wait bool) (func(), error) { return LockFile(filepath.Join(s.StateDir, "lock"), wait) }
+	c.BaseLock = func() (func(), error) { return LockFile(filepath.Join(s.StateDir, "base.lock"), false) }
 	// What failed, for devvm-cosign failed, which the units' OnFailure=
 	// runs: first that this run started, so one that's killed or times out
 	// isn't told as an earlier run's failure, then how it ended.
-	last := filepath.Join(s.StateDir, lastFailure)
+	last := filepath.Join(s.StateDir, lastFailure(cmd))
 	started := time.Now().UTC().Format(time.RFC3339)
 	if err := writeWhole(last, []byte(started+": a run started and didn't finish: it was stopped, killed or timed out\n"), 0o600); err != nil {
 		return err
 	}
-	err = c.Run(ctx)
+	if cmd == "releases" {
+		err = c.Releases(ctx)
+	} else {
+		err = c.Run(ctx)
+	}
 	if err == nil {
 		return os.Remove(last)
 	}
@@ -132,8 +155,10 @@ func run(ctx context.Context, cmd, tag, path string, env Env, log io.Writer) err
 	return err
 }
 
-// lastFailure is the state folder's record of the last run's failures.
-const lastFailure = "last-failure.txt"
+// lastFailure is the state folder's record of the last failures of cmd,
+// run or releases: one each, as a releases-only run goes while a run
+// builds a base, and neither may clear the other's.
+func lastFailure(cmd string) string { return "last-failure-" + cmd + ".txt" }
 
 // failed tells the maintainer that a devvm-cosign unit failed, through
 // the config's notify command: devvm-cosign-failed.service runs it, as
@@ -147,8 +172,10 @@ func failed(ctx context.Context, path string, log io.Writer) error {
 		return nil
 	}
 	text := "A devvm-cosign run failed or holds something for you: journalctl -u 'devvm-cosign@*' says why.\n"
-	if last, err := readFile(filepath.Join(c.StateDir, lastFailure), maxNotify, 0); err == nil {
-		text += "The last failure it recorded, at " + string(last)
+	for _, cmd := range []string{"run", "releases"} {
+		if last, err := readFile(filepath.Join(c.StateDir, lastFailure(cmd)), maxNotify/2, 0); err == nil {
+			text += "The last failure devvm-cosign " + cmd + " recorded, at " + string(last)
+		}
 	}
 	return notify(ctx, c.Notify, text, log)
 }
@@ -162,19 +189,35 @@ func keyID(k Kind) string {
 // New is the co-signer the setup describes, logging to log.
 func New(s *Setup, log io.Writer) *Cosigner {
 	http := NewHTTP(false)
+	repos := []string{name(s.Repo), name(s.Tap)}
+	if s.Config.Base != nil {
+		repos = append(repos, name(s.Config.Base.Repo))
+	}
 	tok := &AppToken{
-		API: s.API, HTTP: http, AppID: s.App.ID, Installation: s.App.Installation, Key: s.AppKey,
-		Repos: []string{name(s.Repo), name(s.Tap)},
+		API: s.API, HTTP: http, AppID: s.App.ID, Installation: s.App.Installation, Key: s.AppKey, Repos: repos,
+	}
+	rb := ReleaseBuild{
+		Checkout: s.Devvm.Checkout, Commit: s.Devvm.Commit, GitURL: s.GitURL, Signers: s.Signers,
+		Runtime: s.Runtime, Src: filepath.Join(s.StateDir, "src"), Work: filepath.Join(s.BuildDir, "work"),
+		Cache: filepath.Join(s.StateDir, "cache"), Log: log,
+	}
+	var bb BaseBuilder = NoBaseBuild{}
+	if s.Config.Base != nil && s.Config.Base.VM != nil {
+		// Its clones and its release.sh's work in folders of the base's own,
+		// which a releases-only run never empties.
+		base := rb
+		base.Src, base.Work = filepath.Join(s.StateDir, baseSrc), filepath.Join(s.BuildDir, "work-base")
+		// The VMs' disks and QEMU's temp files are in the
+		// state folder, which no build's container can reach: one that
+		// escaped could otherwise swap a disk for a link to a key before
+		// QEMU opens it.
+		bb = BaseBuild{ReleaseBuild: base, VM: *s.Config.Base.VM, Images: filepath.Join(s.StateDir, "images"), Disks: filepath.Join(s.StateDir, vmWork)}
 	}
 	return &Cosigner{
 		GitHub: Client{API: s.API, Uploads: s.Uploads, HTTP: http, Tokens: tok},
 		Repo:   s.Repo, Tap: s.Tap, Release: s.Release, Base: s.Base,
-		Builder: ReleaseBuild{
-			Checkout: s.Devvm.Checkout, Commit: s.Devvm.Commit, GitURL: s.GitURL, Signers: s.Signers,
-			Runtime: s.Runtime, Src: filepath.Join(s.StateDir, "src"), Work: filepath.Join(s.BuildDir, "work"),
-			Cache: filepath.Join(s.StateDir, "cache"), Log: log,
-		},
-		BaseBuilder: NoBaseBuild{},
+		Builder:     rb,
+		BaseBuilder: bb,
 		State:       Store{Path: filepath.Join(s.StateDir, "state.json")},
 		Dir:         s.StateDir,
 		Work:        filepath.Join(s.BuildDir, "work"),

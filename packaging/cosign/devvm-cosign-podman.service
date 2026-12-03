@@ -2,8 +2,9 @@
 # co-signer's own user, so its containers are that user's and never root's. A process that escapes a
 # build's container lands in this service: it sees no key, no config, no credentials and none of the
 # state folder, not even through another process's /proc/<pid>/root, as the service has a PID
-# namespace of its own; it writes only the build folder, which the co-signer runs nothing from; and it
-# runs for one run, so one build, and starts again with an empty build folder.
+# namespace of its own; it writes only the build folder, from which the co-signer runs nothing on the
+# host; and it runs while a run needs it, and starts again with an empty build folder. While a base
+# builds, for hours, the releases-only runs share it, so their builds and the base's do too.
 [Unit]
 Description=devvm's co-signer's podman
 Documentation=https://devvm.dev/docs/contributing/cosigner/

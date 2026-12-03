@@ -41,12 +41,14 @@ type handover struct {
 	files map[string]staged
 }
 
-// stage downloads run's artifact of kind into the stage folder, which the
-// builds can't write, and checks it: the manifest (parse reads it), CI's
+// stage downloads run's artifact of kind into a folder of the state
+// folder's stage, its kind's (stage, or baseStage), which the builds
+// can't write, and checks it: the manifest (parse reads it), CI's
 // signature of it with k's CI key and the trusted comment its subject
-// gives, and the files, exactly the ones it lists, each with its SHA-256,
-// and nothing else.
-func (c *Cosigner) stage(ctx context.Context, k *Kind, run Run, name string, parse func([]byte) (Manifest, error)) (handover, error) {
+// gives, and the files, exactly the ones its manifest lists, each with
+// its SHA-256, and nothing else. A base's manifest lists only the files
+// new in its release (ownFiles).
+func (c *Cosigner) stage(ctx context.Context, k *Kind, run Run, name, stage string, parse func([]byte) (Manifest, error)) (handover, error) {
 	h := handover{run: run}
 	arts, err := c.GitHub.Artifacts(ctx, c.Repo, run.ID, artifactName(name))
 	if err != nil {
@@ -55,7 +57,7 @@ func (c *Cosigner) stage(ctx context.Context, k *Kind, run Run, name string, par
 	if len(arts) != 1 {
 		return h, fmt.Errorf("CI's run %d has %d artifacts named %s, not one", run.ID, len(arts), artifactName(name))
 	}
-	dir, err := os.MkdirTemp(filepath.Join(c.Dir, "stage"), strconv.FormatInt(run.ID, 10)+"-")
+	dir, err := os.MkdirTemp(filepath.Join(c.Dir, stage), strconv.FormatInt(run.ID, 10)+"-")
 	if err != nil {
 		return h, err
 	}
@@ -140,7 +142,8 @@ func (h handover) assets(sig []byte) map[string]source {
 // but for keep's, which someone else uploads. Each upload's bytes are
 // hashed as they're sent, and one that isn't what was checked is deleted
 // again. It returns each asset as uploaded.
-func (c *Cosigner) upload(ctx context.Context, r Release, want map[string]source, keep string) (map[string]Asset, error) {
+func (in inRepo) upload(ctx context.Context, r Release, want map[string]source, keep string) (map[string]Asset, error) {
+	c, repo := in.c, in.repo
 	got := map[string]Asset{}
 	for _, a := range r.Assets {
 		w, wanted := want[a.Name]
@@ -150,7 +153,7 @@ func (c *Cosigner) upload(ctx context.Context, r Release, want map[string]source
 			got[a.Name] = a
 		default:
 			c.logf("%s: deleting its %s (%s, %d bytes), which isn't the file the co-signer checked", r.TagName, a.Name, a.State, a.Size)
-			if err := c.GitHub.DeleteAsset(ctx, c.Repo, a.ID); err != nil {
+			if err := c.GitHub.DeleteAsset(ctx, repo, a.ID); err != nil {
 				return nil, fmt.Errorf("deleting its %s: %w", a.Name, err)
 			}
 		}
@@ -164,13 +167,13 @@ func (c *Cosigner) upload(ctx context.Context, r Release, want map[string]source
 		if err != nil {
 			return nil, err
 		}
-		a, sum, err := c.GitHub.Upload(ctx, c.Repo, r.ID, name, f, w.size)
+		a, sum, err := c.GitHub.Upload(ctx, repo, r.ID, name, f, w.size)
 		_ = f.Close()
 		if err != nil {
 			return nil, fmt.Errorf("uploading %s: %w", name, err)
 		}
 		if sum != w.sum || a.Size != w.size {
-			_ = c.GitHub.DeleteAsset(ctx, c.Repo, a.ID)
+			_ = c.GitHub.DeleteAsset(ctx, repo, a.ID)
 			return nil, fmt.Errorf("its %s changed on disk while it was uploaded: not published", name)
 		}
 		got[name] = a
@@ -217,12 +220,12 @@ func sameText(a, b string) bool {
 
 // download is r's asset name, at most maxBytes, and the asset; errWaiting
 // when it isn't there or isn't uploaded yet.
-func (c *Cosigner) download(ctx context.Context, r Release, name string, maxBytes int64) ([]byte, Asset, error) {
+func (in inRepo) download(ctx context.Context, r Release, name string, maxBytes int64) ([]byte, Asset, error) {
 	a, ok := r.asset(name)
 	if !ok || a.State != uploaded {
 		return nil, Asset{}, fmt.Errorf("%w for %s", errWaiting, name)
 	}
-	data, err := c.GitHub.DownloadBytes(ctx, c.Repo, a, maxBytes)
+	data, err := in.c.GitHub.DownloadBytes(ctx, in.repo, a, maxBytes)
 	return data, a, err
 }
 

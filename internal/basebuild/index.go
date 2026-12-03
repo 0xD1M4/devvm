@@ -123,6 +123,11 @@ func writeIndex(p planFile, pub *baseindex.Index, builds, out string, now time.T
 			return baseindex.Index{}, errors.New("the plan re-signs, but no base is published")
 		}
 		i = *pub
+	case decideWithdraw:
+		if pub == nil {
+			return baseindex.Index{}, errors.New("the plan withdraws a root, but no base is published")
+		}
+		i = withdrawn(*pub, p.Withdraw)
 	case decideBuild:
 		if i, copies, err = built(p, pub, builds, baseindex.Tag(serial)); err != nil {
 			return baseindex.Index{}, err
@@ -145,6 +150,19 @@ func writeIndex(p planFile, pub *baseindex.Index, builds, out string, now time.T
 		return baseindex.Index{}, err
 	}
 	return read, nil
+}
+
+// withdrawn is pub without its roots of key, on every architecture, and
+// the kernels only they booted: every other entry as it is, its files'
+// releases too, so the co-signer signs it as the published base's subset
+// once a maintainer asked it to.
+func withdrawn(pub baseindex.Index, key string) baseindex.Index {
+	out := pub
+	out.Roots = slices.DeleteFunc(slices.Clone(pub.Roots), func(r baseindex.Root) bool { return r.Key == key })
+	out.Kernels = slices.DeleteFunc(slices.Clone(pub.Kernels), func(k baseindex.Kernel) bool {
+		return !slices.ContainsFunc(out.Roots, func(r baseindex.Root) bool { return r.Kernel == k.Key && r.Arch == k.Arch })
+	})
+	return out
 }
 
 // writeOut writes the index data into out, a new folder, and copies each

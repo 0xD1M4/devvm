@@ -37,24 +37,59 @@ type Built struct {
 	Changelog []byte
 }
 
-// A BaseBuilder rebuilds a base from its index, each root from its
-// release tag at the index's snapshot, every file the index lists, into
-// out. Bases are built from phase 5 of the signing design on; until then
-// NoBaseBuild stands in, and only a base whose every file a past rebuild
-// matched is signed.
+// A BaseBuilder is the co-signer's own build of a base: one root's
+// recipe, a devvm release tag's, on one architecture, at a snapshot of
+// Ubuntu's archive, with the kernel bundle and full set of modules it
+// boots (BaseBuild, in a throwaway VM). It also works out a tag's roots'
+// keys, for a release that waits for its base (waitForBase).
 type BaseBuilder interface {
-	Build(ctx context.Context, i baseindex.Index, out string) error
+	// Build checks job's tag, builds its recipe and writes the files
+	// devvm-basebuild publishes of it into job.Out, and returns what it
+	// worked out of them outside the build.
+	Build(ctx context.Context, job BaseJob) (BaseBuilt, error)
+	// RootKeys is the key of tag's root on each architecture at the
+	// snapshot at, as the tag's own devvm-basebuild works them out:
+	// errNoRecipe for a tag that has none, which no base is built from.
+	RootKeys(ctx context.Context, tag, at string) (map[string]string, error)
+}
+
+// A BaseJob is one build of a base's: a root's release tag and its
+// commit, its architecture and the snapshot, and Out, an empty folder its
+// files go in.
+type BaseJob struct {
+	Tag, Commit, Arch, Snapshot, Out string
+}
+
+// BaseBuilt is what a build's identity is, worked out outside the
+// build itself: the root's key, by the tag's own devvm-basebuild in a
+// container with no network, and its kernel bundle's key and versions,
+// the key checked the same way. Its files' roles and names follow from them.
+type BaseBuilt struct {
+	Root   string
+	Kernel baseindex.Kernel
 }
 
 // errNoBaseBuild is a base that needs a rebuild, which the co-signer
-// can't make yet.
-var errNoBaseBuild = errors.New("the co-signer can't rebuild a base yet, so it signs only a base whose files it has checked before")
+// can't make: it has no build VM in its config.
+var errNoBaseBuild = errors.New("the co-signer has no build VM ([base.vm] in its config), so it signs only a base whose files it has checked before")
 
-// NoBaseBuild is the BaseBuilder until bases are built: it builds none.
+// errNoRecipe is a release tag with no devvm-basebuild, from before
+// published bases, so no base is built from it.
+var errNoRecipe = errors.New("it has no devvm-basebuild, so no base is built from it")
+
+// NoBaseBuild is the BaseBuilder of a co-signer with no build VM: it
+// builds none.
 type NoBaseBuild struct{}
 
-// Build refuses, as no base can be rebuilt yet.
-func (NoBaseBuild) Build(context.Context, baseindex.Index, string) error { return errNoBaseBuild }
+// Build refuses, as no base can be rebuilt.
+func (NoBaseBuild) Build(context.Context, BaseJob) (BaseBuilt, error) {
+	return BaseBuilt{}, errNoBaseBuild
+}
+
+// RootKeys refuses, as no devvm-basebuild is built.
+func (NoBaseBuild) RootKeys(context.Context, string, string) (map[string]string, error) {
+	return nil, errNoBaseBuild
+}
 
 // maxGitOutput bounds what the co-signer reads of a git command.
 const maxGitOutput = 1 << 20
@@ -87,36 +122,65 @@ type ReleaseBuild struct {
 	Log io.Writer
 }
 
-// Build rebuilds tag into out.
-func (b ReleaseBuild) Build(ctx context.Context, tag, out string) (Built, error) {
+// A checkedTag is a tag fetched into a new clone of the co-signer's
+// checkout and checked (checkTag): the clone, src, in private, a folder
+// of the state's that no container reaches, with tmp, the TMPDIR its
+// release.sh gets, and done, which deletes both.
+type checkedTag struct {
+	Tag
+	private, tmp, src string
+	done              func()
+}
+
+// fetchTag clones the co-signer's checkout, at its pinned commit, into a
+// new folder, fetches tag and main into it and checks the tag.
+func (b ReleaseBuild) fetchTag(ctx context.Context, tag string) (checkedTag, error) {
 	if err := b.checkCheckout(ctx); err != nil {
-		return Built{}, err
+		return checkedTag{}, err
+	}
+	for _, dir := range []string{b.Src, b.Work} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return checkedTag{}, err
+		}
 	}
 	private, err := os.MkdirTemp(b.Src, "build-")
 	if err != nil {
-		return Built{}, err
+		return checkedTag{}, err
 	}
-	defer os.RemoveAll(private)
 	tmp, err := os.MkdirTemp(b.Work, "tmp-")
 	if err != nil {
-		return Built{}, err
+		_ = os.RemoveAll(private)
+		return checkedTag{}, err
 	}
-	defer os.RemoveAll(tmp)
-	src := filepath.Join(private, "src")
-	if _, err := b.git(ctx, "", "clone", "-q", "--no-hardlinks", "--no-checkout", "--", b.Checkout, src); err != nil {
-		return Built{}, err
+	ct := checkedTag{private: private, tmp: tmp, src: filepath.Join(private, "src"), done: func() {
+		_ = os.RemoveAll(private)
+		_ = os.RemoveAll(tmp)
+	}}
+	fail := func(err error) (checkedTag, error) { ct.done(); return checkedTag{}, err }
+	if _, err := b.git(ctx, "", "clone", "-q", "--no-hardlinks", "--no-checkout", "--", b.Checkout, ct.src); err != nil {
+		return fail(err)
 	}
-	if _, err := b.git(ctx, src, "checkout", "-q", "--detach", b.Commit); err != nil {
-		return Built{}, err
+	if _, err := b.git(ctx, ct.src, "checkout", "-q", "--detach", b.Commit); err != nil {
+		return fail(err)
 	}
-	if _, err := b.git(ctx, src, "fetch", "-q", "--no-tags", "--", b.GitURL,
+	if _, err := b.git(ctx, ct.src, "fetch", "-q", "--no-tags", "--", b.GitURL,
 		"+refs/tags/"+tag+":refs/tags/"+tag, "+refs/heads/main:refs/remotes/upstream/main"); err != nil {
-		return Built{}, fmt.Errorf("fetching %s and main from %s: %w", tag, b.GitURL, err)
+		return fail(fmt.Errorf("fetching %s and main from %s: %w", tag, b.GitURL, err))
 	}
-	t, err := b.checkTag(ctx, src, tag)
+	if ct.Tag, err = b.checkTag(ctx, ct.src, tag); err != nil {
+		return fail(err)
+	}
+	return ct, nil
+}
+
+// Build rebuilds tag into out.
+func (b ReleaseBuild) Build(ctx context.Context, tag, out string) (Built, error) {
+	ct, err := b.fetchTag(ctx, tag)
 	if err != nil {
 		return Built{}, err
 	}
+	defer ct.done()
+	private, tmp, src, t := ct.private, ct.tmp, ct.src, ct.Tag
 	obj, err := b.git(ctx, src, "rev-parse", "--verify", "refs/tags/"+tag)
 	if err != nil {
 		return Built{}, err
@@ -131,10 +195,20 @@ func (b ReleaseBuild) Build(ctx context.Context, tag, out string) (Built, error)
 		return Built{}, fmt.Errorf("reading %s's CHANGELOG.md: %w", tag, err)
 	}
 	fmt.Fprintf(b.Log, "%s: signed by %s %s, at %s on main; building it with devvm %s's release.sh\n", tag, t.Signer.Fingerprint(), t.Signer.Comment, t.Commit, b.Commit[:12])
-	if err := b.release(ctx, private, tmp, src, tag, out); err != nil {
+	if err := b.release(ctx, private, tmp, src, tag, "--tag", out); err != nil {
 		return Built{}, err
 	}
 	return built, nil
+}
+
+// basebuild builds ct's tag's devvm-basebuild with the clone's release.sh
+// --basebuild, into out, a folder that doesn't exist yet, and returns
+// its path.
+func (b ReleaseBuild) basebuild(ctx context.Context, ct checkedTag, out string) (string, error) {
+	if err := b.release(ctx, ct.private, ct.tmp, ct.src, ct.Name, "--basebuild", out); err != nil {
+		return "", err
+	}
+	return filepath.Join(out, "devvm-basebuild"), nil
 }
 
 // checkCheckout is whether the co-signer's devvm checkout is at its
@@ -183,11 +257,12 @@ func (b ReleaseBuild) checkTag(ctx context.Context, src, tag string) (Tag, error
 	return t, nil
 }
 
-// release runs the clone's release.sh --tag tag, which checks the tag
-// with git and the pinned signers again, then builds it into out. Its
-// git config, signers and log are in private, with the clone, src, and
-// its TMPDIR is tmp, which the builds' containers write.
-func (b ReleaseBuild) release(ctx context.Context, private, tmp, src, tag, out string) error {
+// release runs the clone's release.sh mode tag, --tag or --basebuild,
+// which checks the tag with git and the pinned signers again, then builds
+// its release, or its devvm-basebuild, into out. Its git config, signers
+// and log are in private, with the clone, src, and its TMPDIR is tmp,
+// which the builds' containers write.
+func (b ReleaseBuild) release(ctx context.Context, private, tmp, src, tag, mode, out string) error {
 	gitconfig, signers := filepath.Join(private, "gitconfig"), filepath.Join(private, "allowed_signers")
 	if err := writeWhole(signers, AllowedSigners(b.Signers), 0o600); err != nil {
 		return err
@@ -201,7 +276,12 @@ func (b ReleaseBuild) release(ctx context.Context, private, tmp, src, tag, out s
 		return err
 	}
 	defer logFile.Close()
-	cmd := exec.CommandContext(ctx, "bash", filepath.Join(src, "scripts", "release.sh"), "--tag", tag) //nolint:gosec // the pinned checkout's own release.sh, and a tag a release's draft names, which release.sh checks
+	args := []string{filepath.Join(src, "scripts", "release.sh"), mode, tag}
+	env := []string{"DEVVM_RELEASE_DIST=" + out}
+	if mode == "--basebuild" {
+		args, env = append(args, out), nil
+	}
+	cmd := exec.CommandContext(ctx, "bash", args...) //nolint:gosec // the pinned checkout's own release.sh, and a tag a release's draft or a base's index names, which release.sh checks
 
 	cmd.Dir = src
 	cmd.Stdout, cmd.Stderr = logFile, logFile
@@ -212,13 +292,14 @@ func (b ReleaseBuild) release(ctx context.Context, private, tmp, src, tag, out s
 	}
 	cmd.WaitDelay = time.Minute
 	cmd.Env = append(cleanEnv(os.Environ()), "GIT_CONFIG_GLOBAL="+gitconfig, "GIT_CONFIG_NOSYSTEM=1",
-		"DEVVM_RELEASE_DIST="+out, "XDG_CACHE_HOME="+b.Cache, "TMPDIR="+tmp)
+		"XDG_CACHE_HOME="+b.Cache, "TMPDIR="+tmp)
+	cmd.Env = append(cmd.Env, env...)
 	if b.Runtime != "" {
 		cmd.Env = append(cmd.Env, "DEVVM_RELEASE_RUNTIME="+b.Runtime)
 	}
 	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(b.Log, "%s: release.sh --tag failed; the end of its log:\n%s\n", tag, tail(logPath, 4096))
-		return fmt.Errorf("release.sh --tag %s: %w", tag, err)
+		fmt.Fprintf(b.Log, "%s: release.sh %s failed; the end of its log:\n%s\n", tag, mode, tail(logPath, 4096))
+		return fmt.Errorf("release.sh %s %s: %w", mode, tag, err)
 	}
 	return nil
 }

@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build"
@@ -45,6 +46,9 @@ func TestParse(t *testing.T) {
 		{"key", []string{"--snapshot", "20261128T000000Z", "--arch", "riscv64"}, "arm64 or amd64"},
 		{"key", []string{"--snapshot", "20261128T000000Z", "--out", "o"}, "not defined"},
 		{"key", []string{"--snapshot", "20261128T000000Z", "extra"}, "no arguments"},
+		{"key", []string{"--snapshot", "20261128T000000Z", "--kernel", "7.0.0-44.44", "--busybox", "1:1.37.0-6ubuntu1"}, ""},
+		{"key", []string{"--snapshot", "20261128T000000Z", "--kernel", "7.0.0-44.44"}, "together"},
+		{"build", []string{"--snapshot", "20261128T000000Z", "--out", "o", "--kernel", "7.0.0-44.44"}, "not defined"},
 		{"build", []string{"--snapshot", "20261128T000000Z"}, "needs --out"},
 		{"build", []string{"--snapshot", "20261128T000000Z", "--out", "o", "--runtime", "lima"}, "docker or podman"},
 		{"build", []string{"--snapshot", "20261128T000000Z", "--out", "o", "--tries", "3"}, ""},
@@ -58,7 +62,10 @@ func TestParse(t *testing.T) {
 		{"plan", []string{"--recipes", "r", "--out", "o"}, ""},
 		{"plan", []string{"--recipes", "r", "--out", "o", "--force"}, ""},
 		{"plan", []string{"--recipes", "r", "--out", "o", "--resign", "--snapshot", "20261128T000000Z"}, ""},
-		{"plan", []string{"--recipes", "r", "--out", "o", "--resign", "--force"}, "not both"},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--resign", "--force"}, "one of"},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--withdraw", "0123456789ab"}, ""},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--withdraw", "0123456789ab", "--resign"}, "one of"},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--withdraw", "root"}, "12 hex digits"},
 		{"plan", []string{"--out", "o"}, "needs --recipes and --out"},
 		{"plan", []string{"--recipes", "r", "--out", "o", "--snapshot", "x"}, "snapshot's time"},
 		{"compare", []string{"--plan", "p", "--plan-sha256", sum, "--builds", "b"}, ""},
@@ -90,6 +97,17 @@ func TestMainKey(t *testing.T) {
 	want, err := o.env(paths.Dirs{}).RootKey("20261128T000000Z")
 	if err != nil || strings.TrimSpace(out.String()) != want || !image.IsKey(want) {
 		t.Errorf("printed %q, want %q, %v", out.String(), want, err)
+	}
+	// With --kernel and --busybox, the bundle's key, as devvm works it
+	// out from devvm's own copies of the bundle's files.
+	out.Reset()
+	args := []string{"key", "--snapshot", "20261128T000000Z", "--arch", "arm64", "--kernel", "7.0.0-44.44", "--busybox", "1:1.37.0-6ubuntu1"}
+	if code := Main(t.Context(), args, nil, &out, &errs); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs.String())
+	}
+	b, err := image.NewBundle(assets.FS, "7.0.0-44.44", "arm64", "20261128T000000Z", "1:1.37.0-6ubuntu1")
+	if err != nil || strings.TrimSpace(out.String()) != b.Key() || b.Key() == want {
+		t.Errorf("the bundle's key: printed %q, want %q, %v", out.String(), b.Key(), err)
 	}
 	o.arch = "amd64"
 	if other, err := o.env(paths.Dirs{}).RootKey("20261128T000000Z"); err != nil || other == want {

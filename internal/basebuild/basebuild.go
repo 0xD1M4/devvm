@@ -29,6 +29,7 @@ import (
 	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build"
+	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/safefile"
@@ -39,8 +40,9 @@ import (
 
 // usage is devvm-basebuild's help.
 const usage = `usage:
-  devvm-basebuild key --snapshot TIME [--arch ARCH]
-      prints the key of the root built at the snapshot of Ubuntu's archive of TIME (20261128T000000Z)
+  devvm-basebuild key --snapshot TIME [--arch ARCH] [--kernel VERSION --busybox VERSION]
+      prints the key of the root built at the snapshot of Ubuntu's archive of TIME (20261128T000000Z),
+      or with --kernel, of the kernel bundle of that kernel package's VERSION and busybox-static's
   devvm-basebuild build --snapshot TIME --out DIR [--arch ARCH] [--runtime docker|podman] [--image REF] [--work DIR] [--tries N]
       builds the published base of ARCH (this machine's by default; the other under emulation) at TIME
       in a container of REF (scripts/base-builder.digest's), and writes its files and its index's
@@ -52,8 +54,10 @@ const usage = `usage:
       devvm's releases: the newest two that aren't prereleases, a newer prerelease, and the releases
       that wait for their base: each tag in --tags (one a word) newer than every published release,
       and TAG
-  devvm-basebuild plan --recipes FILE --out DIR [--snapshot TIME] [--force | --resign]
-      decides whether CI builds a base, re-signs the published one or does nothing, for the release
+  devvm-basebuild plan --recipes FILE --out DIR [--snapshot TIME] [--force | --resign | --withdraw KEY]
+      decides whether CI builds a base, re-signs the published one, withdraws the root KEY from it
+      (a maintainer's, which the co-signer signs only once devvm-cosign withdraw KEY asked it to)
+      or does nothing, for the release
       tags FILE names (scripts/base-ci.sh recipes' lines), at TIME (the hour before now by default);
       writes the plan and the published index into DIR, a folder that doesn't exist yet, and prints
       the workflow's outputs, plan-sha256 among them, plan.json's SHA-256
@@ -97,6 +101,11 @@ func (o *opts) run(ctx context.Context, cmd string, stdin io.Reader, stdout io.W
 	switch cmd {
 	case "key":
 		key, err := o.env(paths.Dirs{}).RootKey(o.snapshot)
+		if o.kernel != "" {
+			var b image.Bundle
+			b, err = image.NewBundle(assets.FS, o.kernel, o.arch, o.snapshot, o.busybox)
+			key = b.Key()
+		}
 		if err == nil {
 			_, err = fmt.Fprintln(stdout, key)
 		}
@@ -125,11 +134,15 @@ func (o *opts) run(ctx context.Context, cmd string, stdin io.Reader, stdout io.W
 // opts is a run's flags, and where it reports.
 type opts struct {
 	snapshot, arch, out, runtime, image, work string
-	tries                                     int
+	// key's --kernel and --busybox: a kernel bundle's package version and
+	// busybox-static's, whose bundle's key it prints in place of the root's.
+	kernel, busybox string
+	tries           int
 	// window's, plan's, compare's, index's and sign's.
 	releases, tags, waiting, recipes, planDir, builds, index string
 	planSum                                                  string // plan.json's SHA-256, as the plan job gave it
 	force, resign                                            bool
+	withdraw                                                 string // plan's --withdraw: a root's key
 	log                                                      io.Writer
 	reporter                                                 *logReporter // the run's, on log
 
@@ -167,6 +180,10 @@ func parse(cmd string, args []string) (opts, error) {
 	case "key", "build":
 		fs.StringVar(&o.snapshot, "snapshot", "", "")
 		fs.StringVar(&o.arch, "arch", runtime.GOARCH, "")
+		if cmd == "key" {
+			fs.StringVar(&o.kernel, "kernel", "", "")
+			fs.StringVar(&o.busybox, "busybox", "", "")
+		}
 		if cmd == "build" {
 			fs.StringVar(&o.out, "out", "", "")
 			fs.StringVar(&o.runtime, "runtime", "", "")
@@ -184,6 +201,7 @@ func parse(cmd string, args []string) (opts, error) {
 		fs.StringVar(&o.snapshot, "snapshot", "", "")
 		fs.BoolVar(&o.force, "force", false, "")
 		fs.BoolVar(&o.resign, "resign", false, "")
+		fs.StringVar(&o.withdraw, "withdraw", "", "")
 	case "compare", "index":
 		fs.StringVar(&o.planDir, "plan", "", "")
 		fs.StringVar(&o.planSum, "plan-sha256", "", "")
@@ -218,8 +236,10 @@ func (o opts) check(cmd string) error {
 		switch {
 		case o.recipes == "" || o.out == "":
 			return errors.New("plan needs --recipes and --out")
-		case o.force && o.resign:
-			return errors.New("plan takes --force or --resign, not both")
+		case o.force && o.resign, o.withdraw != "" && (o.force || o.resign):
+			return errors.New("plan takes one of --force, --resign and --withdraw")
+		case o.withdraw != "" && !image.IsKey(o.withdraw):
+			return fmt.Errorf("--withdraw names a root's key, 12 hex digits, not %q", o.withdraw)
 		case o.snapshot != "":
 			return checkSnapshot(o.snapshot)
 		}
@@ -246,8 +266,14 @@ func (o opts) checkBuild(cmd string) error {
 	if o.arch != "arm64" && o.arch != "amd64" {
 		return fmt.Errorf("--arch is arm64 or amd64, not %q", o.arch)
 	}
-	if err := checkSnapshot(o.snapshot); err != nil || cmd == "key" {
+	if err := checkSnapshot(o.snapshot); err != nil {
 		return err
+	}
+	if cmd == "key" {
+		if (o.kernel == "") != (o.busybox == "") {
+			return errors.New("key takes --kernel and --busybox together, or neither")
+		}
+		return nil
 	}
 	switch {
 	case o.out == "":

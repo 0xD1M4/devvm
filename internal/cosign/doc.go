@@ -28,15 +28,23 @@
 //   - release.go: a release CI handed over: its checks, rebuild,
 //     signature, release, publish and the tap (finish), and a published
 //     release's checks;
-//   - base.go: a base CI handed over, and its re-signing without a
-//     rebuild;
+//   - base.go: a base CI handed over, its checks against the co-signer's
+//     own builds (checkEntries), its signing with or without a build, a
+//     withdrawal, and its publishing to the base repository;
+//     baserepo.go, that repository watched and pruned, the state's lock
+//     let go while a base builds (unlocked), and devvm-cosign withdraw and
+//     release-now;
+//   - vm.go: a base's build (BaseBuild), its tag checked and its
+//     devvm-basebuild built as a release is, in a throwaway KVM VM
+//     (VMConfig.runWith) whose QEMU runs in bwrap's sandbox
+//     (VMConfig.sandbox); space_linux.go, the room its disks need;
 //   - files.go: CI's artifact staged and checked, uploads that are safe
 //     to retry, a release's exact check, the rebuild's comparison and its
 //     report; artifact.go, the artifact's download and its unzip;
 //   - formula.go: the tap's formulas and a release's notes, from the tag;
 //   - manifest.go: SHA256SUMS, base-index.json and versions;
-//   - build.go: the rebuild (ReleaseBuild, with release.sh --tag; BaseBuilder,
-//     for phase 5);
+//   - build.go: the rebuild (ReleaseBuild, with release.sh --tag), the
+//     tag's checks (fetchTag), and the BaseBuilder seam;
 //   - sshsig.go: git's SSH tag signatures, checked against the pinned
 //     signers;
 //   - state.go: state.json, written whole, never backwards;

@@ -206,13 +206,13 @@ func devvmLayers() []layer {
 			to: []string{"..."},
 		},
 		{
-			name: "internal/state imports only internal/msg, internal/paths, internal/platform and internal/vmname",
-			from: []string{"internal/state"}, exceptTo: []string{"internal/msg", "internal/paths", "internal/platform", "internal/vmname"},
+			name: "internal/state imports only internal/baseindex, internal/msg, internal/paths, internal/platform and internal/vmname",
+			from: []string{"internal/state"}, exceptTo: []string{"internal/baseindex", "internal/msg", "internal/paths", "internal/platform", "internal/vmname"},
 			to: []string{"..."},
 		},
 		{
-			name: "internal/image imports only assets, internal/agents, internal/msg, internal/paths and internal/shell",
-			from: []string{"internal/image"}, exceptTo: []string{"assets", "internal/agents", "internal/msg", "internal/paths", "internal/shell"},
+			name: "internal/image imports only assets, internal/agents, internal/baseindex, internal/msg, internal/paths and internal/shell",
+			from: []string{"internal/image"}, exceptTo: []string{"assets", "internal/agents", "internal/baseindex", "internal/msg", "internal/paths", "internal/shell"},
 			to: []string{"..."},
 		},
 		{
@@ -351,6 +351,7 @@ func devvmExecSites() map[string]string {
 	return map[string]string{
 		"internal/hostgit/hostgit.go":            "the host git runner: git without the repo's fsmonitor, hooks or filters",
 		"internal/cosign/build.go":               "devvm-cosign's git and release.sh, its own program's, logged to the journal and the build's log",
+		"internal/cosign/vm.go":                  "devvm-cosign's base builds, its own program's: the tag's devvm-basebuild key, skopeo, passt and QEMU, logged to the journal",
 		"internal/cosign/notify.go":              "devvm-cosign's notify command, the maintainer's own, with a fixed environment, logged to the journal",
 		"internal/basebuild/container.go":        "devvm-basebuild's docker or podman, its own program's, the build's container, logged to its stderr",
 		"internal/basebuild/plan.go":             "CI's plan: each release's own devvm-basebuild, whose root's key is read, its errors in the plan's",
@@ -610,6 +611,9 @@ func devvmLiterals() map[string]literalOwner {
 	literals := map[string]literalOwner{
 		`'\''`:         {"internal/shell", "shell.Quote"},
 		`[0-9a-f]{14}`: {"internal/vmname", "vmname.IsVM"},
+		// A key's shape, an image's, a root's or a bundle's, which every
+		// package judges with baseindex.IsKey (image.IsKey for devvm's).
+		`^[0-9a-f]{12}$`: {"internal/baseindex", "baseindex.IsKey"},
 		// The published base's index: its file's name and its schema's
 		// roots, so no second reader can take one index two ways.
 		"base-index.json": {"internal/baseindex", "baseindex.Name and baseindex.Parse"},

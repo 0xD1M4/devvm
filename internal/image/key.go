@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/devvmhq/devvm/internal/baseindex"
 )
 
 // Base is the image every other one is built on.
@@ -251,8 +253,8 @@ const keyLen = 12
 // sum is sha12: the first keyLen hex digits of the SHA-256.
 func (k keyHash) sum() string { return hex.EncodeToString(k.h.Sum(nil))[:keyLen] }
 
-var keyPattern = regexp.MustCompile(`^[0-9a-f]{` + strconv.Itoa(keyLen) + `}$`)
-
 // IsKey reports whether s is shaped like an image's key, as Key makes it:
-// 12 lowercase hex digits.
-func IsKey(s string) bool { return keyPattern.MatchString(s) }
+// keyLen lowercase hex digits. The published base's index holds the same
+// keys, roots' and bundles', and baseindex, which the co-signer imports
+// and which can import nothing of devvm's, judges them for both.
+func IsKey(s string) bool { return baseindex.IsKey(s) }

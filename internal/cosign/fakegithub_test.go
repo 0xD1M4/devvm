@@ -26,6 +26,7 @@ const (
 	fakeOwner = "devvmhq"
 	fakeRepo  = fakeOwner + "/devvm"
 	fakeTap   = fakeOwner + "/homebrew-tap"
+	fakeBase  = fakeOwner + "/base"
 	appID     = "12345"
 	install   = 678
 )
@@ -38,6 +39,8 @@ type fakeAsset struct {
 
 // A fakeRelease is a release on the fake GitHub.
 type fakeRelease struct {
+	// Repo is the repository it's in: fakeRepo, or fakeBase for a base's.
+	Repo       string
 	ID         int64
 	Tag        string
 	Target     string
@@ -103,6 +106,21 @@ type fakeGitHub struct {
 	// fail, when set, answers a call with its status instead, when it
 	// returns one.
 	fail func(r *http.Request) int
+	// clock is when a run it adds was made (its created_at); a fixed time
+	// when nil.
+	clock func() time.Time
+	// immutable, when set, refuses to delete a published release, as
+	// GitHub might for an immutable one.
+	immutable bool
+}
+
+// repoOf is the repository a release of tag goes in: a base's,
+// base-<serial>, in fakeBase, any other in fakeRepo.
+func repoOf(tag string) string {
+	if strings.HasPrefix(tag, "base-") {
+		return fakeBase
+	}
+	return fakeRepo
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -123,17 +141,21 @@ func (f *fakeGitHub) client() Client {
 	h := NewHTTP(true)
 	return Client{
 		API: f.api.URL, Uploads: f.api.URL + "/uploads", HTTP: h,
-		Tokens: &AppToken{API: f.api.URL, HTTP: h, AppID: appID, Installation: install, Key: f.appKey, Repos: []string{"devvm", "homebrew-tap"}},
+		Tokens: &AppToken{API: f.api.URL, HTTP: h, AppID: appID, Installation: install, Key: f.appKey, Repos: fakeRepos()},
 	}
 }
 
+// fakeRepos are the repositories the app's token is for, by name.
+func fakeRepos() []string { return []string{"devvm", "homebrew-tap", "base"} }
+
 func (f *fakeGitHub) id() int64 { f.nextID++; return f.nextID }
 
-// addRelease adds a release with files, as a draft or published.
+// addRelease adds a release with files, as a draft or published, in
+// the repository its tag goes in (repoOf).
 func (f *fakeGitHub) addRelease(tag string, draft bool, files map[string][]byte) *fakeRelease {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	r := &fakeRelease{ID: f.id(), Tag: tag, Draft: draft}
+	r := &fakeRelease{Repo: repoOf(tag), ID: f.id(), Tag: tag, Draft: draft}
 	for _, name := range sortedKeys(files) {
 		r.Assets = append(r.Assets, f.asset(name, files[name]))
 	}
@@ -170,6 +192,10 @@ func (f *fakeGitHub) addRunZip(workflow, branch, commit, event, name string, zip
 	r := &fakeRun{workflow: workflow}
 	r.ID, r.Path, r.HeadBranch, r.HeadSHA, r.Event = f.id(), ".github/workflows/"+workflow, branch, commit, event
 	r.Status, r.Conclusion, r.HeadRepository.FullName = "completed", "success", fakeRepo
+	r.CreatedAt = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	if f.clock != nil {
+		r.CreatedAt = f.clock()
+	}
 	sum := sha256.Sum256(zipped)
 	r.artifacts = []*fakeArtifact{{Artifact: Artifact{ID: f.id(), Name: name, Size: int64(len(zipped)), Digest: "sha256:" + hexOf(sum[:])}, data: zipped}}
 	f.runs = append(f.runs, r)
@@ -286,19 +312,23 @@ func (f *fakeGitHub) serveAPI(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := r.URL.Path
+	repo := fakeRepo
+	if strings.HasPrefix(p, "/repos/"+fakeBase+"/") || strings.HasPrefix(p, "/uploads/repos/"+fakeBase+"/") {
+		repo = fakeBase
+	}
 	switch {
 	case strings.HasPrefix(p, "/repos/"+fakeTap+"/contents/"):
 		f.contents(w, r, strings.TrimPrefix(p, "/repos/"+fakeTap+"/contents/"))
-	case strings.HasPrefix(p, "/uploads/repos/"+fakeRepo+"/releases/"):
-		f.upload(w, r, strings.TrimSuffix(strings.TrimPrefix(p, "/uploads/repos/"+fakeRepo+"/releases/"), "/assets"))
-	case p == "/repos/"+fakeRepo+"/releases" && r.Method == http.MethodPost:
-		f.create(w, r)
-	case p == "/repos/"+fakeRepo+"/releases":
-		f.list(w, r)
-	case p == "/repos/"+fakeRepo+"/releases/latest":
-		f.latest(w)
-	case strings.HasPrefix(p, "/repos/"+fakeRepo+"/releases/tags/"):
-		f.byTag(w, strings.TrimPrefix(p, "/repos/"+fakeRepo+"/releases/tags/"))
+	case strings.HasPrefix(p, "/uploads/repos/"+repo+"/releases/"):
+		f.upload(w, r, repo, strings.TrimSuffix(strings.TrimPrefix(p, "/uploads/repos/"+repo+"/releases/"), "/assets"))
+	case p == "/repos/"+repo+"/releases" && r.Method == http.MethodPost:
+		f.create(w, r, repo)
+	case p == "/repos/"+repo+"/releases":
+		f.list(w, r, repo)
+	case p == "/repos/"+repo+"/releases/latest":
+		f.latest(w, repo)
+	case strings.HasPrefix(p, "/repos/"+repo+"/releases/tags/"):
+		f.byTag(w, repo, strings.TrimPrefix(p, "/repos/"+repo+"/releases/tags/"))
 	case strings.HasPrefix(p, "/repos/"+fakeRepo+"/git/ref/tags/"):
 		tag := strings.TrimPrefix(p, "/repos/"+fakeRepo+"/git/ref/tags/")
 		obj, moved := f.movedTags[tag]
@@ -312,10 +342,10 @@ func (f *fakeGitHub) serveAPI(w http.ResponseWriter, r *http.Request) {
 		f.write(w, http.StatusOK, map[string]any{"ref": "refs/tags/" + tag, "object": map[string]string{"sha": obj, "type": "tag"}})
 	case strings.HasPrefix(p, "/repos/"+fakeRepo+"/actions/"):
 		f.actions(w, r, strings.TrimPrefix(p, "/repos/"+fakeRepo+"/actions/"))
-	case strings.HasPrefix(p, "/repos/"+fakeRepo+"/releases/assets/"):
-		f.assetCall(w, r, strings.TrimPrefix(p, "/repos/"+fakeRepo+"/releases/assets/"))
-	case strings.HasPrefix(p, "/repos/"+fakeRepo+"/releases/"):
-		f.releaseCall(w, r, strings.TrimPrefix(p, "/repos/"+fakeRepo+"/releases/"))
+	case strings.HasPrefix(p, "/repos/"+repo+"/releases/assets/"):
+		f.assetCall(w, r, repo, strings.TrimPrefix(p, "/repos/"+repo+"/releases/assets/"))
+	case strings.HasPrefix(p, "/repos/"+repo+"/releases/"):
+		f.releaseCall(w, r, repo, strings.TrimPrefix(p, "/repos/"+repo+"/releases/"))
 	default:
 		f.write(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 	}
@@ -352,7 +382,7 @@ func (f *fakeGitHub) token(w http.ResponseWriter, r *http.Request) {
 		Permissions  map[string]string
 	}
 	data, _ := io.ReadAll(r.Body)
-	if json.Unmarshal(data, &body) != nil || !slices.Equal(body.Repositories, []string{"devvm", "homebrew-tap"}) ||
+	if json.Unmarshal(data, &body) != nil || !slices.Equal(body.Repositories, fakeRepos()) ||
 		body.Permissions["contents"] != "write" || body.Permissions["actions"] != "read" || len(body.Permissions) != 2 {
 		f.write(w, http.StatusUnprocessableEntity, map[string]string{"message": "the token's scope: " + string(data)})
 		return
@@ -364,7 +394,7 @@ func (f *fakeGitHub) token(w http.ResponseWriter, r *http.Request) {
 	f.write(w, http.StatusCreated, map[string]any{"token": "tok-" + strconv.Itoa(n), "expires_at": time.Unix(claims.Iat+60, 0).Add(time.Hour).UTC()})
 }
 
-func (f *fakeGitHub) list(w http.ResponseWriter, r *http.Request) {
+func (f *fakeGitHub) list(w http.ResponseWriter, r *http.Request, repo string) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
 	if page < 1 || per != perPage {
@@ -373,14 +403,16 @@ func (f *fakeGitHub) list(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []Release{}
 	for i := len(f.releases) - 1; i >= 0; i-- { // newest first, as GitHub lists them
-		out = append(out, f.releases[i].json())
+		if f.releases[i].Repo == repo {
+			out = append(out, f.releases[i].json())
+		}
 	}
 	lo, hi := min((page-1)*per, len(out)), min(page*per, len(out))
 	f.write(w, http.StatusOK, out[lo:hi])
 }
 
 // create makes a draft release, as GitHub's POST /releases does.
-func (f *fakeGitHub) create(w http.ResponseWriter, r *http.Request) {
+func (f *fakeGitHub) create(w http.ResponseWriter, r *http.Request, repo string) {
 	var body struct {
 		Tag        string `json:"tag_name"`
 		Target     string `json:"target_commitish"`
@@ -393,16 +425,16 @@ func (f *fakeGitHub) create(w http.ResponseWriter, r *http.Request) {
 		f.write(w, http.StatusUnprocessableEntity, map[string]string{"message": "the fake makes drafts only: " + string(data)})
 		return
 	}
-	rel := &fakeRelease{ID: f.id(), Tag: body.Tag, Target: body.Target, Name: body.Name, Body: body.Body, Draft: true, Prerelease: body.Prerelease}
+	rel := &fakeRelease{Repo: repo, ID: f.id(), Tag: body.Tag, Target: body.Target, Name: body.Name, Body: body.Body, Draft: true, Prerelease: body.Prerelease}
 	f.releases = append(f.releases, rel)
 	f.write(w, http.StatusCreated, rel.json())
 }
 
 // latest is GitHub's latest release: the newest published one that
 // wasn't published with make_latest false.
-func (f *fakeGitHub) latest(w http.ResponseWriter) {
+func (f *fakeGitHub) latest(w http.ResponseWriter, repo string) {
 	for i := len(f.releases) - 1; i >= 0; i-- {
-		if r := f.releases[i]; !r.Draft && !r.Prerelease && r.Latest != "false" {
+		if r := f.releases[i]; r.Repo == repo && !r.Draft && !r.Prerelease && r.Latest != "false" {
 			f.write(w, http.StatusOK, r.json())
 			return
 		}
@@ -412,9 +444,9 @@ func (f *fakeGitHub) latest(w http.ResponseWriter) {
 
 // byTag is a published release by its tag, as GitHub's
 // /releases/tags/<tag>, which never shows a draft.
-func (f *fakeGitHub) byTag(w http.ResponseWriter, tag string) {
+func (f *fakeGitHub) byTag(w http.ResponseWriter, repo, tag string) {
 	for _, r := range f.releases {
-		if r.Tag == tag && !r.Draft {
+		if r.Repo == repo && r.Tag == tag && !r.Draft {
 			f.write(w, http.StatusOK, r.json())
 			return
 		}
@@ -462,17 +494,17 @@ func (f *fakeGitHub) actions(w http.ResponseWriter, r *http.Request, p string) {
 	}
 }
 
-func (f *fakeGitHub) byID(id string) *fakeRelease {
+func (f *fakeGitHub) byID(repo, id string) *fakeRelease {
 	for _, r := range f.releases {
-		if strconv.FormatInt(r.ID, 10) == id {
+		if r.Repo == repo && strconv.FormatInt(r.ID, 10) == id {
 			return r
 		}
 	}
 	return nil
 }
 
-func (f *fakeGitHub) releaseCall(w http.ResponseWriter, r *http.Request, id string) {
-	rel := f.byID(id)
+func (f *fakeGitHub) releaseCall(w http.ResponseWriter, r *http.Request, repo, id string) {
+	rel := f.byID(repo, id)
 	if rel == nil {
 		f.write(w, http.StatusNotFound, nil)
 		return
@@ -480,6 +512,13 @@ func (f *fakeGitHub) releaseCall(w http.ResponseWriter, r *http.Request, id stri
 	switch r.Method {
 	case http.MethodGet:
 		f.write(w, http.StatusOK, rel.json())
+	case http.MethodDelete:
+		if f.immutable && !rel.Draft {
+			f.write(w, http.StatusUnprocessableEntity, map[string]string{"message": "an immutable release can't be deleted"})
+			return
+		}
+		f.releases = slices.DeleteFunc(f.releases, func(x *fakeRelease) bool { return x == rel })
+		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPatch:
 		var body struct {
 			Draft      *bool  `json:"draft"`
@@ -505,10 +544,10 @@ func (f *fakeGitHub) releaseCall(w http.ResponseWriter, r *http.Request, id stri
 	}
 }
 
-func (f *fakeGitHub) assetCall(w http.ResponseWriter, r *http.Request, id string) {
+func (f *fakeGitHub) assetCall(w http.ResponseWriter, r *http.Request, repo, id string) {
 	for _, rel := range f.releases {
 		for i, a := range rel.Assets {
-			if strconv.FormatInt(a.ID, 10) != id {
+			if rel.Repo != repo || strconv.FormatInt(a.ID, 10) != id {
 				continue
 			}
 			switch {
@@ -526,8 +565,8 @@ func (f *fakeGitHub) assetCall(w http.ResponseWriter, r *http.Request, id string
 	f.write(w, http.StatusNotFound, nil)
 }
 
-func (f *fakeGitHub) upload(w http.ResponseWriter, r *http.Request, id string) {
-	rel := f.byID(id)
+func (f *fakeGitHub) upload(w http.ResponseWriter, r *http.Request, repo, id string) {
+	rel := f.byID(repo, id)
 	name := r.URL.Query().Get("name")
 	if rel == nil || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/octet-stream" || name == "" {
 		f.write(w, http.StatusBadRequest, nil)

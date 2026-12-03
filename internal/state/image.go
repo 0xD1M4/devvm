@@ -9,12 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/paths"
 )
 
@@ -114,10 +114,6 @@ func ParseImageLayout(s string) (ImageLayout, error) {
 	return "", fmt.Errorf("unknown layout %q: legacy or slim", s)
 }
 
-// imageKey is an image key's shape, as image.IsKey has it: state can't
-// import image.
-var imageKey = regexp.MustCompile(`^[0-9a-f]{12}$`)
-
 // ReadImage reads the record of the image with this key. A missing record
 // is an error that matches fs.ErrNotExist.
 func ReadImage(d paths.Dirs, key string) (Image, error) {
@@ -181,7 +177,7 @@ func imageKeys(d paths.Dirs) ([]string, error) {
 	}
 	var keys []string
 	for _, e := range entries {
-		if e.IsDir() && imageKey.MatchString(e.Name()) {
+		if e.IsDir() && baseindex.IsKey(e.Name()) {
 			keys = append(keys, e.Name())
 		}
 	}

@@ -189,6 +189,14 @@ func planIndex(at, key, v string) *baseindex.Index {
 	return i
 }
 
+// twoRoots is planIndex at the snapshot at, with a second root,
+// ba9876543210, on each architecture, which boots the same kernels.
+func twoRoots(at string) *baseindex.Index {
+	i := planIndex(at, "0123456789ab", "7.0.0-44.44")
+	i.Roots = append(i.Roots, planIndex(at, "ba9876543210", "7.0.0-44.44").Roots...)
+	return i
+}
+
 // The decision, in decision's order: --resign's re-sign; nothing with no
 // recipe; --force's build, or one when nothing's published; a build when
 // the published snapshot is 50 days old; a build that's due (a recipe
@@ -248,6 +256,7 @@ func TestDecide(t *testing.T) {
 		{"asked to re-sign", in(func(p *planIn) { p.resign = true }), decideResign, "asked"},
 		{"asked to build", in(func(p *planIn) { p.force = true }), decideBuild, "asked"},
 		{"asked to build, none published", in(func(p *planIn) { p.force, p.published = true, nil }), decideBuild, "asked"},
+		{"asked to withdraw", in(func(p *planIn) { p.published, p.withdraw = twoRoots(published), "0123456789ab" }), decideWithdraw, "withdraw the root 0123456789ab"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, why, err := decide(c.in)
@@ -264,6 +273,9 @@ func TestDecide(t *testing.T) {
 		"an older snapshot":           in(func(p *planIn) { p.force, p.snapshot = true, published }),
 		"an older snapshot, a kernel": in(func(p *planIn) { p.snapshot, p.kernels["amd64"] = published, "7.0.0-45.45" }),
 		"no keys":                     in(func(p *planIn) { p.recipes = []recipe{{Tag: "v0.2.1"}} }),
+		"nothing to withdraw from":    in(func(p *planIn) { p.withdraw, p.published = "0123456789ab", nil }),
+		"no such root":                in(func(p *planIn) { p.published, p.withdraw = twoRoots(published), "ffffffffffff" }),
+		"the only root":               in(func(p *planIn) { p.withdraw = "0123456789ab" }),
 	} {
 		if got, why, err := decide(p); err == nil {
 			t.Errorf("%s: %s (%s)", name, got, why)

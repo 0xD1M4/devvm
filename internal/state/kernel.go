@@ -1,9 +1,9 @@
 package state
 
 import (
-	"regexp"
 	"time"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/paths"
 )
 
@@ -22,9 +22,6 @@ type KernelPin struct {
 	// devvm gc keeps it for a while after Made.
 	Replaced string `json:"replaced,omitempty"`
 }
-
-// bundleKey is a kernel bundle's key's shape (image.Bundle's Key).
-var bundleKey = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // ReadKernelPin reads the current kernel bundle. None made current is an
 // error that matches fs.ErrNotExist, and a file whose bundle isn't a key
@@ -49,8 +46,10 @@ func WriteKernelPin(d paths.Dirs, p KernelPin) error {
 }
 
 // valid reports whether p's fields have their shapes: a key, which names
-// a folder, and a snapshot's time, or none.
+// a folder, and a snapshot's time, or none. A key's shape is the one
+// baseindex judges for every key of devvm's (image.IsKey's): state can't
+// import image.
 func (p KernelPin) valid() bool {
-	return bundleKey.MatchString(p.Current) && (p.Snapshot == "" || snapshotTime.MatchString(p.Snapshot)) &&
-		(p.Replaced == "" || bundleKey.MatchString(p.Replaced))
+	return baseindex.IsKey(p.Current) && (p.Snapshot == "" || snapshotTime.MatchString(p.Snapshot)) &&
+		(p.Replaced == "" || baseindex.IsKey(p.Replaced))
 }

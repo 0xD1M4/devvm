@@ -42,9 +42,17 @@ type Cosigner struct {
 	Log io.Writer
 	// Now is the clock; time.Now by default.
 	Now func() time.Time
+	// Lock takes the state folder's lock (Lock), failing at once when
+	// another run holds it, or waiting for it when wait; BaseLock takes
+	// the base build's own lock, failing at once. nil takes none, as in
+	// the tests.
+	Lock     func(wait bool) (func(), error)
+	BaseLock func() (func(), error)
 
-	// built is whether this run built already (oneBuild).
-	built bool
+	// built is whether this run built already (oneBuild), and unlock lets
+	// the state's lock go while it's held.
+	built  bool
+	unlock func()
 }
 
 // errWaiting is a release that isn't ready to publish yet, such as one
@@ -69,7 +77,30 @@ func (c *Cosigner) logf(format string, args ...any) {
 // first, then CI's newest base. One that fails is logged and the rest
 // still run. Run returns every failure, and every alert and refusal that
 // a maintainer hasn't cleared, on every run until they do.
-func (c *Cosigner) Run(ctx context.Context) error {
+func (c *Cosigner) Run(ctx context.Context) error { return c.run(ctx, true) }
+
+// Releases is a run that leaves bases alone, so a release needn't wait
+// for a base's build that holds the timer's run for hours: the build lets
+// the state's lock go while it builds (unlocked).
+func (c *Cosigner) Releases(ctx context.Context) error { return c.run(ctx, false) }
+
+// run is Run, which looks at CI's newest base too when bases. It waits
+// for the state's lock: the two timers' runs, devvm-cosign@run and
+// @releases, can start while the other holds it for a release's build.
+func (c *Cosigner) run(ctx context.Context, bases bool) error {
+	if c.Lock != nil {
+		unlock, err := c.Lock(true)
+		if err != nil {
+			return err
+		}
+		c.unlock = unlock
+		defer func() {
+			if c.unlock != nil {
+				c.unlock()
+				c.unlock = nil
+			}
+		}()
+	}
 	c.built = false
 	s, err := c.State.Load()
 	if err != nil {
@@ -79,7 +110,13 @@ func (c *Cosigner) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listing %s's releases: %w", c.Repo, err)
 	}
-	if err := c.checkBehind(ctx, s, rs); err != nil {
+	var bs []Release
+	if c.Base != nil {
+		if bs, err = c.GitHub.Releases(ctx, c.Base.Repo, settledBase(s)); err != nil {
+			return fmt.Errorf("listing %s's releases: %w", c.Base.Repo, err)
+		}
+	}
+	if err := c.checkBehind(ctx, s, rs, bs); err != nil {
 		return err
 	}
 	for _, dir := range []string{c.Work, filepath.Join(c.Dir, "stage"), filepath.Join(c.Dir, "src")} {
@@ -123,17 +160,51 @@ func (c *Cosigner) Run(ctx context.Context) error {
 	for _, cd := range cands {
 		note(cd.tag, c.release(ctx, &s, cd, rs))
 	}
-	if c.Base == nil {
+	switch {
+	case c.Base == nil:
 		c.logf("no base keys in the config, so bases are left alone")
-	} else {
-		for _, r := range sorted(rs, false) {
-			if !r.Draft {
-				note(r.TagName, c.publishedBase(ctx, &s, r))
-			}
-		}
-		note("CI's base", c.base(ctx, &s, rs))
+	case !bases:
+		c.logf("bases are left to devvm-cosign run")
+	default:
+		baser{c}.run(ctx, &s, bs, note)
 	}
 	return errors.Join(append(errs, held(s)...)...)
+}
+
+// run looks at the base repository, then signs and publishes CI's
+// newest base, then prunes, holding the base build's lock: a base build
+// lets the state's lock go while it builds, and another run leaves bases
+// to it. note records each failure, by what it was of.
+func (c baser) run(ctx context.Context, s *State, bs []Release, note func(string, error)) {
+	if c.BaseLock != nil {
+		unlock, err := c.BaseLock()
+		if err != nil {
+			c.logf("bases are left to another run, which holds the base build's lock: %v", err)
+			return
+		}
+		defer unlock()
+	}
+	// A run that was killed mid-build leaves its VMs' disks, up to
+	// disk_gib each, in vm-work: emptied here, under the base build's lock.
+	for _, dir := range []string{filepath.Join(c.Dir, baseStage), filepath.Join(c.Dir, baseSrc), filepath.Join(c.Dir, vmWork)} {
+		if err := emptyDir(dir); err != nil {
+			note("bases", err)
+			return
+		}
+	}
+	for _, r := range sorted(bs, false) {
+		if !r.Draft {
+			note(r.TagName, c.publishedBase(ctx, s, r))
+		}
+	}
+	note(c.Base.Repo, c.watchBases(ctx, s, bs))
+	err := c.base(ctx, s, bs)
+	note("CI's base", err)
+	if errors.Is(err, errLockLost) {
+		return
+	}
+	note(c.Base.Repo, c.staleBase(s))
+	note("pruning "+c.Base.Repo, c.prune(ctx, s, bs))
 }
 
 // foreign raises an alert for each published release past the
@@ -325,7 +396,7 @@ func sorted(rs []Release, releases bool) []Release {
 // co-signer's own key counts, so a file of that name that anyone uploaded
 // stops nothing, and a base counts however long ago it expired. GitHub
 // can only make this refuse, never let a run sign more.
-func (c *Cosigner) checkBehind(ctx context.Context, s State, rs []Release) error {
+func (c *Cosigner) checkBehind(ctx context.Context, s State, rs, bs []Release) error {
 	last, err := parseVersion(s.Release.Last)
 	if err != nil {
 		return err
@@ -333,23 +404,26 @@ func (c *Cosigner) checkBehind(ctx context.Context, s State, rs []Release) error
 	// ours is whether r has the co-signer's signature of its manifest
 	// name, checked with ks's cosign key and the trusted comment that
 	// subject gives the manifest's bytes.
-	ours := func(r Release, ks minisign.Keys, name string, subject func([]byte) string) bool {
+	ours := func(repo string, r Release, ks minisign.Keys, name string, subject func([]byte) string) bool {
 		if _, ok := r.asset(minisign.SigName(name, minisign.Cosign)); !ok {
 			return false
 		}
-		data, _, err := c.download(ctx, r, name, maxManifest)
+		data, _, err := c.in(repo).download(ctx, r, name, maxManifest)
 		if err != nil {
 			return false
 		}
-		sig, _, err := c.download(ctx, r, minisign.SigName(name, minisign.Cosign), maxSig)
+		sig, _, err := c.in(repo).download(ctx, r, minisign.SigName(name, minisign.Cosign), maxSig)
 		return err == nil && ks.CheckRole(minisign.Cosign, data, sig, subject(data)) == nil
 	}
 	for _, r := range rs {
-		v, n, kind := tagKind(r.TagName)
-		if kind == minisign.Release && v.compare(last) > 0 && ours(r, c.Release.Keys, sumsName, func([]byte) string { return v.raw }) {
+		v, _, kind := tagKind(r.TagName)
+		if kind == minisign.Release && v.compare(last) > 0 && ours(c.Repo, r, c.Release.Keys, sumsName, func([]byte) string { return v.raw }) {
 			return fmt.Errorf("state.json is behind GitHub: %s has the co-signer's signature, but the state's last release is %s; restore state.json from its backup", r.TagName, s.Release.Last)
 		}
-		if kind == minisign.Base && n > s.Base.Last && c.Base != nil && ours(r, c.Base.Keys, indexName, indexSubject) {
+	}
+	for _, r := range bs {
+		_, n, kind := tagKind(r.TagName)
+		if kind == minisign.Base && n > s.Base.Last && ours(c.Base.Repo, r, c.Base.Keys, indexName, indexSubject) {
 			return fmt.Errorf("state.json is behind GitHub: %s has the co-signer's signature, but the state's last base is %d; restore state.json from its backup", r.TagName, s.Base.Last)
 		}
 	}
@@ -366,30 +440,24 @@ func (c *Cosigner) Init(ctx context.Context) error {
 		}
 		return err
 	}
-	// The list is read until a page of published releases after the newest
-	// published release and base, or its end.
-	var release, base bool
+	// Each list is read until a page of published releases after the
+	// newest published release, or base, or its end.
+	var release bool
 	rs, err := c.GitHub.Releases(ctx, c.Repo, func(r Release) bool {
 		_, _, kind := tagKind(r.TagName)
 		release = release || !r.Draft && kind == minisign.Release
-		base = base || !r.Draft && kind == minisign.Base
-		return !r.Draft && release && (base || c.Base == nil)
+		return !r.Draft && release
 	})
 	if err != nil {
 		return fmt.Errorf("listing %s's releases: %w", c.Repo, err)
 	}
-	last, serial := "0.0.0", uint64(0)
+	last := "0.0.0"
 	for _, r := range sorted(rs, true) {
 		if !r.Draft {
 			last = strings.TrimPrefix(r.TagName, "v")
 		}
 	}
-	for _, r := range sorted(rs, false) {
-		if !r.Draft {
-			serial, _ = baseindex.ParseTag(r.TagName)
-		}
-	}
-	s := newState(last, serial)
+	s := newState(last, 0)
 	for _, r := range rs {
 		s.Watermark = max(s.Watermark, r.ID)
 		if r.Draft {
@@ -403,10 +471,15 @@ func (c *Cosigner) Init(ctx context.Context) error {
 	if found {
 		s.InitLatest, s.Watermark = latest.ID, max(s.Watermark, latest.ID)
 	}
+	if c.Base != nil {
+		if err := (baser{c}).initBases(ctx, &s); err != nil {
+			return err
+		}
+	}
 	if err := c.State.Save(s); err != nil {
 		return err
 	}
-	c.logf("wrote %s: it signs releases newer than %s and bases after %d, and alerts on any release published after GitHub's release %d but its own", c.State.Path, last, serial, s.Watermark)
+	c.logf("wrote %s: it signs releases newer than %s and bases after %d, and alerts on any release published after GitHub's release %d but its own", c.State.Path, last, s.Base.Last, s.Watermark)
 	return nil
 }
 

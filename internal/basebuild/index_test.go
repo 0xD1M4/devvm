@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -253,6 +255,36 @@ func TestIndexResign(t *testing.T) {
 	}
 	if _, err := writeIndex(planFile{Decision: decideResign}, nil, "", filepath.Join(t.TempDir(), "o"), planNow()); err == nil {
 		t.Error("re-signed nothing")
+	}
+}
+
+// A withdrawal's index is the published one without the root it names,
+// on either architecture, and without the kernels only that root booted,
+// with a new serial and expiry; every other entry is as it was.
+func TestIndexWithdraw(t *testing.T) {
+	pub := twoRoots("20261209T110000Z")
+	other := planIndex("20261209T110000Z", "ba9876543210", "7.0.0-44.44")
+	for n := range other.Kernels {
+		other.Kernels[n].Key = fmt.Sprintf("%011d%d", 1, n)
+		other.Roots[n].Kernel = other.Kernels[n].Key
+		other.Kernels[n].Files = nil
+		for _, role := range []string{baseindex.RoleKernel, baseindex.RoleModulesFull} {
+			f := pub.Kernels[0].Files[0]
+			f.Role, f.Name = role, baseindex.FileName(role, other.Kernels[n].Key, other.Kernels[n].Arch)
+			other.Kernels[n].Files = append(other.Kernels[n].Files, f)
+		}
+	}
+	pub.Roots = append(pub.Roots[:2], other.Roots...)
+	pub.Kernels = append(pub.Kernels, other.Kernels...)
+	i, err := writeIndex(planFile{Decision: decideWithdraw, Snapshot: pub.Snapshot, Withdraw: "ba9876543210"}, pub, "", filepath.Join(t.TempDir(), "out"), planNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(i.Roots) != 2 || len(i.Kernels) != 2 || i.Roots[0].Key != "0123456789ab" || i.Serial <= pub.Serial || i.Snapshot != pub.Snapshot {
+		t.Errorf("withdrawn: %+v", i)
+	}
+	if !reflect.DeepEqual(i.Roots, pub.Roots[:2]) || !reflect.DeepEqual(i.Kernels, pub.Kernels[:2]) {
+		t.Errorf("the entries kept changed: %+v", i)
 	}
 }
 

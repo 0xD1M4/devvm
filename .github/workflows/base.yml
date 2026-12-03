@@ -30,6 +30,10 @@ on:
         description: "Re-sign the published index, building nothing"
         type: boolean
         default: false
+      withdraw:
+        description: "A root's key to take out of the published index, building nothing (devvm-cosign withdraw KEY first)"
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -114,10 +118,13 @@ jobs:
         env:
           FORCE: ${{ inputs.force && '--force' || '' }}
           RESIGN: ${{ inputs.resign && '--resign' || '' }}
+          WITHDRAW: ${{ inputs.withdraw }}
         run: |
           set -euo pipefail
+          withdraw=()
+          [[ -z $WITHDRAW ]] || withdraw=(--withdraw "$WITHDRAW")
           # shellcheck disable=SC2086 # each flag is one word, or none
-          out=$("$RUNNER_TEMP/devvm-basebuild" plan --recipes "$RUNNER_TEMP/recipes.txt" --out "$RUNNER_TEMP/plan" $FORCE $RESIGN)
+          out=$("$RUNNER_TEMP/devvm-basebuild" plan --recipes "$RUNNER_TEMP/recipes.txt" --out "$RUNNER_TEMP/plan" $FORCE $RESIGN ${withdraw[@]+"${withdraw[@]}"})
           printf '%s\n' "$out" | tee -a "$GITHUB_OUTPUT"
           printf '## Base: %s\n\n%s\n' "$(sed -n 's/^decision=//p' <<<"$out")" "$(sed -n 's/^why=//p' <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -218,7 +225,7 @@ jobs:
     name: Sign
     needs: [plan, compare]
     if: >-
-      !cancelled() && (needs.plan.outputs.decision == 'resign' ||
+      !cancelled() && (needs.plan.outputs.decision == 'resign' || needs.plan.outputs.decision == 'withdraw' ||
       needs.plan.outputs.decision == 'build' && needs.compare.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -67,6 +67,16 @@ func TestLimited(t *testing.T) {
 const stubRelease = `#!/bin/bash
 set -eu
 [[ ! -e "$(dirname "$0")/FAIL" ]] || { echo "the stub's build failed"; exit 3; }
+if [[ $1 == --basebuild ]]; then
+  # A devvm-basebuild whose key prints the test base's keys, or with
+  # BADKEY beside this script, another bundle's.
+  bundle=9f8e7d6c5b4a
+  [[ ! -e "$(dirname "$0")/BADKEY" ]] || bundle=000000000bad
+  mkdir "$3"
+  printf '#!/bin/sh\ncase " $* " in *" --kernel "*) echo %s ;; *) echo 1a2b3c4d5e6f ;; esac\n' "$bundle" > "$3/devvm-basebuild"
+  chmod 755 "$3/devvm-basebuild"
+  exit 0
+fi
 mkdir -p "$DEVVM_RELEASE_DIST"
 echo "$*" > "$DEVVM_RELEASE_DIST/args"
 cat "$(git config --global gpg.ssh.allowedSignersFile)" > "$DEVVM_RELEASE_DIST/signers"
@@ -94,10 +104,16 @@ func buildRepos(t *testing.T, key tagKey) (checkout, upstream, pinned string) {
 	git(t, checkout, nil, "commit", "-q", "-m", "devvm")
 	pinned = git(t, checkout, nil, "rev-parse", "HEAD")
 	git(t, upstream, nil, "init", "-q", "-b", "main")
-	if err := os.MkdirAll(filepath.Join(upstream, "packaging", "homebrew"), 0o750); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{"packaging/homebrew", "cmd/devvm-basebuild", "scripts"} {
+		if err := os.MkdirAll(filepath.Join(upstream, d), 0o750); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for name, data := range map[string][]byte{"packaging/homebrew/devvm.rb": []byte(testTemplate), "CHANGELOG.md": changelog("1.2.3")} {
+	for name, data := range map[string][]byte{
+		"packaging/homebrew/devvm.rb": []byte(testTemplate), "CHANGELOG.md": changelog("1.2.3"),
+		"cmd/devvm-basebuild/main.go": []byte("package main\n"),
+		"scripts/base-builder.digest": []byte("# the builder\n" + testImage + "\n"),
+	} {
 		if err := os.WriteFile(filepath.Join(upstream, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}

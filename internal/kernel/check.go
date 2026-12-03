@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/ubuntu"
@@ -47,7 +48,7 @@ type Known struct {
 func ReadKnown(d paths.Dirs) Known {
 	var k Known
 	data, err := os.ReadFile(d.KernelCheck())
-	word := func(s string) bool { return s == "" || recordWord.MatchString(s) }
+	word := func(s string) bool { return s == "" || baseindex.IsBundleWord(s) }
 	if err != nil || json.Unmarshal(data, &k) != nil || !word(k.Newest) || !word(k.Published) {
 		return Known{}
 	}

@@ -10,7 +10,9 @@
 package baseindex
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -517,6 +519,159 @@ func FileOf(files []File, role string) File {
 		}
 	}
 	return File{}
+}
+
+// ReadContents is each file inside a published file, read from r, the
+// file's bytes, named name: in order, a tar in gzip's (.tar.gz), or a
+// gzip's one file (the full set of modules, .erofs.gz), which it names
+// one. Each is a regular file, named as an index may name it, within
+// MaxInnerSize, and there are at most MaxContents. What a builder writes
+// into its index and what the co-signer checks it against are read this
+// one way.
+func ReadContents(r io.Reader, name, one string) ([]Inner, error) {
+	zr, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasSuffix(name, ".tar.gz") {
+		sum, n, err := hashInner(zr)
+		return []Inner{{Name: one, SHA256: sum, Size: n}}, err
+	}
+	var out []Inner
+	tr := tar.NewReader(zr)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case len(out) == MaxContents:
+			return nil, fmt.Errorf("more than %d files", MaxContents)
+		case h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeGNUSparse:
+			return nil, fmt.Errorf("%q isn't a file", h.Name)
+		case !innerName.MatchString(h.Name):
+			return nil, fmt.Errorf("%q isn't a file's name an index may give", h.Name)
+		}
+		sum, n, err := hashInner(tr)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Inner{Name: h.Name, SHA256: sum, Size: n})
+	}
+}
+
+// hashInner is the SHA-256 and size of what r gives, no more than
+// MaxInnerSize.
+func hashInner(r io.Reader) (string, int64, error) { return hashUpTo(r, MaxInnerSize) }
+
+// hashUpTo is the SHA-256 and size of what r gives, no more than limit
+// bytes.
+func hashUpTo(r io.Reader, limit int64) (string, int64, error) {
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(r, limit+1))
+	if err != nil {
+		return "", 0, err
+	}
+	if n > limit {
+		return "", 0, fmt.Errorf("a file inside is over %d bytes", limit)
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// A BundleRecord is what a kernel bundle's bundle.txt says it was made of
+// (assets/slim/bundle.sh): its key, the kernel's package version and
+// release, the architecture, the snapshot and busybox-static's version,
+// and each .deb's package, version and SHA-256. devvm and the co-signer
+// read it alike (ParseBundleRecord).
+type BundleRecord struct {
+	Key, PackageVersion, Release, Arch, Snapshot, Busybox string
+	Debs                                                  []BundleDeb
+}
+
+// A BundleDeb is one of the .deb files a bundle was made of.
+type BundleDeb struct{ Name, Version, Sum string }
+
+// MaxBundleRecord is the most of a bundle.txt that's read: a few lines of
+// its own and one for each of its handful of packages.
+const MaxBundleRecord = 64 << 10
+
+var (
+	// kernelRelease is a kernel release a bundle is of: 7.0.0-44-generic,
+	// with its ABI, 7.0.0-44.
+	kernelRelease = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-generic$`)
+	recordWord    = regexp.MustCompile(`^[A-Za-z0-9.+:~_-]+$`)
+)
+
+// ParseBundleRecord reads a bundle.txt: a line each of "key",
+// "package-version", "release", "arch", "snapshot" and "busybox-static"
+// with its value, and "deb NAME VERSION SHA256" lines, every word of a
+// package's characters. Anything else, a line twice, a release that isn't
+// a kernel's whose package version starts with its ABI, or a key that
+// isn't one, is an error saying why.
+func ParseBundleRecord(data []byte) (BundleRecord, error) {
+	if len(data) > MaxBundleRecord {
+		return BundleRecord{}, fmt.Errorf("it's over %d KiB", MaxBundleRecord>>10)
+	}
+	var rec BundleRecord
+	seen := map[string]bool{}
+	fields := map[string]*string{
+		"key": &rec.Key, "package-version": &rec.PackageVersion, "release": &rec.Release,
+		"arch": &rec.Arch, "snapshot": &rec.Snapshot, "busybox-static": &rec.Busybox,
+	}
+	for line := range strings.Lines(string(data)) {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			return BundleRecord{}, fmt.Errorf("a line that isn't one: %q", strings.TrimSuffix(line, "\n"))
+		}
+		for _, w := range f[1:] {
+			if !recordWord.MatchString(w) {
+				return BundleRecord{}, fmt.Errorf("it has %q", w)
+			}
+		}
+		if f[0] != "deb" && seen[f[0]] {
+			return BundleRecord{}, fmt.Errorf("it has two %s lines", f[0])
+		}
+		seen[f[0]] = true
+		switch p, ok := fields[f[0]]; {
+		case f[0] == "deb" && len(f) == 4:
+			rec.Debs = append(rec.Debs, BundleDeb{f[1], f[2], f[3]})
+		case len(f) != 2:
+			return BundleRecord{}, fmt.Errorf("a line that isn't one: %q", strings.Join(f, " "))
+		case ok:
+			*p = f[1]
+		default:
+			return BundleRecord{}, fmt.Errorf("it has %q", f[0])
+		}
+	}
+	m := kernelRelease.FindStringSubmatch(rec.Release)
+	switch {
+	case m == nil:
+		return BundleRecord{}, fmt.Errorf("its release isn't a kernel's: %q", rec.Release)
+	case !strings.HasPrefix(rec.PackageVersion, m[1]+"."):
+		return BundleRecord{}, fmt.Errorf("the kernel's package version %s isn't release %s's", rec.PackageVersion, rec.Release)
+	case !entryKey.MatchString(rec.Key):
+		return BundleRecord{}, fmt.Errorf("its key isn't one: %q", rec.Key)
+	}
+	return rec, nil
+}
+
+// IsKey is whether s is an entry's key, a root's or a bundle's: 12 hex
+// digits.
+func IsKey(s string) bool { return entryKey.MatchString(s) }
+
+// IsBundleWord is whether s is a word a bundle.txt may hold: a package's
+// name or version's characters.
+func IsBundleWord(s string) bool { return recordWord.MatchString(s) }
+
+// ABI is the kernel's ABI, its release without its flavour: 7.0.0-44.
+func (rec BundleRecord) ABI() string {
+	if m := kernelRelease.FindStringSubmatch(rec.Release); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // Entry is the root of key on arch, and the kernel it boots, or false

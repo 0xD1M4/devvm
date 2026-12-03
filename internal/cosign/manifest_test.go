@@ -1,6 +1,7 @@
 package cosign
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -83,9 +84,14 @@ func indexOf(now time.Time, n uint64, files map[string][]byte) baseindex.Index {
 	serial := serialOf(now, n)
 	tag := baseindex.Tag(serial)
 	file := func(role, name string) baseindex.File {
+		// A real published file's contents, as baseindex reads them; a
+		// stand-in's, its bytes as one file inside.
+		inner, err := baseindex.ReadContents(bytes.NewReader(files[name]), name, modulesFull)
+		if err != nil {
+			inner = []baseindex.Inner{{Name: "inner", SHA256: sha256Hex(files[name]), Size: int64(len(files[name]))}}
+		}
 		return baseindex.File{
-			Role: role, Name: name, Tag: tag, SHA256: sha256Hex(files[name]), Size: int64(len(files[name])),
-			Contents: []baseindex.Inner{{Name: "inner", SHA256: sha256Hex(files[name]), Size: int64(len(files[name]))}},
+			Role: role, Name: name, Tag: tag, SHA256: sha256Hex(files[name]), Size: int64(len(files[name])), Contents: inner,
 		}
 	}
 	return baseindex.Index{

@@ -2,7 +2,6 @@ package basebuild
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/baseindex"
@@ -236,45 +234,15 @@ func inners() map[string][]string {
 	}
 }
 
-// contents is each inner file of the published file at name, in its
-// order, at most baseindex.MaxContents of them, each a regular file: a
-// tar in gzip's, or a gzip's one file, named one.
+// contents is each inner file of the published file at name, as
+// baseindex reads them; one names a gzip's one file.
 func contents(name, one string) ([]baseindex.Inner, error) {
 	f, err := safefile.Open(name, safefile.Opts{})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	zr, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	if !strings.HasSuffix(name, ".tar.gz") {
-		sum, n, err := image.SHA256Of(zr)
-		return []baseindex.Inner{{Name: one, SHA256: sum, Size: n}}, err
-	}
-	var out []baseindex.Inner
-	tr := tar.NewReader(zr)
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(out) == baseindex.MaxContents {
-			return nil, fmt.Errorf("more than %d files", baseindex.MaxContents)
-		}
-		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeGNUSparse {
-			return nil, fmt.Errorf("%q isn't a file", h.Name)
-		}
-		sum, n, err := image.SHA256Of(tr)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, baseindex.Inner{Name: h.Name, SHA256: sum, Size: n})
-	}
+	return baseindex.ReadContents(f, filepath.Base(name), one)
 }
 
 // hashOf is the SHA-256 and size of the file at name.

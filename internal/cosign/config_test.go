@@ -104,9 +104,43 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if s.GitURL != "https://github.com/devvmhq/devvm.git" || s.API != "https://api.github.com" || s.Base == nil ||
 		s.Release.Legacy == nil || len(s.Signers) != 1 || s.AppKey == nil || s.StateDir != dir ||
-		s.Release.Workflow != "release.yml" || s.Base.Workflow != "base.yml" || s.Base.MaxSnapshotAge != 60*24*time.Hour {
+		s.Release.Workflow != "release.yml" || s.Base.Workflow != "base.yml" || s.Base.MaxSnapshotAge != 60*24*time.Hour ||
+		s.Base.Repo != "devvmhq/base" || s.Config.Base.VM != nil {
 		t.Errorf("LoadConfig: %+v", s)
 	}
+	if _, ok := New(s, &strings.Builder{}).BaseBuilder.(NoBaseBuild); !ok {
+		t.Error("a co-signer with no build VM builds bases")
+	}
+	// With a build VM: its defaults, and a co-signer that builds bases.
+	path, _ = configFiles(t, withVM)
+	if s, err = LoadConfig(path, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v := s.Config.Base.VM; v == nil || v.QEMU != "/usr/bin/qemu-system-x86_64" || v.Passt != "/usr/bin/passt" || v.Bwrap != "/usr/bin/bwrap" ||
+		v.CPUs != 8 || v.MemoryGiB != 12 || v.DiskGiB != 40 || v.Hours != 4 {
+		t.Errorf("the VM: %+v", s.Config.Base.VM)
+	}
+	c := New(s, &strings.Builder{})
+	if b, ok := c.BaseBuilder.(BaseBuild); !ok || b.Src == c.Builder.(ReleaseBuild).Src || !strings.HasPrefix(b.Disks, s.StateDir+"/") || strings.HasPrefix(b.Disks, s.BuildDir) {
+		t.Errorf("the base's builder: %+v", c.BaseBuilder)
+	}
+	if tok := c.GitHub.Tokens.(*AppToken); strings.Join(tok.Repos, " ") != "devvm homebrew-tap base" {
+		t.Errorf("the token's repositories: %v", tok.Repos)
+	}
+}
+
+// withVM adds a build VM to a config, its files pinned.
+func withVM(s string) string {
+	return strings.Replace(s, "[app]\n", `[base.vm]
+kernel = "/var/lib/devvm-cosign/vm/vmlinuz"
+kernel_sha256 = "`+strings.Repeat("a", 64)+`"
+initrd = "/var/lib/devvm-cosign/vm/initrd.img"
+initrd_sha256 = "`+strings.Repeat("b", 64)+`"
+root = "/var/lib/devvm-cosign/vm/root.ext4"
+root_sha256 = "`+strings.Repeat("c", 64)+`"
+
+[app]
+`, 1)
 }
 
 // Under its unit, the key files, root's, are read from systemd's
@@ -183,6 +217,32 @@ func TestConfigRefused(t *testing.T) {
 		},
 		"the state in builds": func(s string) string { return "build_dir = \"/\"\n" + s },
 		"a relative build":    func(s string) string { return "build_dir = \"build\"\n" + s },
+		"a base repo elsewhere": func(s string) string {
+			return strings.Replace(s, "[base]\n", "[base]\nrepo = \"someone/base\"\n", 1)
+		},
+		"devvm's repo for bases": func(s string) string {
+			return strings.Replace(s, "[base]\n", "[base]\nrepo = \"devvmhq/devvm\"\n", 1)
+		},
+		"an unpinned VM root": func(s string) string {
+			return strings.Replace(withVM(s), "root_sha256 = \"", "root_sha256 = \"x", 1)
+		},
+		"a relative VM kernel": func(s string) string { return strings.Replace(withVM(s), "kernel = \"/", "kernel = \"", 1) },
+		"a VM of no memory": func(s string) string {
+			return strings.Replace(withVM(s), "root = \"", "memory_gib = 1\nroot = \"", 1)
+		},
+		"a VM of a day": func(s string) string {
+			return strings.Replace(withVM(s), "root = \"", "hours = 24\nroot = \"", 1)
+		},
+		"an unknown VM key": func(s string) string { return strings.Replace(withVM(s), "root = \"", "shares = 1\nroot = \"", 1) },
+		"a relative bwrap": func(s string) string {
+			return strings.Replace(withVM(s), "root = \"", "bwrap = \"bwrap\"\nroot = \"", 1)
+		},
+		"the host's loopback for DNS": func(s string) string {
+			return strings.Replace(withVM(s), "root = \"", "dns = \"127.0.0.53\"\nroot = \"", 1)
+		},
+		"a resolver by name": func(s string) string {
+			return strings.Replace(withVM(s), "root = \"", "dns = \"dns.example\"\nroot = \"", 1)
+		},
 	} {
 		path, _ := configFiles(t, change)
 		if _, err := LoadConfig(path, ""); err == nil {

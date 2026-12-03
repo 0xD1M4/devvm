@@ -61,6 +61,11 @@
 #   scripts/release.sh --ci-tag TAG
 #                               only --ci's checks of the tag TAG, then prints its commit
 #                               (scripts/base-ci.sh recipes runs it for each tag a base is built from)
+#   scripts/release.sh --basebuild TAG DIR
+#                               the tag TAG's devvm-basebuild for this machine's Linux, with --tag's
+#                               checks, built in the same container with the tag's Go and no network,
+#                               as DIR/devvm-basebuild, DIR a folder that doesn't exist yet: the
+#                               co-signer's, which builds each base's root from its release tag with it
 # Needs podman or Docker (DEVVM_RELEASE_RUNTIME names one, else podman is tried first), git, curl, and
 # minisign to sign, pinned in mise.toml: mise exec -- scripts/release.sh. The downloads are kept in
 # ${XDG_CACHE_HOME:-~/.cache}/devvm-release, by their SHA-256, and checked again before each build.
@@ -212,12 +217,31 @@ modules() {
     die "couldn't copy the Go modules to $dest"
 }
 
+# basebuild COMMIT MODS OUT: in the build's container, with no network, as build: COMMIT's
+# cmd/devvm-basebuild, built with its Go (dl/go.tar.gz) from the modules in MODS, as
+# OUT/devvm-basebuild, for the container's own system.
+basebuild() {
+  local commit=$1 mods=$2 dest=$3
+  local_=$(mktemp -d "${TMPDIR:-/tmp}/devvm-release-basebuild.XXXXXX")
+  trap 'rm -rf "$local_"' EXIT
+  export HOME=$local_/home TZ=UTC LC_ALL=C.UTF-8 CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS="-mod=readonly -modcacherw" \
+    GOPATH=$local_/go GOCACHE=$local_/cache GOPROXY=file://$mods GOWORK=off GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+  mkdir -p "$HOME" "$local_/tools"
+  tar --no-same-owner -xzf dl/go.tar.gz -C "$local_/tools" || die "couldn't unpack Go"
+  [[ -x $local_/tools/go/bin/go ]] || die "mise.lock's Go download holds no go/bin/go"
+  git -C src checkout -q --detach "$commit" || die "couldn't check out $commit"
+  (cd src && "$local_/tools/go/bin/go" build -trimpath -o "$dest/devvm-basebuild" ./cmd/devvm-basebuild) ||
+    die "devvm-basebuild doesn't build"
+}
+
 # In a container: the built commit's release.sh _build VERSION COMMIT URL PUBKEY MODS OUT, which the
-# build below runs, and this checkout's release.sh _modules IN OUT. Every release.sh keeps _build's
-# arguments, since a checkout builds other commits with theirs.
+# build below runs, and this checkout's release.sh _modules IN OUT and _basebuild COMMIT MODS OUT.
+# Every release.sh keeps _build's arguments, since a checkout builds other commits with theirs.
 case ${1:-} in
   _build) shift; build "$@"; exit 0 ;;
   _modules) shift; modules "$@"; exit 0 ;;
+  _basebuild) shift; basebuild "$@"; exit 0 ;;
 esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -351,8 +375,14 @@ sign_legacy() {
 # What's built: the tag ref, or a snapshot of the commit ref (--head, --commit), which takes its
 # version from the commit's VERSION. A release is signed, --tag's build never is, and a snapshot only
 # with a test key.
-check=false tagonly=false snapshot=false unsigned=false
+check=false tagonly=false snapshot=false unsigned=false basebuild_dir=
 case ${1:-} in
+  --basebuild)
+    [[ $# == 3 ]] || die "--basebuild needs a tag and a folder: --basebuild v<version> DIR"
+    ref=$2 v=${2#v} unsigned=true basebuild_dir=$3
+    { [[ $ref == v* ]] && valid_version "$v"; } || die "--basebuild needs a release's tag, v<version>, not '$ref'"
+    [[ $basebuild_dir == /* && ! -e $basebuild_dir && ! -L $basebuild_dir ]] ||
+      die "--basebuild's folder isn't an absolute path that doesn't exist yet: '$basebuild_dir'" ;;
   --head) snapshot=true ref=HEAD ;;
   --commit)
     [[ $# == 2 && -n ${2:-} ]] || die "--commit needs one commit"
@@ -399,7 +429,7 @@ case ${1:-} in
     sign_legacy "$2"
     exit 0 ;;
   "") ;;
-  *) die "unknown argument '$1' (--head, --commit COMMIT, --tag TAG, --check, --check-tag, --formula-from DIR, --ci TAG DIR, --ci-sign TAG DIR, --ci-tag TAG, --sign-legacy DIR)" ;;
+  *) die "unknown argument '$1' (--head, --commit COMMIT, --tag TAG, --check, --check-tag, --formula-from DIR, --ci TAG DIR, --ci-sign TAG DIR, --ci-tag TAG, --sign-legacy DIR, --basebuild TAG DIR)" ;;
 esac
 if [[ -z ${ref:-} ]]; then version_file; ref=v$v; fi
 
@@ -610,7 +640,7 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}/devvm-release
 # fetch LOCK WHOSE TOOL DEST: TOOL's download for this platform, as LOCK, WHOSE mise.lock (HEAD's,
 # this checkout's), pins it, into DEST, checked; tool_version: its version there.
 fetch() {
-  local lock=$1 whose=$2 tool=$3 dest=$4 n m dl sum from proto files
+  local lock=$1 whose=$2 tool=$3 dest=$4 n m dl sum from proto files part
   # The tool's one [[tools.TOOL]] entry, its version, and its one [tools.TOOL."platforms.PLATFORM"]
   # table: its url and checksum. A lock with two of either (two versions, or a merge gone wrong) is
   # refused, rather than read for whichever comes last.
@@ -636,9 +666,12 @@ fetch() {
   fi
   if [[ ! -f $cache/$sum ]]; then
     mkdir -p "$cache"
+    # A part of this run's own: two runs, such as the co-signer's release and base builds, may
+    # download the same file at once.
+    part=$(mktemp "$cache/$sum.part.XXXXXX") || die "couldn't make a file in $cache"
     curl -fsSL --retry 3 --proto "$proto" --proto-redir =https --connect-timeout 30 --max-time 900 \
-      --max-filesize $((1 << 30)) -o "$cache/$sum.part" --url "$dl" || die "couldn't download $dl"
-    mv "$cache/$sum.part" "$cache/$sum"
+      --max-filesize $((1 << 30)) -o "$part" --url "$dl" || { rm -f "$part"; die "couldn't download $dl"; }
+    mv "$part" "$cache/$sum"
   fi
   cp "$cache/$sum" "$dest"
   [[ $(sha256 "$dest") == "$sum" ]] ||
@@ -652,7 +685,7 @@ newer() {
     exit 1 }'
 }
 fetch "$lock" "$ref's" go "$work/dl/go.tar.gz"
-fetch "$lock" "$ref's" goreleaser "$work/dl/goreleaser.tar.gz"
+[[ -n $basebuild_dir ]] || fetch "$lock" "$ref's" goreleaser "$work/dl/goreleaser.tar.gz"
 # The modules' Go is this checkout's, so the container with the network runs nothing the commit
 # chose. go.sum pins the module files, so they're the same whichever Go downloads them.
 fetch "$(cat "$root/mise.lock")" "this checkout's" go "$tmp/checkout-go.tar.gz"
@@ -743,6 +776,24 @@ opts=("${base[@]}" --network none -v "$work:/work:z" -v "$mods:/mod:ro,z" -v "$o
 $snapshot || opts+=(-e "GORELEASER_CURRENT_TAG=$ref")
 # An unsigned snapshot is a test build, whose install.sh expects no signature; --tag's is the release's.
 if $snapshot && ! $sign; then pubkey=""; fi
+if [[ -n $basebuild_dir ]]; then
+  # devvm-basebuild alone, built by this checkout's release.sh: it's run, never published.
+  cp "$root/scripts/release.sh" "$work/basebuild.sh"
+  echo "==> building $commit's devvm-basebuild in $image, under $runtime as $user"
+  contained "devvm-basebuild's build in $image" "${opts[@]}" "$image" /work/basebuild.sh _basebuild "$commit" /mod /out
+  [[ -d $o && ! -L $o && $(cd -P "$o" && pwd) == "$(cd -P "$tmp" && pwd)/out" ]] ||
+    die "the build's output folder isn't the one it was given: nothing is kept"
+  [[ $(cd "$o" && find . -mindepth 1 -print) == ./devvm-basebuild && -f $o/devvm-basebuild && ! -L $o/devvm-basebuild ]] ||
+    die "the build left something other than devvm-basebuild: nothing is kept"
+  bad=$(find "$o/devvm-basebuild" \( ! -user "$(id -u)" -o -perm -4000 -o -perm -2000 -o -perm -0002 -o -size +256M \) -print) ||
+    die "couldn't read the build's files"
+  [[ -z $bad ]] || die "the build's devvm-basebuild isn't yours, is setuid, setgid or writable by anyone, or is over 256 MiB: nothing is kept"
+  mkdir "$basebuild_dir"
+  { cp "$o/devvm-basebuild" "$basebuild_dir/devvm-basebuild" && chmod 755 "$basebuild_dir/devvm-basebuild"; } ||
+    die "couldn't copy devvm-basebuild to $basebuild_dir"
+  echo "==> $basebuild_dir/devvm-basebuild, from $ref"
+  exit 0
+fi
 echo "==> building $commit in $image, under $runtime as $user"
 contained "the build in $image" "${opts[@]}" "$image" /work/release.sh _build "$v" "$commit" "$url" "$pubkey" /mod /out
 

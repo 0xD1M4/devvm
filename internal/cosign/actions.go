@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // CI hands its build over as a workflow artifact, never a release: it
@@ -25,6 +26,9 @@ type Run struct {
 	Event      string `json:"event"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+	// CreatedAt is when GitHub made the run: a base's serial, the time
+	// CI wrote its index, can't be much later.
+	CreatedAt time.Time `json:"created_at"`
 	// HeadRepository is the repository its commit came from.
 	HeadRepository struct {
 		FullName string `json:"full_name"`

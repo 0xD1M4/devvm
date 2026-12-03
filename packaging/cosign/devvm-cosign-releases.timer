@@ -1,0 +1,16 @@
+# devvm's co-signer's releases-only run, hourly at the half hour: devvm-cosign@run.service, which
+# devvm-cosign.timer starts, stays active for as long as a base builds, hours at a time, and systemd
+# doesn't start it again meanwhile, so this run publishes releases then. The two runs never change
+# the state at once (the state's lock), and this one leaves bases alone.
+[Unit]
+Description=devvm's co-signer's releases, hourly
+Documentation=https://devvm.dev/docs/contributing/cosigner/
+
+[Timer]
+OnCalendar=*:30
+Persistent=true
+RandomizedDelaySec=5min
+Unit=devvm-cosign@releases.service
+
+[Install]
+WantedBy=timers.target

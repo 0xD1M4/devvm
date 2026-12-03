@@ -45,6 +45,10 @@ func TestCommandLine(t *testing.T) {
 		"run, no state":  {[]string{"-config", path}, 1, "devvm-cosign init"},
 		"retry, none":    {[]string{"-config", path, "retry", "v1.0.0"}, 1, "devvm-cosign init"},
 		"check":          {[]string{"-config", path, "check"}, 0, "checks out"},
+		"releases":       {[]string{"-config", path, "releases"}, 1, "devvm-cosign init"},
+		"withdraw":       {[]string{"-config", path, "withdraw", "0123456789ab"}, 1, "devvm-cosign init"},
+		"withdraw, none": {[]string{"-config", path, "withdraw"}, 2, "not a command: withdraw"},
+		"release-now":    {[]string{"-config", path, "release-now", "0.3.0"}, 1, "devvm-cosign init"},
 		"a missing repo": {[]string{"-config", path + "x", "init"}, 1, ""},
 	} {
 		var log bytes.Buffer
@@ -90,8 +94,15 @@ func TestNotify(t *testing.T) {
 	if code := Main(t.Context(), []string{"-config", path, "run"}, Env{}, &log); code != 1 || strings.Contains(log.String(), "notified") {
 		t.Fatalf("run: %d\n%s", code, log.String())
 	}
-	if last, err := os.ReadFile(filepath.Join(dir, lastFailure)); err != nil || !strings.Contains(string(last), "devvm-cosign init") { //nolint:gosec // the test's own file
+	if last, err := os.ReadFile(filepath.Join(dir, lastFailure("run"))); err != nil || !strings.Contains(string(last), "devvm-cosign init") { //nolint:gosec // the test's own file
 		t.Errorf("the last failure: %q %v", last, err)
+	}
+	// A releases-only run records its own, and leaves run's.
+	if code := Main(t.Context(), []string{"-config", path, "releases"}, Env{}, &log); code != 1 {
+		t.Fatalf("releases: %d\n%s", code, log.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, lastFailure("releases"))); err != nil {
+		t.Errorf("releases' failure: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

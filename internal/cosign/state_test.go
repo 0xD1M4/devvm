@@ -14,7 +14,8 @@ func (s State) clone() State {
 	c := s
 	c.Release.Ledger, c.Base.Ledger = s.Release.clone(), s.Base.clone()
 	c.Release.Done, c.Release.Kept = maps.Clone(s.Release.Done), maps.Clone(s.Release.Kept)
-	c.Base.Checked = maps.Clone(s.Base.Checked)
+	c.Base.Checked, c.Base.Fragments, c.Base.Withdrawals = maps.Clone(s.Base.Checked), maps.Clone(s.Base.Fragments), maps.Clone(s.Base.Withdrawals)
+	c.Release.Held, c.Release.Now = maps.Clone(s.Release.Held), maps.Clone(s.Release.Now)
 	c.fill()
 	return c
 }
@@ -71,6 +72,10 @@ func TestStateNeverBackwards(t *testing.T) {
 	was.Base.Signed["5"] = sumA
 	was.Base.Runs["9"] = "5"
 	was.Base.Checked[sumA] = 5
+	was.Base.Fragments[sumA] = Fragment{Role: "base", Key: "0123456789ab", Builds: []Recipe{{Tag: "v0.2.1"}}}
+	was.Base.Withdrawals["0123456789ab"] = 5
+	was.Base.Snapshot, was.Base.Pruned, was.Base.Watermark = "20261201T000000Z", 100, 7
+	was.Release.Held["0.3.1"] = 100
 	if err := st.Save(was); err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +98,25 @@ func TestStateNeverBackwards(t *testing.T) {
 		"a dropped alert":       func(s *State) { delete(s.Release.Alerts, "0.3.1") },
 		"an alert counted back": func(s *State) { s.Release.Alerts["0.3.1"] = Alert{Reason: "x"} },
 		"a dropped run":         func(s *State) { delete(s.Base.Runs, "9") },
-		"a dropped checked":     func(s *State) { delete(s.Base.Checked, sumA) },
-		"a dropped base sig":    func(s *State) { delete(s.Base.Signed, "5") },
-		"another latest":        func(s *State) { s.InitLatest = 3 },
+		"a changed checked":     func(s *State) { s.Base.Checked[sumA]++ },
+		"a changed fragment": func(s *State) {
+			f := s.Base.Fragments[sumA]
+			f.Key = "0000000000aa"
+			s.Base.Fragments[sumA] = f
+		},
+		"a fragment's build dropped": func(s *State) {
+			f := s.Base.Fragments[sumA]
+			f.Builds = nil
+			s.Base.Fragments[sumA] = f
+		},
+		"an older snapshot":    func(s *State) { s.Base.Snapshot = "20261101T000000Z" },
+		"a withdrawal dropped": func(s *State) { delete(s.Base.Withdrawals, "0123456789ab") },
+		"a withdrawal moved":   func(s *State) { s.Base.Withdrawals["0123456789ab"] = 6 },
+		"a release's hold":     func(s *State) { delete(s.Release.Held, "0.3.1") },
+		"pruned back in time":  func(s *State) { s.Base.Pruned-- },
+		"the base's watermark": func(s *State) { s.Base.Watermark++ },
+		"a dropped base sig":   func(s *State) { delete(s.Base.Signed, "5") },
+		"another latest":       func(s *State) { s.InitLatest = 3 },
 	} {
 		s := was.clone()
 		change(&s)
@@ -107,7 +128,24 @@ func TestStateNeverBackwards(t *testing.T) {
 	if err != nil || got.Release.Last != "0.3.0" || got.Base.Last != 5 || got.Release.Signed["0.3.0"] != sumA {
 		t.Errorf("after the refusals: %+v %v", got, err)
 	}
-	next := was.clone()
+	// Pruning drops checked files and their fragments, which only builds
+	// them again, and a fragment gains a recipe it was built from.
+	pruned := was.clone()
+	delete(pruned.Base.Checked, sumA)
+	delete(pruned.Base.Fragments, sumA)
+	if err := st.Save(pruned); err != nil {
+		t.Errorf("pruned: %v", err)
+	}
+	more := pruned.clone()
+	more.Base.Fragments[sumB] = Fragment{Builds: []Recipe{{Tag: "v0.2.1"}}}
+	if err := st.Save(more); err != nil {
+		t.Fatal(err)
+	}
+	more.Base.Fragments[sumB] = Fragment{Builds: []Recipe{{Tag: "v0.2.1"}, {Tag: "v0.2.2"}}}
+	if err := st.Save(more); err != nil {
+		t.Errorf("a fragment built from one more recipe: %v", err)
+	}
+	next := more.clone()
 	next.Release.Last, next.Release.Signed["0.3.1"] = "0.3.1", sumB
 	next.Release.Drafts["0.3.0"] = append(next.Release.Drafts["0.3.0"], 12)
 	if !next.Release.ack("0.3.1") || next.Release.retry("0.2.9") != 1 {

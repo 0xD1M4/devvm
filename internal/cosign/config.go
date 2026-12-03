@@ -1,10 +1,12 @@
 package cosign
 
 import (
+	"cmp"
 	"crypto/rsa"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -97,6 +99,45 @@ type KindConfig struct {
 	// default (ParseIndex says why).
 	Workflow        string `toml:"workflow"`
 	MaxSnapshotDays int    `toml:"max_snapshot_days"`
+	// Repo, for bases, is the repository bases are published to, as its
+	// latest release each, <owner>/base by default; and VM the throwaway
+	// VM each base's build runs in, none when it's left out, when only a
+	// base whose every file the co-signer checked before is signed.
+	Repo string    `toml:"repo"`
+	VM   *VMConfig `toml:"vm"`
+}
+
+// VMConfig is the throwaway VM a base's build runs in (BaseBuild): its
+// kernel, initrd and root file system, each pinned by its SHA-256, which
+// packaging/cosign/build-vm.sh makes; QEMU's and passt's programs; and
+// its processors, memory, scratch disk and time limit.
+type VMConfig struct {
+	Kernel       string `toml:"kernel"`
+	KernelSHA256 string `toml:"kernel_sha256"`
+	Initrd       string `toml:"initrd"`
+	InitrdSHA256 string `toml:"initrd_sha256"`
+	Root         string `toml:"root"`
+	RootSHA256   string `toml:"root_sha256"`
+	QEMU         string `toml:"qemu"`
+	Passt        string `toml:"passt"`
+	Skopeo       string `toml:"skopeo"`
+	// Bwrap is bubblewrap, which runs QEMU and passt each in a sandbox of
+	// its own, apart from the keys (VMConfig.sandbox).
+	Bwrap string `toml:"bwrap"`
+	// DNS is the resolver the VM is given, an IP address, when the host's
+	// resolv.conf names only its own loopback stub (systemd-resolved's),
+	// which passt doesn't give a VM: "" for the host's.
+	DNS       string `toml:"dns"`
+	CPUs      int    `toml:"cpus"`
+	MemoryGiB int    `toml:"memory_gib"`
+	DiskGiB   int    `toml:"disk_gib"`
+	Hours     int    `toml:"hours"`
+
+	// limit, when set, is the VM's time limit in place of Hours, and
+	// freeSpace the free space of a folder's file system in place of
+	// statfs's: the tests'.
+	limit     time.Duration
+	freeSpace func(dir string) (uint64, error)
 }
 
 // AppConfig is the GitHub App's ID (or client ID), its installation's ID
@@ -118,6 +159,8 @@ type Kind struct {
 	Workflow string
 	// MaxSnapshotAge bounds a base's snapshot's age.
 	MaxSnapshotAge time.Duration
+	// Repo, for bases, is the repository they're published to.
+	Repo string
 }
 
 // Setup is the config, checked, with its keys read.
@@ -186,7 +229,7 @@ func LoadConfig(path, creds string) (*Setup, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		b.Workflow, b.MaxSnapshotAge = c.Base.Workflow, time.Duration(c.Base.MaxSnapshotDays)*24*time.Hour
+		b.Workflow, b.MaxSnapshotAge, b.Repo = c.Base.Workflow, time.Duration(c.Base.MaxSnapshotDays)*24*time.Hour, c.Base.Repo
 		s.Base = &b
 	}
 	key, err := readFile(credential(c.App.PrivateKey, creds), maxKeyFile, forbidden(creds))
@@ -225,6 +268,50 @@ func (c *Config) defaults() {
 	if c.Base != nil && c.Base.MaxSnapshotDays == 0 {
 		c.Base.MaxSnapshotDays = defaultSnapshotDays
 	}
+	if c.Base != nil && c.Base.Repo == "" {
+		c.Base.Repo = owner(c.Repo) + "/base"
+	}
+	if c.Base != nil && c.Base.VM != nil {
+		c.Base.VM.defaults()
+	}
+}
+
+// defaults fills in what v leaves out: Fedora's and Debian's paths for
+// QEMU, passt, skopeo and bwrap, 8 processors, 12 GiB of memory, a
+// scratch disk of 40 GiB, so a VM fits in the 70 GB the setup asks to
+// keep free (room), and 4 hours, which an arm64 build under emulation
+// needs.
+func (v *VMConfig) defaults() {
+	v.QEMU = cmp.Or(v.QEMU, "/usr/bin/qemu-system-x86_64")
+	v.Passt = cmp.Or(v.Passt, "/usr/bin/passt")
+	v.Skopeo = cmp.Or(v.Skopeo, "/usr/bin/skopeo")
+	v.Bwrap = cmp.Or(v.Bwrap, "/usr/bin/bwrap")
+	v.CPUs = cmp.Or(v.CPUs, 8)
+	v.MemoryGiB = cmp.Or(v.MemoryGiB, 12)
+	v.DiskGiB = cmp.Or(v.DiskGiB, 40)
+	v.Hours = cmp.Or(v.Hours, 4)
+}
+
+// check is whether v's files are absolute paths, each pinned by a
+// SHA-256, and its sizes in their bounds.
+func (v VMConfig) check() error {
+	for _, p := range [][2]string{{v.Kernel, v.KernelSHA256}, {v.Initrd, v.InitrdSHA256}, {v.Root, v.RootSHA256}} {
+		if !filepath.IsAbs(p[0]) || !hexSum.MatchString(p[1]) {
+			return fmt.Errorf("[base.vm]'s kernel, initrd and root are absolute paths, each with its SHA-256: %q %q", p[0], p[1])
+		}
+	}
+	for _, p := range []string{v.QEMU, v.Passt, v.Skopeo, v.Bwrap} {
+		if !filepath.IsAbs(p) {
+			return fmt.Errorf("[base.vm]'s qemu, passt, skopeo and bwrap are absolute paths: %q", p)
+		}
+	}
+	if ip := net.ParseIP(v.DNS); v.DNS != "" && (ip == nil || ip.IsLoopback() || ip.IsUnspecified()) {
+		return fmt.Errorf("[base.vm]'s dns is a resolver's IP address, not the host's loopback: %q", v.DNS)
+	}
+	if v.CPUs < 1 || v.CPUs > 256 || v.MemoryGiB < 4 || v.MemoryGiB > 1024 || v.DiskGiB < 40 || v.DiskGiB > 4096 || v.Hours < 1 || v.Hours > 12 {
+		return fmt.Errorf("[base.vm]: cpus 1 to 256, memory_gib 4 to 1024, disk_gib 40 to 4096 and hours 1 to 12, not %d, %d, %d and %d", v.CPUs, v.MemoryGiB, v.DiskGiB, v.Hours)
+	}
+	return nil
 }
 
 // defaultSnapshotDays is how old a base's snapshot may be by default:
@@ -275,6 +362,12 @@ func (c Config) check() error {
 		return fmt.Errorf("[base]'s max_snapshot_days is from 1 to 365, not %d", c.Base.MaxSnapshotDays)
 	case len(c.Notify) > 0 && !filepath.IsAbs(c.Notify[0]):
 		return fmt.Errorf("notify's program must be an absolute path: %q", c.Notify[0])
+	case c.Base != nil && (!repoName.MatchString(c.Base.Repo) || owner(c.Base.Repo) != owner(c.Repo) || c.Base.Repo == c.Repo || c.Base.Repo == c.Tap):
+		return fmt.Errorf("[base]'s repo is a repository of its own under %s, the owner the app's installation is on: %q", owner(c.Repo), c.Base.Repo)
+	case c.Base != nil && c.Base.VM != nil:
+		if err := c.Base.VM.check(); err != nil {
+			return err
+		}
 	}
 	for _, u := range []string{c.GitURL, c.API, c.Uploads} {
 		if !strings.HasPrefix(u, "https://") {

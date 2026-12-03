@@ -27,10 +27,13 @@ command -v systemctl >/dev/null || die "needs systemd"
 missing=()
 for c in git bash curl ssh-keygen podman; do command -v "$c" >/dev/null || missing+=("$c"); done
 ((${#missing[@]} == 0)) || die "install ${missing[*]} first (dnf install or apt install)"
-# arm64's base builds under qemu-user on any other machine: binfmt's handler, registered once.
-if [[ $(uname -m) != aarch64 && ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then
-  echo "install: no qemu-aarch64 handler in binfmt_misc: the co-signer rebuilds releases without it, but bases need it (see the setup page)" >&2
-fi
+# A base's builds run in a KVM VM of QEMU's, in bubblewrap's sandbox, with passt's network, and keep
+# their builder images with skopeo; arm64's run under qemu-user inside it, whose handler the VM
+# registers itself.
+for c in qemu-system-x86_64 passt skopeo bwrap; do
+  command -v "$c" >/dev/null || echo "install: no $c: the co-signer rebuilds releases without it, but bases need it (see the setup page)" >&2
+done
+[[ -c /dev/kvm ]] || echo "install: no /dev/kvm: the co-signer rebuilds releases without it, but bases need it" >&2
 
 if ! id "$user" >/dev/null 2>&1; then
   useradd --system --user-group --home-dir "$state" --no-create-home --shell /usr/sbin/nologin "$user"
@@ -51,11 +54,12 @@ fi
 install -d -m 0750 -o root -g "$user" "$etc"
 # The state folder, which no build's container can reach, and the build folder, all the containers
 # and the podman service write: its HOME, with podman's config and storage.
-install -d -m 0700 -o "$user" -g "$user" "$state" "$state/src" "$state/stage" "$state/cache" "$build" "$build/work" \
+install -d -m 0700 -o "$user" -g "$user" "$state" "$state/src" "$state/stage" "$state/cache" \
+  "$state/src-base" "$state/stage-base" "$state/images" "$build" "$build/work" \
   "$build/.config" "$build/.local" "$build/.local/share" "$build/.local/share/containers"
 install -m 0755 -o root -g root "$bin" /usr/local/bin/devvm-cosign
 rm -f /etc/systemd/system/devvm-cosign.service
-for u in devvm-cosign@.service devvm-cosign.timer devvm-cosign-podman.service devvm-cosign-failed.service; do
+for u in devvm-cosign@.service devvm-cosign.timer devvm-cosign-releases.timer devvm-cosign-podman.service devvm-cosign-failed.service; do
   install -m 0644 -o root -g root "$here/$u" "/etc/systemd/system/$u"
 done
 if [[ -f $etc/base.key ]]; then
@@ -67,9 +71,10 @@ systemctl daemon-reload
 cat <<EOF
 Installed /usr/local/bin/devvm-cosign and its units. What's left, as the setup page says:
   1. $etc/config.toml (root's, group $user, mode 0640), and its key files, root's, mode 0600;
-     with a base key, run this script again to load it
+     with a base key, run this script again to load it, and for its builds, the VM that
+     packaging/cosign/build-vm.sh makes, in $state/vm, root's, mode 0644, pinned in [base.vm]
   2. devvm's checkout at the release tag you checked, where the config says
   3. systemctl start devvm-cosign@check devvm-cosign@init, and read what they did with
      journalctl -u devvm-cosign@check -u devvm-cosign@init
-  4. systemctl enable --now devvm-cosign.timer
+  4. systemctl enable --now devvm-cosign.timer devvm-cosign-releases.timer
 EOF

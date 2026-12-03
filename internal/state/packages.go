@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/paths"
 )
 
@@ -81,7 +82,7 @@ func ReadPackageSet(d paths.Dirs, key string) (PackageSet, error) {
 }
 
 func (s PackageSet) valid() bool {
-	if s.Kernel != "" && !bundleKey.MatchString(s.Kernel) {
+	if s.Kernel != "" && !baseindex.IsKey(s.Kernel) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -116,7 +117,7 @@ func PackageSetKeys(d paths.Dirs) ([]string, error) {
 	}
 	var keys []string
 	for _, e := range entries {
-		if k, ok := strings.CutSuffix(e.Name(), ".json"); ok && imageKey.MatchString(k) && e.Type().IsRegular() {
+		if k, ok := strings.CutSuffix(e.Name(), ".json"); ok && baseindex.IsKey(k) && e.Type().IsRegular() {
 			keys = append(keys, k)
 		}
 	}

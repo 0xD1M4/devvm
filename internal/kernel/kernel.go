@@ -7,14 +7,10 @@
 package kernel
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"io"
-	"regexp"
-	"strconv"
-	"strings"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/safefile"
@@ -124,16 +120,8 @@ type Record struct {
 // Deb is one of the .deb files a bundle was made of.
 type Deb struct{ Name, Version, Sum string }
 
-// recordMax is the most of a bundle.txt devvm reads: a few lines of its
-// own and one for each of its handful of packages.
-const recordMax = 64 << 10
-
-var (
-	// release is a kernel release a bundle is of: 7.0.0-44-generic, with
-	// its ABI, 7.0.0-44.
-	release    = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-generic$`)
-	recordWord = regexp.MustCompile(`^[A-Za-z0-9.+:~_-]+$`)
-)
+// recordMax is the most of a bundle.txt devvm reads.
+const recordMax = baseindex.MaxBundleRecord
 
 // ErrRecord is a bundle.txt devvm can't read.
 var ErrRecord = errors.New("not a kernel bundle's record")
@@ -142,79 +130,25 @@ var ErrRecord = errors.New("not a kernel bundle's record")
 // "release", "arch", "snapshot" and "busybox-static" with its value, and
 // "deb NAME VERSION SHA256" lines, every word of a package's characters.
 // Anything else, a line twice or a release that isn't a kernel's whose
-// package version starts with its ABI, is ErrRecord with why.
+// package version starts with its ABI, is ErrRecord with why: baseindex
+// owns the format, which the co-signer reads too.
 func ParseRecord(data []byte) (Record, error) {
-	if len(data) > recordMax {
-		return Record{}, recordErr("it's over " + strconv.Itoa(recordMax>>10) + " KiB")
-	}
-	var rec Record
-	seen := map[string]bool{}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) < 2 {
-			return Record{}, recordErr("a line that isn't one: " + strconv.Quote(sc.Text()))
-		}
-		for _, w := range f[1:] {
-			if !recordWord.MatchString(w) {
-				return Record{}, recordErr("it has " + strconv.Quote(w))
-			}
-		}
-		if f[0] != "deb" && seen[f[0]] {
-			return Record{}, recordErr("it has two " + f[0] + " lines")
-		}
-		seen[f[0]] = true
-		if err := rec.set(f); err != nil {
-			return Record{}, err
-		}
-	}
-	if err := sc.Err(); err != nil {
+	r, err := baseindex.ParseBundleRecord(data)
+	if err != nil {
 		return Record{}, recordErr(err.Error())
 	}
-	m := release.FindStringSubmatch(rec.Release)
-	switch {
-	case m == nil:
-		return Record{}, recordErr("its release isn't a kernel's: " + strconv.Quote(rec.Release))
-	case !strings.HasPrefix(rec.PackageVersion, m[1]+"."):
-		return Record{}, recordErr("the kernel's package version " + rec.PackageVersion + " isn't release " + rec.Release + "'s")
-	case !image.IsKey(rec.Key):
-		return Record{}, recordErr("its key isn't one: " + strconv.Quote(rec.Key))
+	rec := Record{
+		Bundle: image.Bundle{PackageVersion: r.PackageVersion, Arch: r.Arch, Snapshot: r.Snapshot, Busybox: r.Busybox},
+		Key:    r.Key, Release: r.Release,
+	}
+	for _, d := range r.Debs {
+		rec.Debs = append(rec.Debs, Deb(d))
 	}
 	return rec, nil
 }
 
-// set sets the field of rec a line's words, f, give.
-func (rec *Record) set(f []string) error {
-	switch {
-	case f[0] == "deb" && len(f) == 4:
-		rec.Debs = append(rec.Debs, Deb{f[1], f[2], f[3]})
-	case len(f) != 2:
-		return recordErr("a line that isn't one: " + strconv.Quote(strings.Join(f, " ")))
-	case f[0] == "key":
-		rec.Key = f[1]
-	case f[0] == "package-version":
-		rec.PackageVersion = f[1]
-	case f[0] == "release":
-		rec.Release = f[1]
-	case f[0] == "arch":
-		rec.Arch = f[1]
-	case f[0] == "snapshot":
-		rec.Snapshot = f[1]
-	case f[0] == "busybox-static":
-		rec.Busybox = f[1]
-	default:
-		return recordErr("it has " + strconv.Quote(f[0]))
-	}
-	return nil
-}
-
 // ABI is the kernel's ABI, its release without its flavour: 7.0.0-44.
-func (rec Record) ABI() string {
-	if m := release.FindStringSubmatch(rec.Release); m != nil {
-		return m[1]
-	}
-	return ""
-}
+func (rec Record) ABI() string { return baseindex.BundleRecord{Release: rec.Release}.ABI() }
 
 func recordErr(why string) error { return &RecordError{Why: why} }
 

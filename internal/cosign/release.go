@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/minisign"
 )
 
@@ -118,7 +120,7 @@ func (c *Cosigner) release(ctx context.Context, s *State, cd candidate, rs []Rel
 	if _, refused := l.refusedRun(cd.run.ID); refused {
 		return nil // held reports it, with no download
 	}
-	draft, err := c.ownDraft(ctx, l, v, cd.tag, rs)
+	draft, err := c.in(c.Repo).ownDraft(ctx, l, v, cd.tag, rs)
 	if err != nil {
 		return err
 	}
@@ -127,11 +129,19 @@ func (c *Cosigner) release(ctx context.Context, s *State, cd candidate, rs []Rel
 	if _, ok := draft.asset(legacySig); signed != "" && draft.ID != 0 && c.Release.Legacy != nil && !ok {
 		return errLegacy
 	}
+	// A release signed before and held for its base waits with no download
+	// either: CI's whole artifact would otherwise come again on every run
+	// of its 24 hours.
+	if signed != "" && draft.ID != 0 {
+		if err := c.waitForBase(ctx, s, cd); err != nil {
+			return err
+		}
+	}
 	if signed == "" && c.built {
 		return errNextRun // with no download
 	}
 	parse := func(data []byte) (Manifest, error) { return ParseSums(v, data) }
-	h, err := c.stage(ctx, &c.Release, cd.run, sumsName, parse)
+	h, err := c.stage(ctx, &c.Release, cd.run, sumsName, "stage", parse)
 	if err != nil {
 		return err
 	}
@@ -151,7 +161,7 @@ func (c *Cosigner) release(ctx context.Context, s *State, cd candidate, rs []Rel
 		}
 		// The build took CI's files off the disk: staged again, and the
 		// same manifest, for the upload.
-		again, err := c.stage(ctx, &c.Release, cd.run, sumsName, parse)
+		again, err := c.stage(ctx, &c.Release, cd.run, sumsName, "stage", parse)
 		if err != nil {
 			return err
 		}
@@ -163,11 +173,22 @@ func (c *Cosigner) release(ctx context.Context, s *State, cd candidate, rs []Rel
 	return c.publishRelease(ctx, s, cd, draft, h)
 }
 
+// An inRepo is the co-signer's calls on one repository's releases, the
+// same for devvm's and the base repository's: its own draft, an upload
+// that's safe to retry, and a download of an asset.
+type inRepo struct {
+	c    *Cosigner
+	repo string
+}
+
+// in is the co-signer's calls on repo's releases.
+func (c *Cosigner) in(repo string) inRepo { return inRepo{c: c, repo: repo} }
+
 // ownDraft is the draft release of tag that the co-signer made for key,
 // or an empty Release when it has none to use: none made, or one deleted
 // since. A draft of tag that it didn't make is refused, as it makes the
-// one it publishes.
-func (c *Cosigner) ownDraft(ctx context.Context, l *Ledger, key, tag string, rs []Release) (Release, error) {
+// one it publishes. rs is the repository's releases.
+func (in inRepo) ownDraft(ctx context.Context, l *Ledger, key, tag string, rs []Release) (Release, error) {
 	id := l.draft(key)
 	var mine Release
 	for _, r := range rs {
@@ -183,7 +204,7 @@ func (c *Cosigner) ownDraft(ctx context.Context, l *Ledger, key, tag string, rs 
 		return mine, nil
 	}
 	// Not in the list read: read it by its ID.
-	r, err := c.GitHub.Release(ctx, c.Repo, id)
+	r, err := in.c.GitHub.Release(ctx, in.repo, id)
 	switch {
 	case isStatus(err, 404):
 		return Release{}, nil
@@ -369,7 +390,7 @@ func (c *Cosigner) publishRelease(ctx context.Context, s *State, cd candidate, d
 	if c.Release.Legacy != nil {
 		keep = legacySig
 	}
-	ids, err := c.upload(ctx, draft, h.assets(sig), keep)
+	ids, err := c.in(c.Repo).upload(ctx, draft, h.assets(sig), keep)
 	if err != nil {
 		return err
 	}
@@ -379,7 +400,7 @@ func (c *Cosigner) publishRelease(ctx context.Context, s *State, cd candidate, d
 		return err
 	}
 	if c.Release.Legacy != nil {
-		old, a, err := c.download(ctx, now, legacySig, maxSig)
+		old, a, err := c.in(c.Repo).download(ctx, now, legacySig, maxSig)
 		if errors.Is(err, errWaiting) {
 			return errLegacy
 		} else if err != nil {
@@ -400,6 +421,9 @@ func (c *Cosigner) publishRelease(ctx context.Context, s *State, cd candidate, d
 	} else if !found || obj != s.Release.Tags[v] {
 		return fmt.Errorf("not published: %s now names %q, not the tag object %s the co-signer checked; find out who moved it", cd.tag, obj, s.Release.Tags[v])
 	}
+	if err := c.waitForBase(ctx, s, cd); err != nil {
+		return err
+	}
 	// GitHub's latest only when it's newer than every release published,
 	// so a release published after a newer one, as when the old key signs
 	// the newer one's draft first, never moves the latest back.
@@ -412,11 +436,94 @@ func (c *Cosigner) publishRelease(ctx context.Context, s *State, cd candidate, d
 		return c.save(s)
 	}
 	l.Published[v] = true
+	delete(s.Release.Keys, v)
 	if err := c.save(s); err != nil {
 		return err
 	}
 	c.logf("%s: published", cd.tag)
 	return c.finish(ctx, s, cd.tag, cd.v)
+}
+
+// baseWait is how long a release waits for its base before it's
+// published anyway, with an alert.
+const baseWait = 24 * time.Hour
+
+// waitForBase is errWaiting while release cd waits for its base: the
+// newest base the co-signer published has no root built from cd's
+// recipe, named by its tag or with the keys the tag's own devvm-basebuild
+// works out at that base's snapshot, so a first run of the release would
+// build its base where it should download it. It waits for at most
+// baseWait from the first run that held it, then the release is published
+// with an alert; devvm-cosign release-now publishes it at once. A tag with
+// no devvm-basebuild has no base to wait for, nor does any while the
+// co-signer has no base keys.
+func (c *Cosigner) waitForBase(ctx context.Context, s *State, cd candidate) error {
+	v := cd.v.raw
+	if c.Base == nil || s.Release.Now[v] {
+		return nil
+	}
+	idx, ok, err := (baser{c}).signedIndex(s, newestPublished(*s))
+	if err != nil {
+		return err
+	}
+	if ok {
+		if slices.ContainsFunc(idx.Roots, func(r baseindex.Root) bool { return r.Tag == cd.tag }) {
+			return nil
+		}
+		keys, err := c.rootKeys(ctx, s, cd, idx.Snapshot)
+		switch {
+		case errors.Is(err, errNoRecipe):
+			return nil
+		case err != nil && !errors.Is(err, errNoBaseBuild):
+			// Keys it can't work out are a root it can't find: the release
+			// still waits no more than baseWait.
+			c.logf("%s: its roots' keys: %v", cd.tag, err)
+		case err == nil && hasRoots(idx, keys):
+			return nil
+		}
+	}
+	now := c.now()
+	if s.Release.Held[v] == 0 {
+		s.Release.Held[v] = now.Unix()
+		if err := c.save(s); err != nil {
+			return err
+		}
+	}
+	since := time.Unix(s.Release.Held[v], 0)
+	if now.Sub(since) < baseWait {
+		return fmt.Errorf("%w for its base: the newest base has no root built from its recipe, so it waits up to 24 hours from %s (devvm-cosign release-now %s publishes it at once)", errWaiting, since.UTC().Format(time.RFC3339), v)
+	}
+	if raise(s, "base-wait:"+v, "published without its base, after waiting 24 hours for one: its first runs build base until a base with its recipe's root is published; find out why CI's base workflow or the co-signer's build didn't make one") {
+		return c.save(s)
+	}
+	return nil
+}
+
+// rootKeys is the keys of cd's roots at the snapshot at (RootKeys), which
+// build the tag's devvm-basebuild, for minutes: worked out once for each
+// snapshot, and kept in the state while the release waits for its base.
+func (c *Cosigner) rootKeys(ctx context.Context, s *State, cd candidate, at string) (map[string]string, error) {
+	v := cd.v.raw
+	if k, ok := s.Release.Keys[v]; ok && k.Snapshot == at {
+		return k.Keys, nil
+	}
+	keys, err := c.BaseBuilder.RootKeys(ctx, cd.tag, at)
+	if err != nil {
+		return nil, err
+	}
+	s.Release.Keys[v] = HeldKeys{Snapshot: at, Keys: keys}
+	return keys, c.save(s)
+}
+
+// hasRoots is whether idx has a root of each key in keys, on its
+// architecture, and keys has one for each architecture a base is for.
+func hasRoots(idx baseindex.Index, keys map[string]string) bool {
+	for _, arch := range baseindex.Arches() {
+		if _, _, ok := idx.Entry(keys[arch], arch); keys[arch] == "" || !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // publishedRelease looks at r, a published release: one the co-signer
@@ -437,6 +544,7 @@ func (c *Cosigner) publishedRelease(ctx context.Context, s *State, r Release) er
 			return c.save(s)
 		}
 		l.Published[v.raw] = true
+		delete(s.Release.Keys, v.raw)
 		if err := c.save(s); err != nil {
 			return err
 		}
@@ -450,7 +558,7 @@ func (c *Cosigner) publishedRelease(ctx context.Context, s *State, r Release) er
 // and the old key's while the bridge lasts, every file has its SHA-256,
 // downloaded, and its title and notes are the co-signer's.
 func (c *Cosigner) checkPublished(ctx context.Context, s *State, r Release, v version) error {
-	data, _, err := c.download(ctx, r, sumsName, maxManifest)
+	data, _, err := c.in(c.Repo).download(ctx, r, sumsName, maxManifest)
 	if err != nil {
 		return err
 	}
@@ -463,7 +571,7 @@ func (c *Cosigner) checkPublished(ctx context.Context, s *State, r Release, v ve
 	}
 	sigs := map[minisign.Role][]byte{}
 	for _, role := range []minisign.Role{minisign.CI, minisign.Cosign} {
-		if sigs[role], _, err = c.download(ctx, r, minisign.SigName(sumsName, role), maxSig); err != nil {
+		if sigs[role], _, err = c.in(c.Repo).download(ctx, r, minisign.SigName(sumsName, role), maxSig); err != nil {
 			return err
 		}
 		if err := c.Release.Keys.CheckRole(role, m.Data, sigs[role], v.raw); err != nil {
@@ -472,7 +580,7 @@ func (c *Cosigner) checkPublished(ctx context.Context, s *State, r Release, v ve
 	}
 	names := []string{minisign.SigName(sumsName, minisign.CI), minisign.SigName(sumsName, minisign.Cosign)}
 	if c.Release.Legacy != nil {
-		old, _, err := c.download(ctx, r, legacySig, maxSig)
+		old, _, err := c.in(c.Repo).download(ctx, r, legacySig, maxSig)
 		if err != nil {
 			return err
 		}

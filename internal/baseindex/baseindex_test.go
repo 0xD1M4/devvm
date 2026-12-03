@@ -1,6 +1,11 @@
 package baseindex
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -334,6 +339,108 @@ func TestEntry(t *testing.T) {
 	}
 	if f := FileOf(r.Files, RoleKernel); f.Name != "" {
 		t.Errorf("FileOf kernel on a root: %+v", f)
+	}
+}
+
+// A published file's contents are each file inside it, in order, with
+// its SHA-256 and size: a tar in gzip's, or a gzip's one file, named as
+// asked; a folder, a link, a name an index can't give or too many files
+// are refused.
+func TestReadContents(t *testing.T) {
+	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+	tgz := func(hs ...tar.Header) []byte {
+		var b bytes.Buffer
+		zw := gzip.NewWriter(&b)
+		tw := tar.NewWriter(zw)
+		for _, h := range hs {
+			data := strings.Repeat("x", int(h.Size))
+			if err := tw.WriteHeader(&h); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte(data)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	reg := func(name string, size int64) tar.Header {
+		return tar.Header{Name: name, Size: size, Mode: 0o444, Typeflag: tar.TypeReg}
+	}
+	got, err := ReadContents(bytes.NewReader(tgz(reg("root.erofs", 3), reg("template.raw", 5))), "base-x.tar.gz", "")
+	want := []Inner{{Name: "root.erofs", SHA256: sum("xxx"), Size: 3}, {Name: "template.raw", SHA256: sum("xxxxx"), Size: 5}}
+	if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("a tar: %v, %v", got, err)
+	}
+	var one bytes.Buffer
+	zw := gzip.NewWriter(&one)
+	_, _ = zw.Write([]byte("modules"))
+	_ = zw.Close()
+	got, err = ReadContents(bytes.NewReader(one.Bytes()), "modules-full-x.erofs.gz", "modules-full.erofs")
+	if err != nil || len(got) != 1 || got[0] != (Inner{Name: "modules-full.erofs", SHA256: sum("modules"), Size: 7}) {
+		t.Errorf("one file: %v, %v", got, err)
+	}
+	many := make([]tar.Header, MaxContents+1)
+	for i := range many {
+		many[i] = reg(fmt.Sprintf("f%d", i), 0)
+	}
+	if _, _, err := hashUpTo(strings.NewReader("12345"), 4); err == nil {
+		t.Error("a file past its bound hashed")
+	}
+	if _, err := ReadContents(bytes.NewReader([]byte("plain")), "modules-full-x.erofs.gz", "m"); err == nil {
+		t.Error("one file that isn't gzip read")
+	}
+	if _, err := ReadContents(bytes.NewReader(one.Bytes()[:len(one.Bytes())-6]), "modules-full-x.erofs.gz", "m"); err == nil {
+		t.Error("one file cut short read")
+	}
+	for name, data := range map[string][]byte{
+		"a folder":     tgz(tar.Header{Name: "d/", Mode: 0o755, Typeflag: tar.TypeDir}),
+		"a link":       tgz(tar.Header{Name: "l", Linkname: "/etc/passwd", Typeflag: tar.TypeSymlink}),
+		"a path":       tgz(reg("../x", 1)),
+		"a dot file":   tgz(reg(".x", 1)),
+		"too many":     tgz(many...),
+		"not gzip":     []byte("plain"),
+		"a cut stream": tgz(reg("root.erofs", 3))[:20],
+	} {
+		if _, err := ReadContents(bytes.NewReader(data), "base-x.tar.gz", ""); err == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+}
+
+// A bundle.txt is read whole, as bundle.sh writes it, and anything else
+// is refused, saying why.
+func TestParseBundleRecord(t *testing.T) {
+	const good = "key 9f8e7d6c5b4a\npackage-version 7.0.0-44.44\nrelease 7.0.0-44-generic\narch arm64\n" +
+		"snapshot 20261201T000000Z\nbusybox-static 1:1.37.0-6ubuntu1\ndeb linux-image 7.0.0-44.44 " + sumA + "\n"
+	rec, err := ParseBundleRecord([]byte(good))
+	if err != nil || rec.Key != "9f8e7d6c5b4a" || rec.PackageVersion != "7.0.0-44.44" || rec.Arch != "arm64" || rec.Busybox != "1:1.37.0-6ubuntu1" ||
+		len(rec.Debs) != 1 || rec.Debs[0] != (BundleDeb{"linux-image", "7.0.0-44.44", sumA}) || rec.ABI() != "7.0.0-44" {
+		t.Fatalf("%+v, %v", rec, err)
+	}
+	if (BundleRecord{Release: "x"}).ABI() != "" || !IsKey("9f8e7d6c5b4a") || IsKey("x") || !IsBundleWord("1:1.0") || IsBundleWord("a b") {
+		t.Error("ABI, IsKey or IsBundleWord")
+	}
+	for name, data := range map[string]string{
+		"too long":          strings.Repeat("x", MaxBundleRecord+1),
+		"a blank line":      good + "\n",
+		"an odd word":       strings.Replace(good, "arch arm64", "arch arm$64", 1),
+		"a line twice":      good + "arch amd64\n",
+		"a short deb":       good + "deb x 1\n",
+		"an unknown line":   good + "colour blue\n",
+		"two words":         strings.Replace(good, "arch arm64", "arch arm 64", 1),
+		"not a kernel":      strings.Replace(good, "7.0.0-44-generic", "7.0.0-44-lowlatency", 1),
+		"another version":   strings.Replace(good, "package-version 7.0.0-44.44", "package-version 7.0.0-45.45", 1),
+		"a key that is not": strings.Replace(good, "9f8e7d6c5b4a", "9f8e", 1),
+	} {
+		if _, err := ParseBundleRecord([]byte(data)); err == nil {
+			t.Errorf("%s: read", name)
+		}
 	}
 }
 

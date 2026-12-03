@@ -37,11 +37,12 @@ import (
 // steps hand over, so the workflow itself only runs commands.
 
 // The plan's decisions: build a base, re-sign the published one with a
-// new serial and expiry, or nothing.
+// new serial and expiry, withdraw a root from it, or nothing.
 const (
-	decideBuild   = "build"
-	decideResign  = "resign"
-	decideNothing = "nothing"
+	decideBuild    = "build"
+	decideResign   = "resign"
+	decideWithdraw = "withdraw"
+	decideNothing  = "nothing"
 )
 
 // The plan's rules: a base whose archive changed is built again once its
@@ -227,6 +228,9 @@ type planIn struct {
 	changed       bool
 	kernels       map[string]string
 	force, resign bool
+	// withdraw is the key of a root the plan is asked to withdraw, "" for
+	// none.
+	withdraw string
 }
 
 // decide is what a run of CI's base workflow does, and why. It re-signs
@@ -252,6 +256,14 @@ func decide(in planIn) (string, string, error) {
 func decision(in planIn) (string, string, error) {
 	p := in.published
 	switch {
+	case in.withdraw != "" && p == nil:
+		return "", "", errors.New("--withdraw: no base is published to withdraw a root from")
+	case in.withdraw != "" && !slices.ContainsFunc(p.Roots, func(r baseindex.Root) bool { return r.Key == in.withdraw }):
+		return "", "", fmt.Errorf("--withdraw: %s has no root %s", baseindex.Tag(p.Serial), in.withdraw)
+	case in.withdraw != "" && !slices.ContainsFunc(p.Roots, func(r baseindex.Root) bool { return r.Key != in.withdraw }):
+		return "", "", fmt.Errorf("--withdraw: %s's only root is %s, and an index needs one", baseindex.Tag(p.Serial), in.withdraw)
+	case in.withdraw != "":
+		return decideWithdraw, "asked to withdraw the root " + in.withdraw + " from " + baseindex.Tag(p.Serial), nil
 	case in.resign && p == nil:
 		return "", "", errors.New("--resign: no base is published to re-sign")
 	case in.resign:
@@ -343,6 +355,8 @@ type planFile struct {
 	Snapshot  string   `json:"snapshot"`
 	Recipes   []recipe `json:"recipes"`
 	Published string   `json:"published"`
+	// Withdraw is the key of the root a withdrawal takes out.
+	Withdraw string `json:"withdraw,omitempty"`
 }
 
 // A job is one build of the workflow's matrix: a recipe, by its tag and
@@ -424,7 +438,7 @@ func (o *opts) plan(ctx context.Context, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	in := planIn{now: o.now(), recipes: recipes, force: o.force, resign: o.resign, snapshot: o.snapshot}
+	in := planIn{now: o.now(), recipes: recipes, force: o.force, resign: o.resign, withdraw: o.withdraw, snapshot: o.snapshot}
 	if in.snapshot == "" {
 		in.snapshot = ubuntu.SnapshotBefore(in.now)
 	}
@@ -446,8 +460,11 @@ func (o *opts) plan(ctx context.Context, stdout io.Writer) error {
 		return err
 	}
 	p := planFile{Decision: decision, Why: why, Snapshot: in.snapshot}
-	if decision == decideResign {
+	if decision == decideResign || decision == decideWithdraw {
 		p.Snapshot = in.published.Snapshot
+	}
+	if decision == decideWithdraw {
+		p.Withdraw = in.withdraw
 	}
 	if decision == decideBuild {
 		p.Recipes = distinct(in.recipes)
@@ -464,13 +481,13 @@ func (o *opts) plan(ctx context.Context, stdout io.Writer) error {
 }
 
 // read fills in what in's decision reads beyond the published index,
-// unless it's asked to re-sign, which reads nothing more: each recipe's
+// unless it's asked to re-sign or withdraw, which read nothing more: each recipe's
 // keys at the snapshot and the published one's (keyed), the snapshot
 // pinned as devvm pins one, so CI never builds at a snapshot devvm would
 // refuse; and, with a published base and not asked to build, whether the
 // archive and its kernels moved on since.
 func (o opts) read(ctx context.Context, in *planIn) error {
-	if in.resign {
+	if in.resign || in.withdraw != "" {
 		return nil
 	}
 	in.recipes = o.keyed(ctx, in.recipes, in.snapshot, in.published)

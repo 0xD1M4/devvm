@@ -232,6 +232,7 @@ gh workflow run base.yml --repo devvmhq/devvm --ref main                     # d
 gh workflow run base.yml --repo devvmhq/devvm --ref main -f force=true       # build, whatever's due
 gh workflow run base.yml --repo devvmhq/devvm --ref main -f resign=true      # re-sign the published index, building nothing
 gh workflow run base.yml --repo devvmhq/devvm --ref main -f waiting=v<version>   # build for a release that isn't published yet
+gh workflow run base.yml --repo devvmhq/devvm --ref main -f withdraw=<root key>  # the published index without that root
 ```
 
 Only one run goes at a time on each branch, and a run that waits behind it is replaced by a newer one that comes to wait. A release's base doesn't depend on its own run, because every run builds for each release tag newer than every published release. Every job's token can read the repo and nothing else, except that the sign job's can also make the attestation, so the workflow can't publish anything. The decision and the index are Go, in `devvm-basebuild`, and the steps that are git's and Go's own are `scripts/base-ci.sh`, so the workflow file only calls them. It runs four jobs:
@@ -242,17 +243,18 @@ Only one run goes at a time on each branch, and a run that waits behind it is re
    - `devvm-basebuild plan` reads the newest published index, checked with `main`'s base keys, and decides at the snapshot of the hour before now, which it pins as devvm pins one. Each tag's root keys come from that tag's own `devvm-basebuild key`, never `main`'s, whose recipe may differ, so changing `key`'s or `build`'s flags or `index-ARCH.json`'s form on `main` breaks the bases of the releases already in the window. The plan hands its decision and the SHA-256 of its `plan.json` on as the job's outputs, which no later job can change, and its folder as the artifact `plan`. `compare` and `index` check its `plan.json` against that SHA-256, and `index` checks the published index in it again with `main`'s base keys.
 2. **The builds** run each recipe on each architecture, on GitHub's native `ubuntu-24.04` and `ubuntu-24.04-arm` runners, twice, as copies a and b. Each checks out the release's commit, installs that release's Go from its own `mise.lock`, and runs its `devvm-basebuild build` under the runner's Docker with `--tries 3`. A build that fails because Ubuntu's archive or its snapshot service didn't answer, which exits 75 or 76, because its snapshot couldn't be pinned, or because its container couldn't get ready, is tried again after a minute, and any other failure ends it. Each copy hands over its fragment, `index-ARCH.json`, and copy a hands over its files too.
 3. **The compare job** checks that copies a and b gave the same files, by their SHA-256s and those of every file inside them. When they differ, it fails the run and logs each side's SHA-256s, because a recipe that doesn't build the same bytes twice would fail the co-signer's rebuild an hour later. It catches a recipe that isn't deterministic, not a build runner that was taken over, which could replace both copies' artifacts: the co-signer's own rebuild is what catches that.
-4. **The sign job** runs in the `base` environment, which only `main` may use, with no required reviewer, because it runs unattended. `devvm-basebuild index` writes the index from copy a's builds, or from the published index for a re-sign, once the plan's signatures on that index check out again with `main`'s base keys, and `devvm-basebuild sign` signs it with CI's base key, the environment's secret `BASE_CI_KEY`, which goes to it through a pipe. The signature has to check out with `main`'s `packaging/keys/base-ci.pub`. The job adds an attestation of every file and hands over the artifact `base`, kept for 30 days.
+4. **The sign job** runs in the `base` environment, which only `main` may use, with no required reviewer, because it runs unattended. `devvm-basebuild index` writes the index from copy a's builds, or from the published index for a re-sign or a withdrawal, once the plan's signatures on that index check out again with `main`'s base keys, and `devvm-basebuild sign` signs it with CI's base key, the environment's secret `BASE_CI_KEY`, which goes to it through a pipe. The signature has to check out with `main`'s `packaging/keys/base-ci.pub`. The job adds an attestation of every file and hands over the artifact `base`, kept for 30 days.
 
 The plan decides on one of these, in order:
 
+- **Withdraw,** when you asked for it, which needs a published base with that root and another: its index is the published one without the root, on either architecture, and without the kernels only it booted. The co-signer signs it only once `devvm-cosign withdraw` asked it to ([Withdrawing a base](cosigner.md#withdrawing-a-base)).
 - **Re-sign,** when you asked for it, which needs a published base.
 - **Re-sign,** when no release in the window can build a base, such as when every tag fails its checks, and the published index expires within 21 days.
 - **Nothing,** when no release in the window can build a base otherwise.
 - **Build,** when you asked for it, or when no base is published yet.
 - **Build,** when the published snapshot is 50 days old, because a re-sign of it would soon be refused at 60.
 - **Build,** when one is due and the published index doesn't expire within 7 days. One is due when a release in the window has no root in the published index on an architecture, when the snapshot's kernel on an architecture is newer than the published bundle there, or when the snapshot's `InRelease` files differ from the published snapshot's and that snapshot is at least 44 hours old. So bases are built about every other day, and sooner for a release or a kernel.
-- **Re-sign,** when the published index expires within 21 days. With builds about every other day this happens only while builds keep failing, so the published base doesn't lapse because of them. Until the co-signer checks an earlier release's files by their tags, it refuses a re-sign, as [Bases](cosigner.md#bases) says.
+- **Re-sign,** when the published index expires within 21 days. With builds about every other day this happens only while builds keep failing, so the published base doesn't lapse because of them.
 - **Build,** when one is due.
 - **Nothing** otherwise.
 
@@ -262,7 +264,7 @@ When the published index can't be read or doesn't check out, the plan stops, unl
 - **Its serial** is the time CI wrote it, or the second after the published serial when that's later, and it expires 30 days on.
 - **Each file** is in the new release, `base-<serial>`, unless the published index names a file of the same name and SHA-256, whose release it keeps, and only the new files go into the artifact.
 - **Every bundle** is a root's and comes with its full set of modules, because devvm takes a bundle alone with the record of a root that boots it, and downloads a full set only while an index lists it.
-- **A re-sign** keeps the published index's snapshot, roots, kernels and files, and changes only its serial and expiry.
+- **A re-sign** keeps the published index's snapshot, roots, kernels and files, and changes only its serial and expiry, and a withdrawal does the same with fewer roots.
 
 The workflow pins every action by its commit and uses no other action than checkout, upload-artifact, download-artifact and attest-build-provenance. It keeps no cache, and installs Go with `scripts/base-ci.sh` rather than an action, with `GOTOOLCHAIN=local`, so no job builds with a Go it didn't check.
 
