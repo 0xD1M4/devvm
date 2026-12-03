@@ -140,6 +140,37 @@ func TestSlimSources(t *testing.T) {
 	}
 }
 
+// The snapshot's pins name its host as apt names a source's origin, with
+// no port, so an address with one, as a test's is, still pins it: the
+// snapshot's at 900 (sources), and the tools' at 1001 while they install.
+func TestSlimSnapshotOrigin(t *testing.T) {
+	h := newSlimHarness(t)
+	h.lend(t, "cp", "mkdir", "rm", "awk", "sed")
+	h.fake(t, "apt-get", "exit 0")
+	h.fake(t, "apt-cache", `case $1 in policy) cat "$T/prefs" > /dev/null; echo "  Candidate: 1"; echo " *** 1 1001"; echo "        1001 http://127.0.0.1:9/ubuntu/20261128T000000Z resolute/main arm64 Packages" ;; esac`)
+	h.fake(t, "dpkg-query", "echo 1")
+	snapshotIn(t, h, "resolute", "resolute-updates", "resolute-security")
+	for _, d := range []string{"vm/etc/apt/sources.list.d", "vm/etc/apt/preferences.d", "vm/var/lib/apt/lists"} {
+		must(t, os.MkdirAll(filepath.Join(h.dir, d), 0o750))
+	}
+	const url = "http://127.0.0.1:9/ubuntu/20261128T000000Z"
+	if out, code := h.exit(t, slimBash(t), "build.sh", "sources", url); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	pin, err := os.ReadFile(filepath.Join(h.dir, "vm/etc/apt/preferences.d/devvm-snapshot"))
+	if err != nil || !strings.Contains(string(pin), "Pin: origin \"127.0.0.1\"\n") {
+		t.Errorf("the snapshot's pin: %q, %v", pin, err)
+	}
+	// The tools' pin, as pin_tools writes it while tools runs.
+	must(t, os.WriteFile(filepath.Join(h.dir, "prefs"), nil, 0o600))
+	h.fake(t, "apt-cache", `case $1 in policy) [ -f "$T/vm/etc/apt/preferences.d/00devvm-tools" ] && cp "$T/vm/etc/apt/preferences.d/00devvm-tools" "$T/tools-pin"; echo "  Candidate: 1" ;; depends) ;; esac`)
+	_, _ = h.exit(t, slimBash(t), "build.sh", "tools")
+	tools, err := os.ReadFile(filepath.Join(h.dir, "tools-pin"))
+	if err != nil || !strings.Contains(string(tools), "Pin: origin \"127.0.0.1\"\n") {
+		t.Errorf("the tools' pin: %q, %v", tools, err)
+	}
+}
+
 // build.sh sources refuses to add the snapshot when apt would read a
 // source after it, as apt would then download from the snapshot first.
 func TestSlimSourcesLast(t *testing.T) {

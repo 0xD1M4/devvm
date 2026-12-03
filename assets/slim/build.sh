@@ -85,15 +85,21 @@ listprefix() {
   printf '%s_' "${u//\//_}"
 }
 
+# origin URL: the origin apt gives a source at URL, which a pin names: its host, without a port.
+origin() {
+  local h=${1#*://}
+  h=${h%%/*}
+  printf '%s' "${h%:*}"
+}
+
 sources() {
-  local url=$1 host f last='' rel s lists=$V/var/lib/apt/lists
+  local url=$1 host f last='' rel s prefix lists=$V/var/lib/apt/lists
   replaying && return 0
   [[ $url == https://* || $url == http://* ]] || die "not a snapshot's address: $url"
   for s in $suites; do
     [[ -f $SNAP/dists/$s/InRelease ]] || die "devvm gave the build no InRelease of the snapshot's $s"
   done
-  host=${url#*://}
-  host=${host%%/*}
+  host=$(origin "$url")
   printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main restricted universe multiverse\nSigned-By: %s\n' \
     "$url" "$suites" "$F/ubuntu-archive.gpg" > "$V/etc/apt/sources.list.d/$snapsrc"
   # Only the files apt reads, *.list and *.sources, in the C order apt reads them in.
@@ -106,10 +112,11 @@ sources() {
   # sent, under the names apt gives the snapshot's: apt reads the lists it has as it reads those an
   # update fetched, so no update reads one from the snapshot service, which has stalled for minutes.
   mkdir -p "$lists"
+  prefix=$(listprefix "$url")
   for f in "$SNAP"/dists/*/InRelease "$SNAP"/dists/*/*/binary-*/Packages; do
     [[ -f $f ]] || continue
     rel=${f#"$SNAP"/}
-    cp "$f" "$lists/$(listprefix "$url")${rel//\//_}"
+    cp "$f" "$lists/$prefix${rel//\//_}"
   done
 }
 
@@ -168,10 +175,7 @@ not_snapshot() {
 # those not older. tools takes it out again, so nothing else in the build VM gets it.
 pin_tools() {
   local host=
-  if ! replaying; then
-    host=${1#*://}
-    host=${host%%/*}
-  fi
+  replaying || host=$(origin "$1")
   printf 'Package: *\nPin: origin "%s"\nPin-Priority: 1001\n' "$host" > "$V/etc/apt/preferences.d/$toolspin"
 }
 
