@@ -3,12 +3,14 @@ package cosign
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/minisign"
 )
 
@@ -18,8 +20,9 @@ import (
 // whose every file a past rebuild of the co-signer's matched, and which is
 // the last index it signed but for its serial and expiry, is signed
 // without another rebuild, so an unchanged base is re-signed well inside
-// its 30 days. Its release, base-<serial>, is made at the index's commit,
-// and is never GitHub's latest release, which is devvm's newest release's.
+// its 30 days. Its release, base-<serial>, is made at the commit of main
+// that CI's run wrote the index on, and is never GitHub's latest release,
+// which is devvm's newest release's.
 func (c *Cosigner) base(ctx context.Context, s *State, rs []Release) error {
 	l := &s.Base.Ledger
 	// The first page holds the newest runs, and only the newest counts.
@@ -38,7 +41,7 @@ func (c *Cosigner) base(ctx context.Context, s *State, rs []Release) error {
 	if _, refused := l.refusedRun(run.ID); run.ID == 0 || refused || l.Published[l.Runs[runKey]] {
 		return nil // none yet, refused (held reports it), or done
 	}
-	var idx BaseIndex
+	var idx baseindex.Index
 	h, err := c.stage(ctx, c.Base, run, indexName, func(data []byte) (Manifest, error) {
 		i, m, err := ParseIndex(data, c.now(), c.Base.MaxSnapshotAge)
 		idx = i
@@ -48,7 +51,7 @@ func (c *Cosigner) base(ctx context.Context, s *State, rs []Release) error {
 		return err
 	}
 	key := strconv.FormatUint(idx.Serial, 10)
-	tag := basePrefix + key
+	tag := baseindex.Tag(idx.Serial)
 	signed := l.Signed[key]
 	switch {
 	case l.Alerts[key].active():
@@ -98,7 +101,7 @@ func (c *Cosigner) base(ctx context.Context, s *State, rs []Release) error {
 // one a past rebuild matched, and otherwise once the co-signer's own
 // rebuild of it matches, recording each file it checked; a mismatch
 // writes a report and records the index refused, and returns false.
-func (c *Cosigner) rebuildBase(ctx context.Context, s *State, tag string, idx BaseIndex, h handover) (bool, error) {
+func (c *Cosigner) rebuildBase(ctx context.Context, s *State, tag string, idx baseindex.Index, h handover) (bool, error) {
 	key := strconv.FormatUint(idx.Serial, 10)
 	var unchecked []string
 	for _, name := range sortedKeys(h.m.Files) {
@@ -106,7 +109,7 @@ func (c *Cosigner) rebuildBase(ctx context.Context, s *State, tag string, idx Ba
 			unchecked = append(unchecked, name)
 		}
 	}
-	if len(unchecked) == 0 && idx.shape() == s.Base.Shape {
+	if len(unchecked) == 0 && idx.Shape() == s.Base.Shape {
 		c.logf("%s: the last base it signed, with a new serial and expiry, so it's signed without a rebuild", tag)
 	} else {
 		if err := oneBuild(&c.built, h); err != nil {
@@ -135,7 +138,7 @@ func (c *Cosigner) rebuildBase(ctx context.Context, s *State, tag string, idx Ba
 	s.Base.Signed[key] = h.m.sum()
 	s.Base.Runs[strconv.FormatInt(h.run.ID, 10)] = key
 	s.Base.Last = max(s.Base.Last, idx.Serial)
-	s.Base.Shape = idx.shape()
+	s.Base.Shape = idx.Shape()
 	return true, c.save(s)
 }
 
@@ -143,7 +146,7 @@ func (c *Cosigner) rebuildBase(ctx context.Context, s *State, tag string, idx Ba
 // the state folder dir's, and compares it with h, CI's, returning each
 // file that differs; unchecked are the files no rebuild has matched yet.
 // An error is a build that failed, rather than differed.
-func buildBase(ctx context.Context, builder BaseBuilder, dir, tag string, idx BaseIndex, h handover, unchecked []string) ([]diff, error) {
+func buildBase(ctx context.Context, builder BaseBuilder, dir, tag string, idx baseindex.Index, h handover, unchecked []string) ([]diff, error) {
 	work, err := newOut(dir, tag)
 	if err != nil {
 		return nil, err
@@ -161,18 +164,24 @@ func buildBase(ctx context.Context, builder BaseBuilder, dir, tag string, idx Ba
 
 // baseTitle and baseNotes are a base's release's title and notes, which
 // the co-signer writes from its index.
-func baseTitle(i BaseIndex) string { return "devvm's base " + strconv.FormatUint(i.Serial, 10) }
+func baseTitle(i baseindex.Index) string { return "devvm's base " + strconv.FormatUint(i.Serial, 10) }
 
-func baseNotes(i BaseIndex) string {
-	return fmt.Sprintf("devvm's base, format %d, built from devvm %s and Ubuntu's snapshot %s, for devvm %s and later. It expires at the end of %s (UTC).\n",
-		i.Format, i.Commit, i.Snapshot, i.MinDevvm, i.Expires)
+func baseNotes(i baseindex.Index) string {
+	var tags []string
+	for _, r := range i.Roots {
+		if !slices.Contains(tags, r.Tag) {
+			tags = append(tags, r.Tag)
+		}
+	}
+	return fmt.Sprintf("devvm's base, format %d, from Ubuntu's snapshot %s, for devvm %s. It expires at the end of %s (UTC).\n",
+		i.Format, i.Snapshot, strings.Join(tags, ", "), i.Expires)
 }
 
 // publishBase signs h's index, makes tag's draft release at the index's
 // commit if the co-signer has none, uploads every file, and publishes it,
 // never as GitHub's latest, once two of three keys signed it and the
 // draft is exactly what it uploaded; then it checks it again.
-func (c *Cosigner) publishBase(ctx context.Context, s *State, tag string, idx BaseIndex, draft Release, h handover) error {
+func (c *Cosigner) publishBase(ctx context.Context, s *State, tag string, idx baseindex.Index, draft Release, h handover) error {
 	l, key := &s.Base.Ledger, strconv.FormatUint(idx.Serial, 10)
 	sig, err := c.Base.Secret.Sign(h.m.Data, minisign.Base.Comment(h.m.Subject))
 	if err != nil {
@@ -182,7 +191,7 @@ func (c *Cosigner) publishBase(ctx context.Context, s *State, tag string, idx Ba
 		return fmt.Errorf("not published: %w", err)
 	}
 	if draft.ID == 0 {
-		if draft, err = c.GitHub.CreateRelease(ctx, c.Repo, tag, idx.Commit, baseTitle(idx), baseNotes(idx), false); err != nil {
+		if draft, err = c.GitHub.CreateRelease(ctx, c.Repo, tag, h.run.HeadSHA, baseTitle(idx), baseNotes(idx), false); err != nil {
 			return fmt.Errorf("making its draft release: %w", err)
 		}
 		l.Drafts[key] = append(l.Drafts[key], draft.ID)
@@ -218,7 +227,7 @@ func (c *Cosigner) publishBase(ctx context.Context, s *State, tag string, idx Ba
 // publishedBase looks at r, a published base, as publishedRelease does a
 // release: its own draft that it didn't see published is checked.
 func (c *Cosigner) publishedBase(ctx context.Context, s *State, r Release) error {
-	n, _ := baseSerial(r.TagName)
+	n, _ := baseindex.ParseTag(r.TagName)
 	l, key := &s.Base.Ledger, strconv.FormatUint(n, 10)
 	switch {
 	case l.Published[key] || l.Alerts[key].active():
@@ -262,14 +271,6 @@ func (c *Cosigner) checkPublishedBase(ctx context.Context, s *State, r Release, 
 		names = append(names, name)
 	}
 	return c.GitHub.checkFiles(ctx, c.Repo, r, m, names...)
-}
-
-// shape is the SHA-256 of i with its serial and expiry left out: what
-// two indexes of one unchanged base share.
-func (i BaseIndex) shape() string {
-	i.Serial, i.Expires = 0, ""
-	data, _ := json.Marshal(i)
-	return sha256Hex(data)
 }
 
 // sum is the manifest's SHA-256.

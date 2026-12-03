@@ -8,8 +8,9 @@ internal/backend/backendtest 74.4
 internal/backend/lima 91.5
 internal/backend/registry 100.0
 internal/basebuild 78.3
+internal/baseindex 99.4
 internal/build 89.2
-internal/build/buildtest 62.9
+internal/build/buildtest 70.2
 internal/cli 91.9
 internal/cli/docgen 86.5
 internal/cosign 89.1
@@ -44,7 +45,7 @@ internal/settings 96.6
 internal/shell 100.0
 internal/sshagent 85.0
 internal/sshconfig 95.0
-internal/state 94.7
+internal/state 94.8
 internal/stubtest 83.8
 internal/stubtest/stub 92.9
 internal/stubtest/stubstate 93.8
@@ -60,4 +61,4 @@ internal/vm 89.6
 internal/vmlog 97.6
 internal/vmname 100.0
 internal/vmssh 92.6
-packaging 88.9
+packaging 92.9

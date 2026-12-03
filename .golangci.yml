@@ -68,9 +68,18 @@ linters:
             - $gostd
             - golang.org/x/crypto/blake2b
             - github.com/devvmhq/devvm/internal/minisign
+        # The published base's index, which devvm, devvm-basebuild and the
+        # co-signer all read: the standard library alone.
+        baseindex:
+          list-mode: strict
+          files:
+            - "**/internal/baseindex/**"
+          allow:
+            - $gostd
+            - github.com/devvmhq/devvm/internal/baseindex
         # The co-signer, a program of its own: the standard library, its
-        # config's TOML and the signature checks alone, so none of devvm's
-        # other code runs where release keys are.
+        # config's TOML, the signature checks and the base index alone, so
+        # none of devvm's other code runs where release keys are.
         cosign:
           list-mode: strict
           files:
@@ -81,6 +90,7 @@ linters:
             - $gostd
             - github.com/BurntSushi/toml
             - github.com/devvmhq/devvm/internal/minisign
+            - github.com/devvmhq/devvm/internal/baseindex
             - github.com/devvmhq/devvm/internal/cosign
         # The published base's builder, a program of its own: the
         # standard library and devvm's own packages alone, whose recipe
@@ -104,6 +114,7 @@ linters:
             - "!**/cmd/devvm-cosign/**"
             - "!**/internal/basebuild/**"
             - "!**/cmd/devvm-basebuild/**"
+            - "!**/internal/baseindex/**"
             - "!**/internal/proxy/**"
             - "!**/internal/landlock/**"
             - "!**/internal/daemon/**"

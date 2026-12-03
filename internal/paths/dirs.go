@@ -143,6 +143,15 @@ func (d Dirs) SnapshotPin() string { return filepath.Join(d.Images(), "snapshot.
 // SnapshotPinLock is held by the devvm pinning the snapshot.
 func (d Dirs) SnapshotPinLock() string { return filepath.Join(d.ImageLocks(), "snapshot") }
 
+// Published is what this machine has taken of devvm's published bases:
+// the highest serial and the newest snapshot of an index it accepted,
+// which a later index can never go below. No image's key hashes it.
+func (d Dirs) Published() string { return filepath.Join(d.Images(), "published.json") }
+
+// PublishedLock is held by the devvm checking an index against Published
+// and raising it.
+func (d Dirs) PublishedLock() string { return filepath.Join(d.ImageLocks(), "published") }
+
 // Kernels holds the slim base's kernel bundles, each in a folder named
 // by its own key (Kernel): the kernel, its initrd, its modules' image and
 // what the bundle was made of.

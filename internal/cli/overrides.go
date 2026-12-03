@@ -65,6 +65,12 @@ type Overrides struct {
 	// (DEVVM_ARCHIVE_URL) is the live archive the daily kernel check reads,
 	// in place of your mirror and Ubuntu's, which a file:// folder can be.
 	Snapshot, SnapshotURL, ArchiveKey, ArchiveURL string
+	// BaseURL (DEVVM_BASE_URL) is where devvm's published bases are, a
+	// server laid out as GitHub's releases, which only a test build reads
+	// a base from until downloads land; BaseKeys (DEVVM_BASE_KEYS) are
+	// the base keys' minisign public keys, as ROLE=KEY words
+	// (keysOf).
+	BaseURL, BaseKeys string
 	// LockOrder, in every test build, checks the order the state's
 	// locks are taken in (state.CheckLockOrder), and that every lock's
 	// wait shows (platform.CheckWaiting).
@@ -85,7 +91,7 @@ type ReleaseOverrides struct {
 	Key string
 	// Keys (DEVVM_RELEASE_KEYS) are the release keys' minisign public
 	// keys, two of which sign each release, as ROLE=KEY words, such as
-	// ci=RW… cosign=RW… recovery=RW… (releaseKeys).
+	// ci=RW… cosign=RW… recovery=RW… (keysOf).
 	Keys string
 	// CA (DEVVM_RELEASE_CA) is a PEM file of the CA the release server's
 	// certificate is signed by.
@@ -189,6 +195,8 @@ func readOverrides(getenv func(string) string) (Overrides, error) {
 		SnapshotURL: getenv("DEVVM_SNAPSHOT_URL"),
 		ArchiveKey:  getenv("DEVVM_ARCHIVE_KEY"),
 		ArchiveURL:  getenv("DEVVM_ARCHIVE_URL"),
+		BaseURL:     getenv("DEVVM_BASE_URL"),
+		BaseKeys:    getenv("DEVVM_BASE_KEYS"),
 		LockOrder:   true,
 	}, nil
 }

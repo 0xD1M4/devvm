@@ -433,7 +433,7 @@ if $sign; then
 fi
 git cat-file -e "$commit:install.sh" 2>/dev/null || die "no install.sh in $ref"
 # The release keys, none or all three, none a placeholder (placeholder, above), and install.sh's
-# lines the same.
+# lines the same; then the base keys, none or all three, none a placeholder either.
 if ! $snapshot; then
   keys=" " have=0 missing=
   script=$(git show "$commit:install.sh") || die "couldn't read $ref's install.sh"
@@ -465,6 +465,32 @@ if ! $snapshot; then
     [[ -z $pubkey || $k != "$pubkey" ]] || die "$ref's $f is the old release key, packaging/minisign.pub's: each role needs a key of its own"
     keys+="$k "
     [[ $line == "release_${r}_key=$k" ]] || die "$ref's install.sh has ${line:-no release_${r}_key=}, not $f's key"
+  done
+  # The base keys, which its devvm checks a published base's index with: none, or all three, each a
+  # minisign key of its own, none a release key or the old one, and none a placeholder, as the
+  # committed ones are until the real base keys are made.
+  have=0 missing=
+  for r in ci cosign recovery; do
+    if git cat-file -e "$commit:packaging/keys/base-$r.pub" 2>/dev/null; then
+      have=$((have + 1))
+    else
+      missing+=", base-$r.pub"
+    fi
+  done
+  if ((have > 0 && have < 3)); then
+    die "$ref has $have of the 3 base keys in packaging/keys, which a devvm can't check a base with: add ${missing#, } (see docs/content/docs/contributing/maintaining.md)"
+  fi
+  for r in ci cosign recovery; do
+    ((have == 3)) || break
+    f=packaging/keys/base-$r.pub
+    pub=$(git show "$commit:$f") || die "couldn't read $ref's $f"
+    k=$(sed -n 2p <<<"$pub")
+    [[ $k =~ ^RW[A-Za-z0-9+/]{54}$ ]] || die "$ref's $f holds no minisign public key on its second line"
+    ! placeholder "$pub" ||
+      die "$ref's $f is a placeholder key: make the real base keys first (docs/content/docs/contributing/maintaining.md)"
+    [[ $keys != *" $k "* ]] || die "$ref's $f is another role's or kind's key: each needs a key of its own"
+    [[ -z $pubkey || $k != "$pubkey" ]] || die "$ref's $f is the old release key, packaging/minisign.pub's: each role needs a key of its own"
+    keys+="$k "
   done
 fi
 if $tagonly; then echo "$commit"; exit 0; fi

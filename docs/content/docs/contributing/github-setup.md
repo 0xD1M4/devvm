@@ -20,6 +20,8 @@ minisign -G -p release-recovery.pub -s /path/on/an/offline/drive/recovery.key  #
 
 Commit the three `.pub` files to `packaging/keys/` as `release-ci.pub`, `release-cosign.pub` and `release-recovery.pub`, and copy each key into `install.sh`'s `release_ci_key`, `release_cosign_key` and `release_recovery_key` lines, all in one commit, because a devvm with one or two of the keys can't upgrade. `TestReleaseKeys` checks that the keys are all three, each a different minisign key and none of them the old release key, and `TestInstallScriptKeys` checks that `install.sh`'s lines match them. `scripts/release.sh --check-tag` refuses a tag with one or two of the keys, a key marked `PLACEHOLDER` in its comment, or lines in `install.sh` that differ. The first release built with the keys still carries the old key's signature, so every devvm before it, which has no release keys, upgrades to it. Keep `ci.key` only until step 4, then delete it, because a lost CI key is replaced by a release that the other two keys sign.
 
+The base keys, which check a published base, are three more keys made the same way, as `packaging/keys/base-ci.pub`, `base-cosign.pub` and `base-recovery.pub`. The ones committed now are placeholders, and `release.sh` refuses to build any release while they're there, so make the real ones before the next release, as [Release keys](maintaining.md#release-keys) describes.
+
 ## 2. The GitHub App
 
 The co-signer calls GitHub as an app of its own, never with your GitHub token, and the app can read the repo, write releases and the tap, and read workflow runs' artifacts, and nothing else ([The GitHub App](cosigner.md#the-github-app)).

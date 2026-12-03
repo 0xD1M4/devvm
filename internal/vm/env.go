@@ -16,6 +16,7 @@ import (
 	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/from"
 	"github.com/devvmhq/devvm/internal/gitprotect"
+	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/netpolicy"
 	"github.com/devvmhq/devvm/internal/paths"
@@ -125,6 +126,11 @@ type Env struct {
 	// ArchiveURL is Ubuntu's live archive, which the daily kernel check
 	// reads (build.Env's): a test build's DEVVM_ARCHIVE_URL, "" otherwise.
 	ArchiveURL string
+	// BaseURL is where devvm's published bases are (build.Env's): a test
+	// build's DEVVM_BASE_URL, "" otherwise; BaseKeys the base keys that
+	// check them, devvm's own but for a placeholder, or a test build's.
+	BaseURL  string
+	BaseKeys map[minisign.Role]string
 	// Links returns the links a VM's start and setup give it: its targets'
 	// addresses and names, for its /etc/hosts and its NO_PROXY (checkLinks checks them first); nil gives none.
 	Links func(st *state.VM) ([]GuestLink, error)
@@ -249,7 +255,7 @@ func (e *Env) Builder(b backend.Backend, fromRef string) *build.Env {
 	return &build.Env{
 		Dirs: e.Dirs, Assets: e.Assets, Backend: b, Review: e.Registry.Review, Tools: e.Tools, From: fromRef, Layout: e.Layout, Version: e.Version,
 		Reporter: e.Reporter, Pick: e.PickFeatures, FreeSpace: e.FreeSpace, SnapshotAt: e.SnapshotAt, SnapshotURL: e.SnapshotURL,
-		ArchiveURL: e.ArchiveURL,
+		ArchiveURL: e.ArchiveURL, BaseURL: e.BaseURL, BaseKeys: e.BaseKeys,
 	}
 }
 

@@ -25,9 +25,11 @@ import (
 	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/fetch"
 	"github.com/devvmhq/devvm/internal/from"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/kernel"
+	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/platform"
@@ -70,6 +72,19 @@ type Env struct {
 	// reads (KernelChecker): a test build's DEVVM_ARCHIVE_URL, or "" for
 	// your ubuntu-mirror or Ubuntu's own.
 	ArchiveURL string
+	// BaseURL is where devvm's published bases are, a repository's
+	// releases laid out as GitHub's (PublishedBases): a test build's
+	// DEVVM_BASE_URL, or "" for none, as no devvm reads a published base
+	// before it can download one.
+	BaseURL string
+	// BaseKeys are the base keys' public halves, by role, two of which
+	// sign each published base's index: devvm's own, but for a
+	// placeholder, or a test build's DEVVM_BASE_KEYS; none checks nothing
+	// out.
+	BaseKeys map[minisign.Role]string
+	// Now is the clock a published base's dates are checked against; nil
+	// for time.Now.
+	Now func() time.Time
 	// Version is devvm's version, which each image's record keeps.
 	Version string
 	// Lookup looks up From's digest when building; nil for the internet's
@@ -181,6 +196,7 @@ func (b Builds) lookUp(ctx context.Context) error {
 	if err := b.pin(ctx, backend.PinFirst); err != nil {
 		return err
 	}
+	b.tryPublished(ctx)
 	if err := (snapshotPins{b}).first(ctx, backend.PinFirst); err != nil {
 		return err
 	}
@@ -284,17 +300,24 @@ type Archive struct{ *Env }
 func (b Archive) finder() (*ubuntu.Finder, error) {
 	f := ubuntu.New(b.Assets, "")
 	f.SnapshotURL, f.CAs = b.SnapshotURL, b.Dirs.TrustedCAs()
-	if t := f.Client.Transport(); t != nil && b.proxy() != nil {
-		t.Proxy = b.proxy().Route
-	}
-	pool, err := trust.Pool(b.Dirs.TrustedCAs())
-	if err != nil {
+	if err := onHost(b.Env, f.Client); err != nil {
 		return nil, err
 	}
-	if pool != nil {
-		f.Client.Trust(pool)
-	}
 	return f, nil
+}
+
+// onHost has c reach the network as this machine does, as e has it:
+// through the company proxy, trusting your CAs as well as its own.
+func onHost(e *Env, c *fetch.Client) error {
+	if t := c.Transport(); t != nil && e.proxy() != nil {
+		t.Proxy = e.proxy().Route
+	}
+	pool, err := trust.Pool(e.Dirs.TrustedCAs())
+	if err != nil {
+		return err
+	}
+	c.Trust(pool) // nil keeps this machine's own CAs alone
+	return nil
 }
 
 // KernelChecker is the daily check for a newer kernel, of Ubuntu's live

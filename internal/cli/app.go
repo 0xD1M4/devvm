@@ -11,6 +11,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/registry"
 	"github.com/devvmhq/devvm/internal/build"
+	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/platform"
@@ -173,6 +174,7 @@ func (a *app) vmEnv() (*vm.Env, error) {
 		}
 		e.SnapshotAt, e.SnapshotURL = a.testOverrides().Snapshot, a.testOverrides().SnapshotURL
 		e.ArchiveURL = a.testOverrides().ArchiveURL
+		e.BaseURL, e.BaseKeys = a.testOverrides().BaseURL, keysOf(minisign.Base, a.testOverrides().BaseKeys)
 		if v := a.testOverrides().Volume; v != "" {
 			e.VolumesOnly = true
 			e.Volumes = func(context.Context, platform.FolderStat) (string, error) {

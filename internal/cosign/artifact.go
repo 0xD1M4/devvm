@@ -10,14 +10,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/devvmhq/devvm/internal/baseindex"
 )
 
 // The bounds on a CI artifact: its zip, everything it unzips to together,
 // and how many files it holds (a manifest's files, the manifest and its
-// signature).
+// signature), a base's index's being the more.
 const (
 	maxArtifact      = 4 << 30
-	maxArtifactFiles = maxFiles + 2
+	maxArtifactFiles = max(maxFiles, baseindex.MaxFiles) + 2
 )
 
 // A staged file is one of CI's files, unzipped from its artifact into the

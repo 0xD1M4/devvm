@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // A Role is who holds one of the three keys that sign a manifest, as the
@@ -120,16 +121,75 @@ func (ks Keys) CheckRole(r Role, manifest, sig []byte, subject string) error {
 // comment ks's kind gives subject (Kind.Comment), exactly. A signer
 // counts once, whichever roles its signatures are in.
 func (ks Keys) Check(manifest []byte, sigs map[Role][]byte, subject string) error {
+	comments, errs, err := ks.verified(manifest, sigs)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, r := range Roles() {
+		trusted, ok := comments[r]
+		switch {
+		case !ok:
+		case trusted != ks.kind.Comment(subject):
+			errs = append(errs, fmt.Errorf("the %s %s signature: %w: its trusted comment is %q, not %q", ks.kind, r, errSignature, trusted, ks.kind.Comment(subject)))
+		default:
+			n++
+		}
+	}
+	return ks.enough(n, errs)
+}
+
+// Verify checks manifest against sigs, as Check does, for a reader that
+// doesn't know its subject before it checks: it checks out when two of
+// the three roles' signatures do, each with its own role's key, and every
+// signature that does carries one trusted comment, of ks's kind
+// (Kind.Comment), whose subject it returns. So a manifest such as a
+// base's index is decoded only once two signers vouched for its bytes,
+// and only as what both of them said it is: two signatures of one
+// manifest that name it differently check nothing out, whichever two.
+func (ks Keys) Verify(manifest []byte, sigs map[Role][]byte) (subject string, err error) {
+	comments, errs, err := ks.verified(manifest, sigs)
+	if err != nil {
+		return "", err
+	}
+	var trusted string
+	seen := false
+	for _, r := range Roles() {
+		c, ok := comments[r]
+		switch {
+		case !ok:
+		case !seen:
+			trusted, seen = c, true
+		case c != trusted:
+			return "", fmt.Errorf("the %s's signatures name it differently: %q and %q", ks.kind, trusted, c)
+		}
+	}
+	if err := ks.enough(len(comments), errs); err != nil {
+		return "", err
+	}
+	subject, ok := strings.CutPrefix(trusted, ks.kind.Comment(""))
+	if !ok || subject == "" {
+		return "", fmt.Errorf("the %s's signatures' trusted comment is %q, not %s", ks.kind, trusted, ks.kind.Comment("<subject>"))
+	}
+	return subject, nil
+}
+
+// verified is the trusted comment of each role's signature in sigs that
+// its own role's key verifies over manifest, each signer once, whichever
+// roles its signatures are in, and why each other role's doesn't count;
+// an error is no Keys, or a signature by a role that isn't one.
+func (ks Keys) verified(manifest []byte, sigs map[Role][]byte) (map[Role]string, []error, error) {
 	if ks.kind == "" {
-		return errors.New("no keys to check a signature with")
+		return nil, nil, errors.New("no keys to check a signature with")
 	}
 	for r := range sigs {
 		if !slices.Contains(Roles(), r) {
-			return fmt.Errorf("a %s signature by %s, which isn't a role", ks.kind, strconv.Quote(string(r)))
+			return nil, nil, fmt.Errorf("a %s signature by %s, which isn't a role", ks.kind, strconv.Quote(string(r)))
 		}
 	}
 	var signers []PublicKey
 	var errs []error
+	comments := map[Role]string{}
 	for _, r := range Roles() {
 		sig, ok := sigs[r]
 		k := ks.keys[r]
@@ -139,15 +199,23 @@ func (ks Keys) Check(manifest []byte, sigs map[Role][]byte, subject string) erro
 		case slices.ContainsFunc(signers, k.same):
 			errs = append(errs, fmt.Errorf("the %s %s signature: its key signed another role's", ks.kind, r))
 		default:
-			if err := k.Check(manifest, sig, ks.kind.Comment(subject)); err != nil {
+			trusted, err := k.verify(manifest, sig)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("the %s %s signature: %w", ks.kind, r, err))
 				continue
 			}
 			signers = append(signers, k)
+			comments[r] = trusted
 		}
 	}
-	if len(signers) < need {
-		return fmt.Errorf("%d of the %s's %d signatures check out, not %d: %w", len(signers), ks.kind, len(Roles()), need, errors.Join(errs...))
+	return comments, errs, nil
+}
+
+// enough is nil when n signatures count, need or more, and otherwise why
+// not, with errs, why each other role's didn't.
+func (ks Keys) enough(n int, errs []error) error {
+	if n < need {
+		return fmt.Errorf("%d of the %s's %d signatures check out, not %d: %w", n, ks.kind, len(Roles()), need, errors.Join(errs...))
 	}
 	return nil
 }

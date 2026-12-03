@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/kernel"
@@ -29,11 +30,6 @@ const (
 	maxPublished = 2 << 30
 	maxPack      = 4 << 30
 )
-
-// maxInner is the most files a published file may hold, which contents
-// reads no further than: the record's InRelease files, lists and set
-// with room to spare, as a build's own files are checked by name.
-const maxInner = 64
 
 // packed packs what the container's build made (build.sh pack, the root's
 // key, root, exported for its name, "" for a bundle's build alone) and
@@ -126,50 +122,13 @@ type publish struct {
 	out, arch, snapshot string
 }
 
-// The index's entries for one architecture (index-ARCH.json): its root,
-// with the files that hold it, and its kernel bundle, with its own. A
-// file's contents are each inner file's SHA-256 and size. Tags, the
-// serial and the expiry are the index's, which CI writes.
-type (
-	fragment struct {
-		Snapshot string        `json:"snapshot"`
-		Roots    []rootEntry   `json:"roots"`
-		Kernels  []kernelEntry `json:"kernels"`
-	}
-	rootEntry struct {
-		Key    string `json:"key"`
-		Arch   string `json:"arch"`
-		Kernel string `json:"kernel"`
-		Files  []file `json:"files"`
-	}
-	kernelEntry struct {
-		Key            string `json:"key"`
-		Arch           string `json:"arch"`
-		PackageVersion string `json:"package_version"`
-		Release        string `json:"release"`
-		Busybox        string `json:"busybox"`
-		Files          []file `json:"files"`
-	}
-	file struct {
-		Role     string  `json:"role"`
-		Name     string  `json:"name"`
-		SHA256   string  `json:"sha256"`
-		Size     int64   `json:"size"`
-		Contents []inner `json:"contents"`
-	}
-	inner struct {
-		Name   string `json:"name"`
-		SHA256 string `json:"sha256"`
-		Size   int64  `json:"size"`
-	}
-)
-
 // write writes the root's record into out, then the index's entries for
-// the root's files and its bundle's, each file's contents read back from
-// it and checked against what the build kept: what's published is what
-// the take step checked.
+// the root's files and its bundle's (baseindex.Fragment, index-ARCH.json;
+// tags, the serial and the expiry are the index's, which CI writes), each
+// file's contents read back from it and checked against what the build
+// kept: what's published is what the take step checked.
 func (p publish) write(root build.Root) error {
-	recName := "record-" + root.Key + "-" + p.arch + ".tar.gz"
+	recName := baseindex.FileName(baseindex.RoleRecord, root.Key, p.arch)
 	if err := writeNew(filepath.Join(p.out, recName), root.Record); err != nil {
 		return err
 	}
@@ -183,26 +142,27 @@ func (p publish) write(root build.Root) error {
 	for _, name := range []string{paths.KernelImageFile, paths.KernelInitrdFile, paths.KernelModulesFile, paths.KernelConfigFile, paths.KernelMapFile, paths.KernelRecordFile, paths.KernelFullFile} {
 		kept[name] = p.dirs.KernelFile(root.Bundle, name)
 	}
-	files := map[string]string{
-		"base":         "base-" + root.Key + "-" + p.arch + ".tar.gz",
-		"record":       recName,
-		"kernel":       "kernel-" + root.Bundle + "-" + p.arch + ".tar.gz",
-		"modules-full": "modules-full-" + root.Bundle + "-" + p.arch + ".erofs.gz",
+	keys := map[string]string{
+		baseindex.RoleBase: root.Key, baseindex.RoleRecord: root.Key,
+		baseindex.RoleKernel: root.Bundle, baseindex.RoleModulesFull: root.Bundle,
 	}
-	entries := map[string]file{}
-	for role, name := range files {
-		f, err := p.entry(role, name, kept)
+	entries := map[string]baseindex.File{}
+	for role, key := range keys {
+		f, err := p.entry(role, baseindex.FileName(role, key, p.arch), kept)
 		if err != nil {
 			return err
 		}
 		entries[role] = f
 	}
-	fr := fragment{
+	fr := baseindex.Fragment{
 		Snapshot: p.snapshot,
-		Roots:    []rootEntry{{Key: root.Key, Arch: p.arch, Kernel: root.Bundle, Files: []file{entries["base"], entries["record"]}}},
-		Kernels: []kernelEntry{{
+		Roots: []baseindex.Root{{
+			Key: root.Key, Arch: p.arch, Kernel: root.Bundle,
+			Files: []baseindex.File{entries[baseindex.RoleBase], entries[baseindex.RoleRecord]},
+		}},
+		Kernels: []baseindex.Kernel{{
 			Key: root.Bundle, Arch: p.arch, PackageVersion: rec.PackageVersion, Release: rec.Release, Busybox: rec.Busybox,
-			Files: []file{entries["kernel"], entries["modules-full"]},
+			Files: []baseindex.File{entries[baseindex.RoleKernel], entries[baseindex.RoleModulesFull]},
 		}},
 	}
 	data, _ := json.MarshalIndent(fr, "", "  ") // strings, numbers and slices of them: it can't fail
@@ -226,15 +186,15 @@ func writeNew(name string, data []byte) error {
 // entry is the index's entry for the published file name of role: its
 // SHA-256 and size, and its contents, each checked against the file the
 // build kept by its name (kept) when it kept one.
-func (p publish) entry(role, name string, kept map[string]string) (file, error) {
+func (p publish) entry(role, name string, kept map[string]string) (baseindex.File, error) {
 	at := filepath.Join(p.out, name)
 	sum, size, err := hashOf(at)
 	if err != nil {
-		return file{}, err
+		return baseindex.File{}, err
 	}
-	f := file{Role: role, Name: name, SHA256: sum, Size: size}
+	f := baseindex.File{Role: role, Name: name, SHA256: sum, Size: size}
 	if f.Contents, err = contents(at, paths.KernelFullFile); err != nil {
-		return file{}, fmt.Errorf("%s: %w", name, err)
+		return baseindex.File{}, fmt.Errorf("%s: %w", name, err)
 	}
 	// A build's own file holds exactly what pack puts in it, in order;
 	// the record, which this program writes, what the build gave back.
@@ -244,7 +204,7 @@ func (p publish) entry(role, name string, kept map[string]string) (file, error) 
 			names = append(names, c.Name)
 		}
 		if !slices.Equal(names, want) {
-			return file{}, fmt.Errorf("%s holds %q, not %q", name, names, want)
+			return baseindex.File{}, fmt.Errorf("%s holds %q, not %q", name, names, want)
 		}
 	}
 	for _, c := range f.Contents {
@@ -254,10 +214,10 @@ func (p publish) entry(role, name string, kept map[string]string) (file, error) 
 		}
 		have, n, err := hashOf(from)
 		if err != nil {
-			return file{}, err
+			return baseindex.File{}, err
 		}
 		if have != c.SHA256 || n != c.Size {
-			return file{}, fmt.Errorf("%s's %s isn't what the build gave back", name, c.Name)
+			return baseindex.File{}, fmt.Errorf("%s's %s isn't what the build gave back", name, c.Name)
 		}
 	}
 	return f, nil
@@ -267,19 +227,19 @@ func (p publish) entry(role, name string, kept map[string]string) (file, error) 
 // order build.sh pack puts them in: every role's but the record's.
 func inners() map[string][]string {
 	return map[string][]string{
-		"base": {"root.erofs", "template.raw"},
-		"kernel": {
+		baseindex.RoleBase: {"root.erofs", "template.raw"},
+		baseindex.RoleKernel: {
 			paths.KernelImageFile, paths.KernelInitrdFile, paths.KernelModulesFile, paths.KernelConfigFile,
 			paths.KernelMapFile, paths.KernelRecordFile,
 		},
-		"modules-full": {paths.KernelFullFile},
+		baseindex.RoleModulesFull: {paths.KernelFullFile},
 	}
 }
 
 // contents is each inner file of the published file at name, in its
-// order, at most maxInner of them, each a regular file: a tar in gzip's,
-// or a gzip's one file, named one.
-func contents(name, one string) ([]inner, error) {
+// order, at most baseindex.MaxContents of them, each a regular file: a
+// tar in gzip's, or a gzip's one file, named one.
+func contents(name, one string) ([]baseindex.Inner, error) {
 	f, err := safefile.Open(name, safefile.Opts{})
 	if err != nil {
 		return nil, err
@@ -291,9 +251,9 @@ func contents(name, one string) ([]inner, error) {
 	}
 	if !strings.HasSuffix(name, ".tar.gz") {
 		sum, n, err := image.SHA256Of(zr)
-		return []inner{{Name: one, SHA256: sum, Size: n}}, err
+		return []baseindex.Inner{{Name: one, SHA256: sum, Size: n}}, err
 	}
-	var out []inner
+	var out []baseindex.Inner
 	tr := tar.NewReader(zr)
 	for {
 		h, err := tr.Next()
@@ -303,8 +263,8 @@ func contents(name, one string) ([]inner, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(out) == maxInner {
-			return nil, fmt.Errorf("more than %d files", maxInner)
+		if len(out) == baseindex.MaxContents {
+			return nil, fmt.Errorf("more than %d files", baseindex.MaxContents)
 		}
 		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeGNUSparse {
 			return nil, fmt.Errorf("%q isn't a file", h.Name)
@@ -313,7 +273,7 @@ func contents(name, one string) ([]inner, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, inner{Name: h.Name, SHA256: sum, Size: n})
+		out = append(out, baseindex.Inner{Name: h.Name, SHA256: sum, Size: n})
 	}
 }
 

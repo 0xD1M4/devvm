@@ -83,6 +83,33 @@ exec bash keys.sh differs
 stderr '^release: v1.2.3''s install.sh has release_cosign_key=\S*, not packaging/keys/release-cosign.pub''s key$'
 ! exists log
 
+# The base keys, which a tag's devvm checks a published base with, are
+# held to the same: none or all three, each a key of its own, none a
+# release key, and none marked PLACEHOLDER, as the committed ones are
+# until the real base keys are made.
+exec bash keys.sh basemarked
+! exec repo/scripts/release.sh
+stderr '^release: v1.2.3''s packaging/keys/base-cosign.pub is a placeholder key: make the real base keys first \(docs/content/docs/contributing/maintaining.md\)$'
+! exec repo/scripts/release.sh --check
+stderr 'base-cosign.pub is a placeholder key'
+! exec repo/scripts/release.sh --tag v1.2.3
+stderr 'base-cosign.pub is a placeholder key'
+! exec repo/scripts/release.sh --head
+! stderr 'placeholder'
+exec bash keys.sh basepartial
+! exec repo/scripts/release.sh
+stderr '^release: v1.2.3 has 2 of the 3 base keys in packaging/keys, which a devvm can''t check a base with: add base-recovery.pub \(see docs/content/docs/contributing/maintaining.md\)$'
+exec bash keys.sh basesame
+! exec repo/scripts/release.sh
+stderr '^release: v1.2.3''s packaging/keys/base-ci.pub is another role''s or kind''s key'
+exec bash keys.sh baseold
+! exec repo/scripts/release.sh
+stderr '^release: v1.2.3''s packaging/keys/base-recovery.pub is the old release key, packaging/minisign.pub''s'
+exec bash keys.sh basenotakey
+! exec repo/scripts/release.sh
+stderr '^release: v1.2.3''s packaging/keys/base-cosign.pub holds no minisign public key'
+! exists log
+
 # Three good keys pass, and so do none, with install.sh's lines empty or
 # not there; a tag without install.sh is refused before anything is built.
 exec bash keys.sh good
@@ -103,11 +130,15 @@ stderr '^release: no install.sh in v1.2.3$'
 -- keys.sh --
 # keys.sh MODE: the tag v1.2.3, signed with the good key, on a commit with
 # release keys in packaging/keys and install.sh's lines: good (three
-# real-looking keys), marked (a key marked PLACEHOLDER), partial (two
-# keys), same (one key twice), old (the old release key as one), notakey
-# (a file that holds none), differs (install.sh's line another key), none
-# (no keys, and install.sh's lines empty), nolines (no keys, and no lines),
-# nokeyline (no keys, but install.sh's lines have them).
+# real-looking keys, and three base keys), marked (a key marked
+# PLACEHOLDER), partial (two keys), same (one key twice), old (the old
+# release key as one), notakey (a file that holds none), differs
+# (install.sh's line another key), none (no keys, and install.sh's lines
+# empty), nolines (no keys, and no lines), nokeyline (no keys, but
+# install.sh's lines have them); basemarked, basepartial, basesame,
+# baseold and basenotakey are good's release keys with base keys that are
+# marked, two, one of them a release key, one the old release key, or one
+# file that holds none.
 set -eu
 k() { printf 'RW%054d' "$1" | tr 0-9 A-J; }
 ci=$(k 1) cosign=$(k 2) recovery=$(k 3) comment="release key" icosign=
@@ -125,6 +156,20 @@ case $1 in
       v=$(eval echo "\$$r")
       [[ $1 != notakey || $r != cosign ]] || v=nope
       printf 'untrusted comment: %s\n%s\n' "$c" "$v" > "repo/packaging/keys/release-$r.pub"
+    done ;;
+esac
+case $1 in
+  good | basemarked | basepartial | basesame | baseold | basenotakey)
+    bci=$(k 4) bcosign=$(k 5) brecovery=$(k 6)
+    [[ $1 != basesame ]] || bci=$ci
+    [[ $1 != baseold ]] || brecovery=$(sed -n 2p repo/packaging/minisign.pub)
+    [[ $1 != basenotakey ]] || bcosign=nope
+    for r in ci cosign recovery; do
+      [[ $1 != basepartial || $r != recovery ]] || continue
+      c="base key"
+      [[ $1 != basemarked || $r != cosign ]] || c="PLACEHOLDER base key"
+      v=$(eval echo "\$b$r")
+      printf 'untrusted comment: %s\n%s\n' "$c" "$v" > "repo/packaging/keys/base-$r.pub"
     done ;;
 esac
 [[ $1 != differs ]] || icosign=$(k 9)

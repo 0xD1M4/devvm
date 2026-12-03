@@ -102,7 +102,7 @@ func ownerDocs() []ownerDoc {
 		{
 			check:     "the structure test's `owners`, git",
 			owner:     "`internal/hostgit`, which runs git without the repo's fsmonitor, hooks, filters or signing programs, over ssh only, without the environment's `GIT_*` variables, prompts, replace refs or grafts. It's also the only package whose string literals may be `\"push\"`, whole (`names`), and none is: a `--clone` VM's copy goes through the backend's `Exec` (`internal/vm/cloneseed.go`), never git's transport, whose receive-pack refuses shallow and SHA-256 repos. Nor may any other package's be `\"diff-files\"`, which enters each submodule, where that repo's own config can name a filter: `hostgit.DiffFiles` doesn't. In tests, which run plain git to make their repos, it's `internal/stubtest`'s `Git`, which leaves out git's variables that pick a repo, its files or its config (`GitEnv`), so a git that runs the tests, such as a hook's or `git rebase --exec`'s, never sends a test's git to the checkout itself",
-			elsewhere: "the files `commandsFree` lists for git, which may run no other guarded command: the co-signer's `internal/cosign/build.go`, a program of its own that imports none of devvm's packages but `internal/minisign`, whose git fetches a release's tag over HTTPS into repositories it makes, with no config but its own",
+			elsewhere: "the files `commandsFree` lists for git, which may run no other guarded command: the co-signer's `internal/cosign/build.go`, a program of its own that imports none of devvm's packages but `internal/minisign` and `internal/baseindex`, whose git fetches a release's tag over HTTPS into repositories it makes, with no config but its own",
 		},
 		{
 			check:     "forbidigo, `os.UserHomeDir`, and the structure test's `owners`, `HOME`",
@@ -116,8 +116,13 @@ func ownerDocs() []ownerDoc {
 		},
 		{
 			check:     "the structure test's `owners`, signatures",
-			owner:     "`internal/minisign`, whose `PublicKey.Check` checks a minisign signature and its trusted comment, exactly, and whose `Keys.Check` checks a manifest, such as a release's `SHA256SUMS`, against any two of a kind's three keys, by role, each signer counted once. A call of `ed25519`'s `Verify` or `VerifyWithOptions`, `rsa`'s `VerifyPKCS1v15` or `VerifyPSS`, or `ecdsa`'s `Verify` or `VerifyASN1`, an import of one of those packages with a dot, a call of a method named `CheckSignature`, `CheckSignatureFrom` or `CheckCRLSignature`, as `crypto/x509`'s are, and an import of `golang.org/x/crypto/blake2b`, fail, so devvm's own signatures are checked in one place, with the key's role and kind",
+			owner:     "`internal/minisign`, whose `PublicKey.Check` checks a minisign signature and its trusted comment, exactly, and whose `Keys.Check` checks a manifest, such as a release's `SHA256SUMS`, against any two of a kind's three keys, by role, each signer counted once, and `Keys.Verify` one whose subject its reader doesn't know before it checks, such as a published base's index, returning the one trusted comment every counted signature carries. A call of `ed25519`'s `Verify` or `VerifyWithOptions`, `rsa`'s `VerifyPKCS1v15` or `VerifyPSS`, or `ecdsa`'s `Verify` or `VerifyASN1`, an import of one of those packages with a dot, a call of a method named `CheckSignature`, `CheckSignatureFrom` or `CheckCRLSignature`, as `crypto/x509`'s are, and an import of `golang.org/x/crypto/blake2b`, fail, so devvm's own signatures are checked in one place, with the key's role and kind",
 			elsewhere: "`internal/minisign/minisigntest`, which signs for tests; the files in `signatureFree`, which check other projects' formats, Ubuntu's OpenPGP signatures (`internal/ubuntu/pgp.go`), cache.nixos.org's (`internal/proxy/nixcache.go`) and git's SSH signatures on release tags, which the co-signer checks against its pinned signers (`internal/cosign/sshsig.go`); and tests",
+		},
+		{
+			check:     "the structure test's `owners`, the published base's index",
+			owner:     "`internal/baseindex`, the index's format, its form, bounds and dates (`Parse`, `ReadFormat`, `Index.Check`), its signatures' subject, the shape two indexes of one unchanged base share, and the names of a base's releases and files, which devvm-basebuild writes its entries with, the co-signer signs by and devvm checks a published base with. A string literal holding `base-index.json` or the schema's `json:\"roots\"` anywhere else fails, so no second reader can take one index two ways",
+			elsewhere: "tests",
 		},
 		{
 			check:     "the structure test's `owners`, shell quoting",

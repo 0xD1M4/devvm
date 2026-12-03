@@ -53,14 +53,26 @@ Both commands take the state's lock and fail at once when a run holds it, so run
 
 ### Bases
 
-A base is a release of its own, `base-<serial>`, whose manifest is `base-index.json` and whose trusted comment is `devvm-base <format> <serial> <expiry>`, with each of those the same as the index's fields. The co-signer checks a base CI handed over as it checks a release, with the base keys, and with these differences:
+A base is a release of its own, `base-<serial>`, whose manifest is `base-index.json` and whose trusted comment is `devvm-base <format> <serial> <expiry>`, with each of those the same as the index's fields. `internal/baseindex` owns the index's format, which `devvm-basebuild`, the co-signer and devvm all read through it, so none of them reads one index another way. In format 1, an index has a serial, which is the time CI wrote it as `YYYYMMDDHHMMSS` in UTC, an expiry, a snapshot of Ubuntu's archive no later than the serial, and two lists:
+
+- **`roots`:** a slim base's root on one architecture, by the root's key, with the key of the kernel bundle it boots, the devvm release tag and commit whose recipe built it, and two files, its `base` (the root and the template) and its `record` (what it was built from).
+- **`kernels`:** a kernel bundle on one architecture, by its key, with its package version, its release and busybox-static's version, a `kernel` file, and perhaps a `modules-full` file. Every root's bundle is listed on its architecture, and every bundle is some root's.
+
+Each file has:
+
+- its role and its name, which is `<role>-<key>-<arch>` with its entry's own key and architecture, then `.tar.gz`, or `.erofs.gz` for `modules-full`;
+- its `tag`, the `base-<serial>` release that holds it, which is the index's own or an earlier one;
+- its SHA-256 and size, and its `contents`, the SHA-256 and size of each file inside it.
+
+An index is at most 1 MiB and lists at most 128 files. `devvm-basebuild` writes an architecture's roots and kernels without serials or tags, in `index-ARCH.json`, for CI to make the index from. The co-signer checks a base CI handed over as it checks a release, with the base keys, and with these differences:
 
 - **Only CI's newest base counts,** as each base replaces the last. A run that the co-signer has published is never downloaded again.
-- **The serial only goes up,** and the index has to be in date. Its expiry is the last day devvm takes it, in UTC, and it may be at most 31 days ahead.
+- **The serial only goes up,** and the index has to be in date by the co-signer's clock. Its serial can be at most an hour ahead of that clock, and its expiry, the last day devvm takes it, in UTC, can be at most 31 days after the serial and after the clock. Without a bound on the serial, CI's key alone could have an honest rebuild signed under a serial in the year 9999, after which every later base would be refused.
 - **The snapshot can't be old.** An index whose Ubuntu snapshot is more than 60 days old (`max_snapshot_days` in `[base]`) is refused, whether or not it needs a rebuild. The expiry alone can't keep users off an old base, because the co-signer re-signs an unchanged base with a new serial and expiry, so whoever holds CI's base key could otherwise keep users on one snapshot, missing every update since, for as long as they sign. Ubuntu's archive changes every day, so a base that's two months old has missed security updates.
 - **An unchanged base is signed without a rebuild.** The co-signer records the SHA-256 of every base file that a rebuild of its own matched, and the last index it signed. A base that's that index again, with a new serial and expiry, and whose files are all ones it has checked, is re-signed at once, which keeps the published base inside its 30 days while nothing changes. Any other index is rebuilt, so an older base's files can't come back with a new serial.
-- **Its release** is made at the index's commit, titled `devvm's base <serial>`, with notes the co-signer writes from the index, and it's never GitHub's latest release, which stays devvm's newest release.
+- **Its release** is made at the commit of `main` that CI's run wrote the index on, titled `devvm's base <serial>`, with notes the co-signer writes from the index, and it's never GitHub's latest release, which stays devvm's newest release.
 - **No rebuild yet.** Bases are built from the signing design's fifth phase on, and until then a base with a file the co-signer hasn't checked isn't signed, and its log says why. `BaseBuilder` is the seam for that build.
+- **No file's `tag` read yet.** The co-signer still wants every file an index lists in CI's artifact, and uploads each into the new release, whatever its `tag` names. Checking an earlier release's files, by their tags, comes with the base builds.
 
 Without base keys in the config, the co-signer leaves bases alone.
 

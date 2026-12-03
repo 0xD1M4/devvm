@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/minisign"
 )
 
@@ -23,7 +24,7 @@ type fakeBaseBuilder struct {
 	builds int
 }
 
-func (b *fakeBaseBuilder) Build(_ context.Context, _ BaseIndex, out string) error {
+func (b *fakeBaseBuilder) Build(_ context.Context, _ baseindex.Index, out string) error {
 	b.builds++
 	if b.err != nil {
 		return b.err
@@ -43,41 +44,40 @@ type baseSetup struct {
 	builder *fakeBaseBuilder
 }
 
-func newBaseSetup(t *testing.T, serial uint64) *baseSetup {
+// newBaseSetup is a setup whose state's last base is base n of the
+// setup's day (serialOf).
+func newBaseSetup(t *testing.T, n uint64) *baseSetup {
 	t.Helper()
 	b := &baseSetup{setup: newSetup(t, "0.2.0"), base: newKeys(t, minisign.Base, "base.yml"), builder: &fakeBaseBuilder{}}
 	b.c.Base, b.c.BaseBuilder = &b.base.kind, b.builder
 	st := b.state(t)
-	st.Base.Last = serial
+	st.Base.Last = b.serial(n)
 	if err := b.c.State.Save(st); err != nil {
 		t.Fatal(err)
 	}
 	return b
 }
 
-// baseFiles is a base's two files, by what's in them.
+// serial is base n's serial at the setup's time, tag its release's tag,
+// and key its key in the state.
+func (b *baseSetup) serial(n uint64) uint64 { return serialOf(b.c.now(), n) }
+func (b *baseSetup) tag(n uint64) string    { return baseindex.Tag(b.serial(n)) }
+func (b *baseSetup) key(n uint64) string    { return strconv.FormatUint(b.serial(n), 10) }
+
+// baseFiles is a base's three files, by what's in its root and its
+// kernel.
 func baseFiles(image, kernel string) map[string][]byte {
-	return map[string][]byte{"base-arm64.erofs": []byte(image), "vmlinux-arm64": []byte(kernel)}
+	return map[string][]byte{baseName: []byte(image), recordName: []byte("record of " + image), kernelName: []byte(kernel)}
 }
 
-// baseIndex is serial's index of files, at the setup's time.
-func (b *baseSetup) baseIndex(serial uint64, files map[string][]byte) BaseIndex {
-	i := index(b.c.now())
-	i.Serial = serial
-	i.Files = nil
-	for _, name := range sortedKeys(files) {
-		role := "image"
-		if strings.HasPrefix(name, "vmlinux") {
-			role = "kernel"
-		}
-		i.Files = append(i.Files, BaseFile{Arch: "arm64", Role: role, Name: name, SHA256: sha256Hex(files[name]), Size: int64(len(files[name]))})
-	}
-	return i
+// baseIndex is base n's index of files, at the setup's time.
+func (b *baseSetup) baseIndex(n uint64, files map[string][]byte) baseindex.Index {
+	return indexOf(b.c.now(), n, files)
 }
 
 // ci hands base i over with files, as CI's base workflow does: a run on
 // main with them, the index and CI's signature as its artifact.
-func (b *baseSetup) ci(t *testing.T, i BaseIndex, files map[string][]byte) []byte {
+func (b *baseSetup) ci(t *testing.T, i baseindex.Index, files map[string][]byte) []byte {
 	t.Helper()
 	data, _ := json.Marshal(i)
 	a := map[string][]byte{indexName: data, minisign.SigName(indexName, minisign.CI): b.base.ci.Sign(data, minisign.Base.Comment(i.Subject()))}
@@ -89,22 +89,24 @@ func (b *baseSetup) ci(t *testing.T, i BaseIndex, files map[string][]byte) []byt
 	return data
 }
 
-// draft hands serial's base over with files.
-func (b *baseSetup) draft(t *testing.T, serial uint64, files map[string][]byte) []byte {
+// draft hands base n over with files.
+func (b *baseSetup) draft(t *testing.T, n uint64, files map[string][]byte) []byte {
 	t.Helper()
-	return b.ci(t, b.baseIndex(serial, files), files)
+	return b.ci(t, b.baseIndex(n, files), files)
 }
 
-// published is whether base tag is published at the index's commit,
-// never as GitHub's latest, with a co-signer signature that checks out.
-func (b *baseSetup) published(t *testing.T, tag string) bool {
+// published is whether base n is published at the commit CI's run
+// built its index on, never as GitHub's latest, with a co-signer
+// signature that checks out.
+func (b *baseSetup) published(t *testing.T, n uint64) bool {
 	t.Helper()
+	tag := b.tag(n)
 	r := b.gh.release(tag)
 	if r == nil || r.Draft {
 		return false
 	}
 	sig := r.file(minisign.SigName(indexName, minisign.Cosign))
-	var i BaseIndex
+	var i baseindex.Index
 	if err := json.Unmarshal(r.file(indexName), &i); err != nil {
 		t.Fatal(err)
 	}
@@ -123,45 +125,50 @@ func (b *baseSetup) published(t *testing.T, tag string) bool {
 func TestBaseRebuiltThenResigned(t *testing.T) {
 	b := newBaseSetup(t, 40)
 	files := baseFiles("image 1", "kernel 1")
-	b.draft(t, 41, files)
+	first := b.baseIndex(41, files)
+	b.ci(t, first, files)
 	if err := b.c.Run(t.Context()); err != nil {
 		t.Fatalf("Run: %v\n%s", err, b.log)
 	}
-	if !b.published(t, "base-41") || b.builder.builds != 1 {
+	if !b.published(t, 41) || b.builder.builds != 1 {
 		t.Fatalf("base-41: %d builds\n%s", b.builder.builds, b.log)
 	}
 	st := b.state(t)
-	if st.Base.Last != 41 || st.Base.Checked[sha256Hex(files["vmlinux-arm64"])] != 41 || !st.Base.Published["41"] {
+	if st.Base.Last != b.serial(41) || st.Base.Checked[sha256Hex(files[kernelName])] != b.serial(41) || !st.Base.Published[b.key(41)] {
 		t.Errorf("state: %+v", st.Base)
 	}
 	if err := b.c.Run(t.Context()); err != nil || b.builder.builds != 1 || len(b.gh.releases) != 1 {
 		t.Errorf("a run with nothing new: %v, %d builds", err, b.builder.builds)
 	}
+	// A re-sign: the same index but for its serial and expiry, its
+	// snapshot and every file's release kept, as CI writes one.
 	b.c.Now = func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }
-	b.draft(t, 42, files)
+	resign := first
+	resign.Serial, resign.Expires = b.serial(42), "2027-01-07"
+	b.ci(t, resign, files)
 	if err := b.c.Run(t.Context()); err != nil {
 		t.Fatalf("Run: %v\n%s", err, b.log)
 	}
-	if !b.published(t, "base-42") || b.builder.builds != 1 || !strings.Contains(b.log.String(), "without a rebuild") {
+	if !b.published(t, 42) || b.builder.builds != 1 || !strings.Contains(b.log.String(), "without a rebuild") {
 		t.Errorf("base-42: %d builds\n%s", b.builder.builds, b.log)
 	}
 	// A new base, then base-41's older files again with a new serial: each
 	// is rebuilt, as only the last base signed is re-signed as it is, so
 	// files checked once can't come back on their own.
 	b.draft(t, 43, baseFiles("image 2", "kernel 2"))
-	if err := b.c.Run(t.Context()); err != nil || !b.published(t, "base-43") {
+	if err := b.c.Run(t.Context()); err != nil || !b.published(t, 43) {
 		t.Fatalf("base-43: %v\n%s", err, b.log)
 	}
 	b.draft(t, 44, files)
 	if err := b.c.Run(t.Context()); err != nil {
 		t.Fatalf("Run: %v\n%s", err, b.log)
 	}
-	if !b.published(t, "base-44") || b.builder.builds != 3 {
+	if !b.published(t, 44) || b.builder.builds != 3 {
 		t.Errorf("an older base's files again: %d builds, want 3", b.builder.builds)
 	}
 	b.c.BaseBuilder = NoBaseBuild{}
 	b.draft(t, 45, baseFiles("image 2", "kernel 2"))
-	if err := b.c.Run(t.Context()); !errors.Is(err, errNoBaseBuild) || b.published(t, "base-45") {
+	if err := b.c.Run(t.Context()); !errors.Is(err, errNoBaseBuild) || b.published(t, 45) {
 		t.Errorf("base-43's files after base-44's, with no rebuild: %v", err)
 	}
 }
@@ -173,7 +180,7 @@ func TestBaseRefused(t *testing.T) {
 	b := newBaseSetup(t, 40)
 	b.c.BaseBuilder = NoBaseBuild{}
 	b.draft(t, 41, baseFiles("image 1", "kernel 1"))
-	if err := b.c.Run(t.Context()); !errors.Is(err, errNoBaseBuild) || b.published(t, "base-41") {
+	if err := b.c.Run(t.Context()); !errors.Is(err, errNoBaseBuild) || b.published(t, 41) {
 		t.Errorf("no base build: %v", err)
 	}
 
@@ -181,7 +188,7 @@ func TestBaseRefused(t *testing.T) {
 	b.draft(t, 41, baseFiles("image 1", "kernel 1"))
 	b.builder.files = baseFiles("image 1", "kernel 2")
 	for range 2 {
-		if err := b.c.Run(t.Context()); !errors.Is(err, errMismatch) || !strings.Contains(err.Error(), "retry base-41") || b.published(t, "base-41") {
+		if err := b.c.Run(t.Context()); !errors.Is(err, errMismatch) || !strings.Contains(err.Error(), "retry "+b.tag(41)) || b.published(t, 41) {
 			t.Errorf("a mismatch: %v", err)
 		}
 	}
@@ -206,15 +213,15 @@ func TestBaseRefused(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if err := b.c.Run(t.Context()); !errors.Is(err, errBuildFailed) || !strings.Contains(err.Error(), "retry base-41") || b.builder.builds != maxBuildFailures {
+		if err := b.c.Run(t.Context()); !errors.Is(err, errBuildFailed) || !strings.Contains(err.Error(), "retry "+b.tag(41)) || b.builder.builds != maxBuildFailures {
 			t.Fatalf("refused: %v, %d builds", err, b.builder.builds)
 		}
 	}
-	if err := b.c.Clear("base-41", true); err != nil {
+	if err := b.c.Clear(b.tag(41), true); err != nil {
 		t.Fatal(err)
 	}
 	b.builder.err = nil
-	if err := b.c.Run(t.Context()); err != nil || !b.published(t, "base-41") {
+	if err := b.c.Run(t.Context()); err != nil || !b.published(t, 41) {
 		t.Errorf("after retry: %v\n%s", err, b.log)
 	}
 }
@@ -227,7 +234,9 @@ func TestBaseIndexChecked(t *testing.T) {
 	b := newBaseSetup(t, 40)
 	i := b.baseIndex(41, baseFiles("image 1", "kernel 1"))
 	data, _ := json.Marshal(i)
-	a := map[string][]byte{indexName: data, minisign.SigName(indexName, minisign.CI): b.base.ci.Sign(data, minisign.Base.Comment("1 42 2026-12-31"))}
+	other := i
+	other.Serial = b.serial(42)
+	a := map[string][]byte{indexName: data, minisign.SigName(indexName, minisign.CI): b.base.ci.Sign(data, minisign.Base.Comment(other.Subject()))}
 	for n, d := range baseFiles("image 1", "kernel 1") {
 		a[n] = d
 	}
@@ -239,14 +248,14 @@ func TestBaseIndexChecked(t *testing.T) {
 	b = newBaseSetup(t, 40)
 	files := baseFiles("image 1", "kernel 1")
 	b.draft(t, 41, files)
-	if err := b.c.Run(t.Context()); err != nil || !b.published(t, "base-41") {
-		t.Fatalf("base-41: %v", err)
+	if err := b.c.Run(t.Context()); err != nil || !b.published(t, 41) {
+		t.Fatalf("base 41: %v", err)
 	}
 	b.c.Now = func() time.Time { return time.Date(2027, 1, 31, 12, 0, 0, 0, time.UTC) }
 	stale := b.baseIndex(42, files)
 	stale.Snapshot = "20261201T000000Z"
 	b.ci(t, stale, files)
-	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "days old") || b.published(t, "base-42") {
+	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "days old") || b.published(t, 42) {
 		t.Errorf("a re-signed base on a 61-day snapshot: %v", err)
 	}
 }
@@ -256,8 +265,8 @@ func TestBaseIndexChecked(t *testing.T) {
 // checkBehind.
 func TestBasePublishedElsewhere(t *testing.T) {
 	b := newBaseSetup(t, 40)
-	b.gh.addRelease("base-41", false, nil)
-	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "ALERT: base-41") {
+	b.gh.addRelease(b.tag(41), false, nil)
+	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "ALERT: "+b.tag(41)) {
 		t.Errorf("a base someone else published: %v", err)
 	}
 
@@ -269,7 +278,7 @@ func TestBasePublishedElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.gh.addRelease("base-41", false, map[string][]byte{indexName: data, minisign.SigName(indexName, minisign.Cosign): sig})
+	b.gh.addRelease(b.tag(41), false, map[string][]byte{indexName: data, minisign.SigName(indexName, minisign.Cosign): sig})
 	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "behind") {
 		t.Errorf("an expired base the co-signer signed: %v", err)
 	}
@@ -284,7 +293,7 @@ func TestBasePublishChecked(t *testing.T) {
 		b.draft(t, 41, baseFiles("image 1", "kernel 1"))
 		b.gh.publishAnswer = http.StatusBadGateway
 		if swap {
-			b.gh.onPublish = func(r *fakeRelease) { b.gh.put(r, "vmlinux-arm64", []byte("swapped")) }
+			b.gh.onPublish = func(r *fakeRelease) { b.gh.put(r, kernelName, []byte("swapped")) }
 		}
 		if err := b.c.Run(t.Context()); err == nil {
 			t.Fatal("Run with the publish's answer lost")
@@ -292,9 +301,9 @@ func TestBasePublishChecked(t *testing.T) {
 		b.gh.publishAnswer, b.gh.onPublish = 0, nil
 		err := b.c.Run(t.Context())
 		switch st := b.state(t); {
-		case !swap && (err != nil || !st.Base.Published["41"]):
+		case !swap && (err != nil || !st.Base.Published[b.key(41)]):
 			t.Errorf("the next run: %v, %+v", err, st.Base)
-		case swap && (err == nil || !strings.Contains(err.Error(), "ALERT: base-41") || st.Base.Published["41"]):
+		case swap && (err == nil || !strings.Contains(err.Error(), "ALERT: "+b.tag(41)) || st.Base.Published[b.key(41)]):
 			t.Errorf("a swapped file: %v", err)
 		}
 	}
@@ -307,15 +316,5 @@ func TestNoBaseKeys(t *testing.T) {
 	b.draft(t, 41, baseFiles("image 1", "kernel 1"))
 	if err := b.c.Run(t.Context()); err != nil || b.builder.builds != 0 || !strings.Contains(b.log.String(), "no base keys") {
 		t.Errorf("Run: %v\n%s", err, b.log)
-	}
-}
-
-// baseSerial reads base-<serial> tags only.
-func TestBaseSerial(t *testing.T) {
-	for tag, want := range map[string]uint64{"base-1": 1, "base-41": 41, "base-0": 0, "base-01": 0, "base-": 0, "base-1a": 0, "v1.0.0": 0, "base-99999999999999999999": 0} {
-		got, ok := baseSerial(tag)
-		if got != want || ok != (want != 0) {
-			t.Errorf("baseSerial(%q) = %d, %v", tag, got, ok)
-		}
 	}
 }

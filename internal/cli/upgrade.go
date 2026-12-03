@@ -72,7 +72,7 @@ func newUpgradeCmd(a *app) *cobra.Command {
 // stand-ins.
 func (a *app) upgrader() (upgrade.Upgrader, error) {
 	o := a.testOverrides().Release
-	src := upgrade.NewSource(o.URL, releaseKeys(o.Keys), cmp.Or(o.Key, packaging.MinisignKey()))
+	src := upgrade.NewSource(o.URL, keysOf(minisign.Release, o.Keys), cmp.Or(o.Key, packaging.MinisignKey()))
 	if o.CA != "" {
 		pem, err := os.ReadFile(o.CA)
 		if err != nil {
@@ -97,12 +97,14 @@ func (a *app) upgrader() (upgrade.Upgrader, error) {
 	}, nil
 }
 
-// releaseKeys are the release keys that devvm upgrade checks releases
-// with, by role: those built into devvm (packaging's keys/), or a test
-// build's override, DEVVM_RELEASE_KEYS, as ROLE=KEY words. A role without
-// a key has none, which minisign.NewKeys refuses unless every role has
-// none.
-func releaseKeys(override string) map[minisign.Role]string {
+// keysOf are kind's keys, by role: the release keys devvm upgrade
+// checks releases with, or the base keys a published base's index is
+// checked with. They're those built into devvm (packaging's keys/), but
+// for a placeholder, which no devvm trusts, or a test build's override
+// (DEVVM_RELEASE_KEYS, DEVVM_BASE_KEYS), as ROLE=KEY words. A role
+// without a key has none, which minisign.NewKeys refuses unless every
+// role has none.
+func keysOf(kind minisign.Kind, override string) map[minisign.Role]string {
 	keys := map[minisign.Role]string{}
 	if override != "" {
 		for _, w := range strings.Fields(override) {
@@ -112,7 +114,8 @@ func releaseKeys(override string) map[minisign.Role]string {
 		return keys
 	}
 	for _, r := range minisign.Roles() {
-		if k := packaging.Key(minisign.KeyFile(minisign.Release, r)); k != "" {
+		name := minisign.KeyFile(kind, r)
+		if k := packaging.Key(name); k != "" && !packaging.Placeholder(name) {
 			keys[r] = k
 		}
 	}

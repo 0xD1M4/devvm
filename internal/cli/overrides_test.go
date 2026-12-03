@@ -29,6 +29,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	for _, k := range []string{
 		"DEVVM_HOST_MISE", "DEVVM_KVM", "DEVVM_UBUNTU_URL", "DEVVM_UNREVIEWED", "DEVVM_LAYOUT", "DEVVM_SNAPSHOT", "DEVVM_SNAPSHOT_URL", "DEVVM_ARCHIVE_KEY", "DEVVM_ARCHIVE_URL",
 		"DEVVM_REPO_URL", "DEVVM_RELEASE_KEY", "DEVVM_RELEASE_KEYS", "DEVVM_RELEASE_CA", "DEVVM_TEST_VERSION", "DEVVM_HISTORY_MAX", "DEVVM_TOOL_SLOTS", "DEVVM_LIMA_TEMPLATES",
+		"DEVVM_BASE_URL", "DEVVM_BASE_KEYS",
 		platform.TestCPUs, platform.TestMemoryGiB, platform.TestFreeGiB, platform.TestListWait,
 	} {
 		t.Setenv(k, "1")
@@ -85,5 +86,36 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	}
 	if have != 0 && have != len(minisign.Roles()) {
 		t.Errorf("%d of the release keys built in", have)
+	}
+	// No published base is read, and the base keys are keys/'s, but for
+	// a placeholder, which none trusts.
+	if env.BaseURL != "" {
+		t.Errorf("the published base's URL %q", env.BaseURL)
+	}
+	for _, r := range minisign.Roles() {
+		name := minisign.KeyFile(minisign.Base, r)
+		want := packaging.Key(name)
+		if packaging.Placeholder(name) {
+			want = ""
+		}
+		if k, ok := env.BaseKeys[r]; k != want || ok != (want != "") {
+			t.Errorf("the base %s key %q, want %q", r, k, want)
+		}
+	}
+}
+
+// keysOf reads a test build's ROLE=KEY words when it's given them,
+// and otherwise kind's keys built in, but for a placeholder.
+func TestKeysOf(t *testing.T) {
+	if got := keysOf(minisign.Base, "ci=RWa cosign=RWb"); len(got) != 2 || got[minisign.CI] != "RWa" || got[minisign.Cosign] != "RWb" {
+		t.Errorf("the override: %v", got)
+	}
+	for _, r := range minisign.Roles() {
+		if !packaging.Placeholder(minisign.KeyFile(minisign.Base, r)) {
+			t.Skip("the base keys aren't placeholders")
+		}
+	}
+	if got := keysOf(minisign.Base, ""); len(got) != 0 {
+		t.Errorf("placeholders built in: %v", got)
 	}
 }

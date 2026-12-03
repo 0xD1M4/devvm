@@ -2066,6 +2066,14 @@ other = "waiting for another devvm to finish pinning Ubuntu's image"
 description = "a status step: devvm waits while another devvm pins the snapshot of Ubuntu's archive"
 other = "waiting for another devvm to finish pinning Ubuntu's archive"
 
+[base_published_finding]
+description = "a status step: devvm finds the newest published base and reads its signed index"
+other = "finding devvm's newest published base"
+
+[base_published_waiting]
+description = "a status step: devvm waits while another devvm records the newest published base it took"
+other = "waiting for another devvm to finish reading the published base"
+
 [ubuntu_image_waiting]
 description = "a status step: devvm waits while another devvm downloads Ubuntu's cloud image"
 other = "waiting for another devvm to finish downloading Ubuntu's image"

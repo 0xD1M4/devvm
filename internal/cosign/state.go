@@ -141,9 +141,10 @@ type BaseState struct {
 	// another rebuild.
 	Checked map[string]uint64 `json:"checked"`
 	// Shape is the SHA-256 of the last index it signed with its serial and
-	// expiry left out (BaseIndex.shape): only an index of that shape, the
-	// same files, commit, snapshot and format, is re-signed without a
-	// rebuild, so an older base's files can't come back with a new serial.
+	// expiry left out (baseindex.Index.Shape): only an index of that
+	// shape, the same roots, kernels, files and tags, snapshot and format,
+	// is re-signed without a rebuild, so an older base's files can't come
+	// back with a new serial.
 	Shape string `json:"shape"`
 }
 

@@ -130,21 +130,79 @@ func TestCheckReleaseKeys(t *testing.T) {
 	}
 }
 
-// A key marked PLACEHOLDER in keys/, such as a stand-in nobody holds the
-// secret half of, fails here before scripts/release.sh refuses it.
+// A release key marked PLACEHOLDER in keys/, such as a stand-in nobody
+// holds the secret half of, fails here before scripts/release.sh refuses
+// it. The base keys are placeholders until the real ones are made, which
+// release.sh refuses too (TestBaseKeys).
 func TestReleaseRefusesPlaceholders(t *testing.T) {
-	err := fs.WalkDir(files, "keys", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
+	names, err := fs.Glob(files, "keys/release-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range names {
 		b, err := files.ReadFile(path)
-		if err == nil && strings.Contains(string(b), "PLACEHOLDER") {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "PLACEHOLDER") {
 			t.Errorf("%s is marked PLACEHOLDER, which release.sh refuses", path)
 		}
-		return err
-	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	}
+	if _, err := fs.Stat(files, "keys"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+// baseKeys are keys/'s base keys, by role, and whether each is a
+// placeholder.
+func baseKeys() (map[minisign.Role]string, map[minisign.Role]bool) {
+	pub, marked := map[minisign.Role]string{}, map[minisign.Role]bool{}
+	for _, r := range minisign.Roles() {
+		if k := Key(minisign.KeyFile(minisign.Base, r)); k != "" {
+			pub[r], marked[r] = k, Placeholder(minisign.KeyFile(minisign.Base, r))
+		}
+	}
+	return pub, marked
+}
+
+// The base keys in keys/ are three different minisign keys, one for each
+// role, none of them a release key or the old release key, so a release's
+// signature never counts for a base. Until the real keys are made they're
+// placeholders, which Placeholder reads from each file's comment, and
+// scripts/release.sh refuses to build a release with them
+// (testdata/script/release.txtar). Every base-*.pub there is a key Key
+// reads.
+func TestBaseKeys(t *testing.T) {
+	pub, marked := baseKeys()
+	if _, err := minisign.NewKeys(minisign.Base, pub); err != nil {
+		t.Fatal(err)
+	}
+	others := []string{MinisignKey()}
+	for _, k := range releaseKeys() {
+		others = append(others, k)
+	}
+	for r, k := range pub {
+		if slices.Contains(others, k) {
+			t.Errorf("the base %s key is a release key", r)
+		}
+		b, err := files.ReadFile("keys/" + minisign.KeyFile(minisign.Base, r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, _, _ := strings.Cut(string(b), "\n")
+		if marked[r] != strings.Contains(first, "PLACEHOLDER") {
+			t.Errorf("the base %s key's comment %q, but Placeholder says %v", r, first, marked[r])
+		}
+	}
+	names, err := fs.Glob(files, "keys/base-*.pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != len(pub) {
+		t.Errorf("keys/ has %d base key files, %v, but %d keys read from them", len(names), names, len(pub))
+	}
+	if Placeholder("nope.pub") || Placeholder("../minisign.pub") {
+		t.Error("Placeholder read a key that isn't in keys/")
 	}
 }
 

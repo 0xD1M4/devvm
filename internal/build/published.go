@@ -1,0 +1,323 @@
+package build
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/devvmhq/devvm/internal/baseindex"
+	"github.com/devvmhq/devvm/internal/fetch"
+	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/minisign"
+	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/platform"
+	"github.com/devvmhq/devvm/internal/state"
+)
+
+// devvm's published base is a slim base's root and kernel bundle that CI
+// and the co-signer both built, published as a release of its own with an
+// index (internal/baseindex) that two of three base keys sign.
+// PublishedBases.Newest finds the newest and checks it, and nothing
+// downloads its files yet.
+
+// PublishedBases are devvm's published bases, at Env's BaseURL, checked
+// with its BaseKeys.
+type PublishedBases struct{ *Env }
+
+// The published base's bounds: each request's time, each signature's
+// size, this machine's clock's tolerance, and the oldest snapshot taken.
+const (
+	publishedTimeout = 2 * time.Minute
+	maxPublishedSig  = 4 << 10
+	clockSkew        = time.Hour
+	maxSnapshotAge   = 60 * 24 * time.Hour
+)
+
+// Published is the newest published base, checked, and this devvm's
+// entry in it: the root it builds and the kernel bundle that root boots.
+type Published struct {
+	Index  baseindex.Index
+	SHA256 string // the index's
+	Root   baseindex.Root
+	Kernel baseindex.Kernel
+}
+
+// A PublishedReason is why devvm doesn't take the newest published base,
+// as the local build that stands in says.
+type PublishedReason int
+
+const (
+	// PublishedUnreachable is an index that couldn't be fetched.
+	PublishedUnreachable PublishedReason = iota + 1
+	// PublishedRefused is an index or an entry that failed a check.
+	PublishedRefused
+	// PublishedNone is no base for this devvm: none published, an index of
+	// a format it doesn't read, no root for its recipe and features, or no
+	// base keys to check one with.
+	PublishedNone
+	// PublishedOlder is an index whose snapshot is older than this
+	// machine's pin.
+	PublishedOlder
+)
+
+// A PublishedError is why devvm doesn't take the newest published base,
+// and what failed.
+type PublishedError struct {
+	Reason PublishedReason
+	Err    error
+}
+
+func (e *PublishedError) Error() string { return e.Err.Error() }
+func (e *PublishedError) Unwrap() error { return e.Err }
+
+// pubRefused, pubNone and pubUnreachable are a PublishedError of their
+// reason.
+func pubRefused(err error) error     { return &PublishedError{PublishedRefused, err} }
+func pubNone(err error) error        { return &PublishedError{PublishedNone, err} }
+func pubUnreachable(err error) error { return &PublishedError{PublishedUnreachable, err} }
+
+// Newest finds the newest published base at BaseURL and checks
+// it, in this order, so no parser reads a byte two signatures don't cover
+// but minisign's own and the release's tag: the tag releases/latest goes
+// to, base-<serial>; the index and its signatures, each bounded, two of
+// three base keys over its raw bytes and one trusted comment for them all
+// (minisign.Keys.Verify); its format, read before the rest; its form, its
+// subject the comment's and its serial the tag's; its dates, with an
+// hour's tolerance for this machine's clock; and, under PublishedLock,
+// a serial and a snapshot no lower than this machine accepted, recorded
+// then. Last, its snapshot no older than the pin, and the entry of the
+// root devvm works out for its snapshot, architecture and features, with
+// the kernel whose key devvm works out. A failure is a PublishedError.
+func (b PublishedBases) Newest(ctx context.Context) (Published, error) {
+	keys, err := minisign.NewKeys(minisign.Base, b.BaseKeys)
+	if err != nil {
+		return Published{}, pubNone(fmt.Errorf("this devvm has no base keys: %w", err))
+	}
+	stop := b.Status(msg.BasePublishedFinding())
+	tag, data, sigs, err := b.fetch(ctx)
+	stop()
+	if err != nil {
+		return Published{}, err
+	}
+	i, err := checkIndex(keys, tag, data, sigs)
+	if err != nil {
+		return Published{}, err
+	}
+	if err := i.Check(b.now(), maxSnapshotAge, clockSkew); err != nil {
+		return Published{}, pubRefused(err)
+	}
+	sum := sha256.Sum256(data)
+	p := Published{Index: i, SHA256: hex.EncodeToString(sum[:])}
+	if err := b.accept(ctx, p); err != nil {
+		return Published{}, typed(err)
+	}
+	if err := b.notOlder(i); err != nil {
+		return Published{}, typed(err)
+	}
+	p, err = b.entry(p)
+	return p, typed(err)
+}
+
+// typed is err as a PublishedError: as it is when it's one, and refused
+// otherwise, such as this machine's own state that can't be read or
+// written, so every failure names a reason a fallback can give.
+func typed(err error) error {
+	if err == nil || errors.As(err, new(*PublishedError)) {
+		return err
+	}
+	return pubRefused(err)
+}
+
+// now is Now's time, or this machine's.
+func (b PublishedBases) now() time.Time {
+	if b.Now != nil {
+		return b.Now()
+	}
+	return time.Now()
+}
+
+// fetch finds the newest base's tag and fetches its index and each
+// role's signature: a signature that isn't there (404) is none, which
+// Verify counts out.
+func (b PublishedBases) fetch(ctx context.Context) (string, []byte, map[minisign.Role][]byte, error) {
+	c, err := b.client()
+	if err != nil {
+		return "", nil, nil, pubUnreachable(err)
+	}
+	url := strings.TrimSuffix(b.BaseURL, "/")
+	end, err := fetch.Resolve(ctx, c, url+"/releases/latest")
+	switch {
+	case fetch.Gone(err):
+		return "", nil, nil, pubNone(fmt.Errorf("no base is published at %s: %w", url, err))
+	case err != nil:
+		return "", nil, nil, pubUnreachable(err)
+	}
+	_, tag, _ := strings.Cut(end, "/releases/tag/")
+	if _, ok := baseindex.ParseTag(tag); !ok {
+		return "", nil, nil, pubRefused(fmt.Errorf("%s/releases/latest goes to %s, not a base's release", url, end))
+	}
+	at := url + "/releases/download/" + tag + "/"
+	data, err := fetch.Get(ctx, c, at+baseindex.Name, baseindex.MaxSize)
+	if err != nil {
+		return "", nil, nil, fetchFailed(err)
+	}
+	sigs := map[minisign.Role][]byte{}
+	for _, r := range minisign.Roles() {
+		sig, err := fetch.Get(ctx, c, at+minisign.SigName(baseindex.Name, r), maxPublishedSig)
+		switch {
+		case fetch.Gone(err):
+		case err != nil:
+			return "", nil, nil, fetchFailed(err)
+		default:
+			sigs[r] = sig
+		}
+	}
+	return tag, data, sigs, nil
+}
+
+// fetchFailed is a failed fetch of a file a release must hold: refused
+// when it's gone or over its bound, as the release is broken, and
+// unreachable otherwise.
+func fetchFailed(err error) error {
+	if fetch.Gone(err) || errors.Is(err, fetch.ErrTooLarge) {
+		return pubRefused(err)
+	}
+	return pubUnreachable(err)
+}
+
+// client is a client for the published base as this machine reaches
+// GitHub (onHost), HTTPS only.
+func (b PublishedBases) client() (*fetch.Client, error) {
+	c := fetch.NewClient(publishedTimeout, fetch.HTTPSOnly)
+	return c, onHost(b.Env, c)
+}
+
+// checkIndex checks data, tag's index, with sigs: two of three of keys
+// over its bytes, its format before anything else of it, then its form,
+// its fields the signatures' comment's and its serial the tag's.
+func checkIndex(keys minisign.Keys, tag string, data []byte, sigs map[minisign.Role][]byte) (baseindex.Index, error) {
+	subject, err := keys.Verify(data, sigs)
+	if err != nil {
+		return baseindex.Index{}, pubRefused(fmt.Errorf("%s's %s: %w", tag, baseindex.Name, err))
+	}
+	i, err := baseindex.Parse(data)
+	switch {
+	case errors.Is(err, baseindex.ErrFormat):
+		return baseindex.Index{}, pubNone(fmt.Errorf("%s's %w", tag, err))
+	case err != nil:
+		return baseindex.Index{}, pubRefused(err)
+	}
+	if i.Subject() != subject {
+		return baseindex.Index{}, pubRefused(fmt.Errorf("%s's %s is %q, but its signatures say %q", tag, baseindex.Name, i.Subject(), subject))
+	}
+	if baseindex.Tag(i.Serial) != tag {
+		return baseindex.Index{}, pubRefused(fmt.Errorf("%s's %s has the serial %d", tag, baseindex.Name, i.Serial))
+	}
+	return i, nil
+}
+
+// accept records p's index as accepted, under PublishedLock, unless its
+// serial or snapshot is lower than what this machine accepted, or it's
+// another index of the serial it accepted. A record that can't be read
+// refuses every index, naming it, as reading it as none would let an
+// older base back in.
+func (b PublishedBases) accept(ctx context.Context, p Published) error {
+	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
+		return err
+	}
+	unlock, err := platform.LockFile(ctx, b.Dirs.PublishedLock(), msg.Waiting(b.Status, msg.BasePublishedWaiting()))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	was, err := state.ReadPublished(b.Dirs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return pubRefused(fmt.Errorf("%w: remove it to accept the newest published base again", err))
+	case p.Index.Serial < was.Serial:
+		return pubRefused(fmt.Errorf("%s's serial is below %d, the highest this machine accepted, so it's an older base replayed", baseindex.Tag(p.Index.Serial), was.Serial))
+	case p.Index.Serial == was.Serial && p.SHA256 != was.Index:
+		return pubRefused(fmt.Errorf("%s's index isn't the one this machine accepted for that serial", baseindex.Tag(p.Index.Serial)))
+	case p.Index.Snapshot < was.Snapshot:
+		return pubRefused(fmt.Errorf("%s's snapshot %s is older than %s, the newest this machine accepted", baseindex.Tag(p.Index.Serial), p.Index.Snapshot, was.Snapshot))
+	}
+	return state.WritePublished(b.Dirs, state.Published{Serial: p.Index.Serial, Snapshot: p.Index.Snapshot, Index: p.SHA256, Read: b.now()})
+}
+
+// notOlder refuses an index whose snapshot is older than this machine's
+// pin: a base never takes this machine back to an older snapshot.
+func (b PublishedBases) notOlder(i baseindex.Index) error {
+	pin, err := state.ReadSnapshotPin(b.Dirs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case i.Snapshot < pin.Time:
+		return &PublishedError{PublishedOlder, fmt.Errorf("%s's snapshot %s is older than this machine's, %s", baseindex.Tag(i.Serial), i.Snapshot, pin.Time)}
+	}
+	return nil
+}
+
+// entry is p with this devvm's entry: the root whose key it works out
+// for the index's snapshot, its architecture and its chosen features, and
+// the kernel bundle that root boots, whose key it works out from the
+// entry's versions and its own copies of the bundle's files.
+func (b PublishedBases) entry(p Published) (Published, error) {
+	i, arch := p.Index, archOf(b.Arch)
+	key, err := b.rootKeyAt(i.Snapshot)
+	if err != nil {
+		return Published{}, err
+	}
+	r, k, ok := i.Entry(key, arch)
+	if !ok {
+		return Published{}, pubNone(fmt.Errorf("%s has no root %s on %s, this devvm's with its features", baseindex.Tag(i.Serial), key, arch))
+	}
+	bundle, err := image.NewBundle(b.Assets, k.PackageVersion, arch, i.Snapshot, k.Busybox)
+	if err != nil {
+		return Published{}, err
+	}
+	if bundle.Key() != k.Key {
+		return Published{}, pubRefused(fmt.Errorf("%s's kernel %s on %s isn't the bundle of its versions, %s", baseindex.Tag(i.Serial), k.Key, arch, bundle.Key()))
+	}
+	p.Root, p.Kernel = r, k
+	return p, nil
+}
+
+// tryPublished checks the newest published base when BaseURL names where
+// it is, for a slim base of Ubuntu's own, once a run (lookUp), and
+// writes what it took, or why not, to the run log. Only a test build's
+// DEVVM_BASE_URL sets BaseURL,
+// and nothing downloads a published base yet, so base is built as it
+// was either way: what's recorded (published.json) is all that changes.
+func (b Builds) tryPublished(ctx context.Context) {
+	if b.BaseURL == "" || b.From != "" || b.ImageLayout() != state.SlimLayout {
+		return
+	}
+	p, err := PublishedBases(b).Newest(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintf(b.LogWriter(), "the published base: not taken: %v\n", err)
+		return
+	}
+	_, _ = fmt.Fprintf(b.LogWriter(), "the published base: %s has this devvm's root %s on %s and its kernel %s\n",
+		baseindex.Tag(p.Index.Serial), p.Root.Key, p.Root.Arch, p.Kernel.Key)
+}
+
+// rootKeyAt is the key of the root this devvm builds at the snapshot of
+// time at (image.RootInput), with its chosen features, for its
+// architecture.
+func (b PublishedBases) rootKeyAt(at string) (string, error) {
+	features, err := b.chosenFeatures()
+	if err != nil {
+		return "", err
+	}
+	p, err := slimRecipe{b.Env}.plan(planned{Input: image.Input{Image: image.Base}}, inputs{features: features, snapshot: at})
+	return p.Root, err
+}

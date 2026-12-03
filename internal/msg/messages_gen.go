@@ -723,6 +723,16 @@ func BaseFitted(cpus string, memory string) M {
 	return M{id: "base_fitted", vals: []val{{"cpus", cpus}, {"memory", memory}}}
 }
 
+// BasePublishedFinding is [base_published_finding]: "finding devvm's newest published base"
+func BasePublishedFinding() M {
+	return M{id: "base_published_finding"}
+}
+
+// BasePublishedWaiting is [base_published_waiting]: "waiting for another devvm to finish reading the published base"
+func BasePublishedWaiting() M {
+	return M{id: "base_published_waiting"}
+}
+
 // BaseWillRebuild is [base_will_rebuild]: "The base image and the images built on it rebuild with these features when you next use them."
 func BaseWillRebuild() M {
 	return M{id: "base_will_rebuild"}
@@ -6378,6 +6388,8 @@ var specs = map[string]spec{
 	"base_features":                   {fields: []string{"features"}},
 	"base_features_none":              {},
 	"base_fitted":                     {fields: []string{"cpus", "memory"}},
+	"base_published_finding":          {},
+	"base_published_waiting":          {},
 	"base_will_rebuild":               {},
 	"branch_names_invalid":            {fields: []string{"refs"}},
 	"build_failed":                    {fields: []string{"image", "reason"}},

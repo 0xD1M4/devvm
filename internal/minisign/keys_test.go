@@ -216,6 +216,97 @@ func FuzzKeysCheck(f *testing.F) {
 	})
 }
 
+// Verify checks a manifest whose subject the reader doesn't know yet, as
+// devvm checks a base's index before it decodes it: two of three roles'
+// signatures, each with its own role's key, whose trusted comments are
+// one comment of the kind, which it returns the subject of. One
+// signature, one key in two roles, another kind's or another key's
+// signature, two different comments among those counted, a changed
+// manifest and the zero Keys check nothing out.
+func TestKeysVerify(t *testing.T) {
+	s := newSigners()
+	ks := s.keys(t, Base)
+	m := []byte("index\n")
+	good := Base.Comment("1 20261209031700 2027-01-08")
+	for _, roles := range [][]Role{{CI, Cosign}, {CI, Recovery}, {Cosign, Recovery}, {CI, Cosign, Recovery}} {
+		got, err := ks.Verify(m, s.sign(m, good, roles...))
+		if err != nil || got != "1 20261209031700 2027-01-08" {
+			t.Errorf("%v: %q, %v", roles, got, err)
+		}
+	}
+	// A third signature that doesn't verify at all isn't counted.
+	sigs := s.sign(m, good, CI, Recovery)
+	sigs[Cosign] = []byte("nope\n")
+	if got, err := ks.Verify(m, sigs); err != nil || got != "1 20261209031700 2027-01-08" {
+		t.Errorf("two of three with a bad third: %q, %v", got, err)
+	}
+	other := minisigntest.NewKey()
+	for _, tc := range []struct {
+		name string
+		sigs map[Role][]byte
+		m    []byte
+		keys Keys
+	}{
+		{"none", map[Role][]byte{}, m, ks},
+		{"one", s.sign(m, good, Cosign), m, ks},
+		{"one key's signature in two roles", map[Role][]byte{CI: s[CI].Sign(m, good), Cosign: s[CI].Sign(m, good)}, m, ks},
+		{"another key's", map[Role][]byte{CI: s[CI].Sign(m, good), Cosign: other.Sign(m, good)}, m, ks},
+		{"two comments", map[Role][]byte{CI: s[CI].Sign(m, good), Cosign: s[Cosign].Sign(m, Base.Comment("1 20261209031701 2027-01-08"))}, m, ks},
+		{"a third comment among three", map[Role][]byte{
+			CI: s[CI].Sign(m, good), Cosign: s[Cosign].Sign(m, good), Recovery: s[Recovery].Sign(m, Base.Comment("1 20261209031701 2027-01-08")),
+		}, m, ks},
+		{"another kind's comment", s.sign(m, Release.Comment("1 20261209031700 2027-01-08"), CI, Cosign), m, ks},
+		{"an empty comment first", map[Role][]byte{CI: s[CI].Sign(m, ""), Cosign: s[Cosign].Sign(m, good)}, m, ks},
+		{"no subject", s.sign(m, "devvm-base ", CI, Cosign), m, ks},
+		{"the kind alone", s.sign(m, "devvm-base", CI, Cosign), m, ks},
+		{"the release keys", s.sign(m, good, CI, Cosign), m, s.keys(t, Release)},
+		{"the manifest changed", s.sign(m, good, CI, Cosign), []byte("index!\n"), ks},
+		{"no keys", s.sign(m, good, CI, Cosign), m, Keys{}},
+		{"a role that isn't one", map[Role][]byte{CI: s[CI].Sign(m, good), "legacy": s[Cosign].Sign(m, good)}, m, ks},
+	} {
+		if got, err := tc.keys.Verify(tc.m, tc.sigs); err == nil || got != "" {
+			t.Errorf("%s: %q, %v", tc.name, got, err)
+		}
+	}
+}
+
+// FuzzKeysVerify: whatever each role's signature file and the manifest,
+// Verify returns a subject only for the manifest signed, and only one
+// that at least two roles' own keys signed it with.
+func FuzzKeysVerify(f *testing.F) {
+	s := newSigners()
+	ks := s.keys(f, Base)
+	m := []byte("index\n")
+	signed := map[Role][]byte{}
+	for _, r := range Roles() {
+		signed[r] = s[r].Sign(m, Base.Comment("1 2 2027-01-01"))
+	}
+	f.Add(m, string(signed[CI]), string(signed[Cosign]), "")
+	f.Add(m, string(signed[CI]), string(s[Cosign].Sign(m, Base.Comment("1 3 2027-01-01"))), string(signed[Recovery]))
+	f.Add(m, string(signed[CI]), string(signed[CI]), "nope\n")
+	f.Fuzz(func(t *testing.T, data []byte, ci, cosign, recovery string) {
+		sigs := map[Role][]byte{}
+		for r, sig := range map[Role]string{CI: ci, Cosign: cosign, Recovery: recovery} {
+			if sig != "" {
+				sigs[r] = []byte(sig)
+			}
+		}
+		subject, err := ks.Verify(data, sigs)
+		if err != nil {
+			return
+		}
+		genuine := 0
+		for r, sig := range sigs {
+			if own, perr := ParsePublicKey(s[r].Public()); perr == nil && own.Check(data, sig, Base.Comment(subject)) == nil {
+				genuine++
+			}
+		}
+		if string(data) != string(m) || genuine < 2 {
+			t.Fatalf("verified %q as %q with %d of its signatures", data, subject, genuine)
+		}
+	})
+}
+
 // CheckRole checks one role's signature with that role's key alone, and
 // its trusted comment, so a builder can check another's before it signs
 // too; another role's key, another subject, a role that isn't one and the

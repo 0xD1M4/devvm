@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/minisign"
 )
 
@@ -45,9 +46,6 @@ type Cosigner struct {
 	// built is whether this run built already (oneBuild).
 	built bool
 }
-
-// basePrefix starts a base release's tag, base-<serial>.
-const basePrefix = "base-"
 
 // errWaiting is a release that isn't ready to publish yet, such as one
 // waiting for the old key's signature: the next run looks again.
@@ -230,7 +228,7 @@ func held(s State) []error {
 	for _, k := range []struct {
 		l      Ledger
 		prefix string
-	}{{s.Release.Ledger, "v"}, {s.Base.Ledger, basePrefix}} {
+	}{{s.Release.Ledger, "v"}, {s.Base.Ledger, baseindex.TagPrefix}} {
 		for _, key := range sortedKeys(k.l.Alerts) {
 			if a := k.l.Alerts[key]; a.active() {
 				errs = append(errs, fmt.Errorf("ALERT: %s%s: %s; once you've dealt with it, devvm-cosign ack %s%s", k.prefix, key, a.Reason, k.prefix, key))
@@ -284,7 +282,7 @@ func tagKind(tag string) (version, uint64, minisign.Kind) {
 			return v, 0, minisign.Release
 		}
 	}
-	if n, ok := baseSerial(tag); ok {
+	if n, ok := baseindex.ParseTag(tag); ok {
 		return version{}, n, minisign.Base
 	}
 	return version{}, 0, ""
@@ -316,16 +314,6 @@ func sorted(rs []Release, releases bool) []Release {
 		rel = append(rel, k.r)
 	}
 	return rel
-}
-
-// baseSerial is the serial a base's tag, base-<serial>, names.
-func baseSerial(tag string) (uint64, bool) {
-	s, ok := strings.CutPrefix(tag, basePrefix)
-	if !ok || s == "" || s[0] == '0' || len(s) > 18 || strings.Trim(s, "0123456789") != "" {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(s, 10, 64)
-	return n, err == nil
 }
 
 // checkBehind refuses a state older than what GitHub shows the
@@ -398,7 +386,7 @@ func (c *Cosigner) Init(ctx context.Context) error {
 	}
 	for _, r := range sorted(rs, false) {
 		if !r.Draft {
-			serial, _ = baseSerial(r.TagName)
+			serial, _ = baseindex.ParseTag(r.TagName)
 		}
 	}
 	s := newState(last, serial)

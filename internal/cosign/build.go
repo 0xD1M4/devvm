@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/devvmhq/devvm/internal/baseindex"
 )
 
 // A ReleaseBuilder rebuilds a release from its tag: every file but the
@@ -35,12 +37,13 @@ type Built struct {
 	Changelog []byte
 }
 
-// A BaseBuilder rebuilds a base from its index's commit and snapshot,
-// every file the index lists, into out. Bases are built from phase 5 of
-// the signing design on; until then NoBaseBuild stands in, and only a
-// base whose every file a past rebuild matched is signed.
+// A BaseBuilder rebuilds a base from its index, each root from its
+// release tag at the index's snapshot, every file the index lists, into
+// out. Bases are built from phase 5 of the signing design on; until then
+// NoBaseBuild stands in, and only a base whose every file a past rebuild
+// matched is signed.
 type BaseBuilder interface {
-	Build(ctx context.Context, i BaseIndex, out string) error
+	Build(ctx context.Context, i baseindex.Index, out string) error
 }
 
 // errNoBaseBuild is a base that needs a rebuild, which the co-signer
@@ -51,7 +54,7 @@ var errNoBaseBuild = errors.New("the co-signer can't rebuild a base yet, so it s
 type NoBaseBuild struct{}
 
 // Build refuses, as no base can be rebuilt yet.
-func (NoBaseBuild) Build(context.Context, BaseIndex, string) error { return errNoBaseBuild }
+func (NoBaseBuild) Build(context.Context, baseindex.Index, string) error { return errNoBaseBuild }
 
 // maxGitOutput bounds what the co-signer reads of a git command.
 const maxGitOutput = 1 << 20

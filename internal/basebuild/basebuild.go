@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/devvmhq/devvm/assets"
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/safefile"
@@ -159,7 +160,9 @@ func (o opts) build(ctx context.Context) error {
 		if root, err = b.Root(ctx, c, o.snapshot); err != nil {
 			return err
 		}
-		return packed(ctx, c, root.Key, o.out, []string{"base-" + root.Key + "-" + o.arch + ".tar.gz", "kernel-" + root.Bundle + "-" + o.arch + ".tar.gz"})
+		return packed(ctx, c, root.Key, o.out, []string{
+			baseindex.FileName(baseindex.RoleBase, root.Key, o.arch), baseindex.FileName(baseindex.RoleKernel, root.Bundle, o.arch),
+		})
 	}); err != nil {
 		return err
 	}
@@ -173,7 +176,9 @@ func (o opts) build(ctx context.Context) error {
 		if bundle != root.Bundle {
 			return fmt.Errorf("the full set's build made the bundle %s, not the root's %s", bundle, root.Bundle)
 		}
-		return packed(ctx, c, "", o.out, []string{"kernel-" + bundle + "-" + o.arch + ".tar.gz", "modules-full-" + bundle + "-" + o.arch + ".erofs.gz"})
+		return packed(ctx, c, "", o.out, []string{
+			baseindex.FileName(baseindex.RoleKernel, bundle, o.arch), baseindex.FileName(baseindex.RoleModulesFull, bundle, o.arch),
+		})
 	}); err != nil {
 		return err
 	}

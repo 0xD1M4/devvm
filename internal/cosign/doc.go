@@ -11,10 +11,10 @@
 // release published without it is an alert. Everything it trusts is in
 // its own config, never read from GitHub or from what it builds.
 //
-// It imports the standard library, BurntSushi/toml for its config and
-// internal/minisign alone (depguard and the structure test hold it to
-// them), so it can't reach the rest of devvm's code, and nothing of
-// devvm's imports it.
+// It imports the standard library, BurntSushi/toml for its config,
+// internal/minisign and internal/baseindex, a published base's index,
+// alone (depguard and the structure test hold it to them), so it can't
+// reach the rest of devvm's code, and nothing of devvm's imports it.
 //
 // The files:
 //

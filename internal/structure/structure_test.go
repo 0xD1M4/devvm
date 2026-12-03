@@ -34,15 +34,16 @@ func devvm() rules {
 		// fake's own types each implement.
 		maxMethods: 24,
 		largeTypes: map[string]large{
-			"internal/paths.Dirs": {78, "one method per folder or file devvm uses: a list (a VM's own files are paths.VM's)"},
+			"internal/paths.Dirs": {80, "one method per folder or file devvm uses: a list (a VM's own files are paths.VM's)"},
 			"internal/ui.UI":      {48, "the one terminal: messages and where they go, as text or names, the logo, errors with the caller's exit code, prompts and their refusals, whether the picker shows, status line and a phase's numbered steps, tables, run log and how many are kept, cleanups, signals and what waits for them"},
 		},
 		allowedVars: devvmVars(),
 		// hostgit runs git without fsmonitor, hooks, filters, GIT_* or prompts, ssh only; tests, stubtest.Git (GitEnv).
 		commands: map[string]string{"git": "internal/hostgit"},
 		// The co-signer is a program of its own, which imports none of
-		// devvm's packages but internal/minisign: its git fetches over
-		// HTTPS into repositories it makes, which hostgit refuses.
+		// devvm's packages but internal/minisign and internal/baseindex:
+		// its git fetches over HTTPS into repositories it makes, which
+		// hostgit refuses.
 		commandsFree: map[string]map[string]string{"git": {"internal/cosign/build.go": "devvm-cosign's git, on repositories it makes from its own checkout and devvm's on GitHub, over HTTPS, with no config but its own"}},
 		testCommands: map[string]string{"git": "internal/stubtest"},
 		execSites:    devvmExecSites(), goroutineSites: devvmGoroutineSites(), unboundedReads: devvmUnboundedReads(), folderIDOwner: "internal/platform", exactFolderIDs: devvmExactFolderIDs(), statusSites: devvmStatusSites(), statusFree: devvmStatusFree(),
@@ -125,7 +126,8 @@ func devvmLayers() []layer {
 		{
 			// The co-signer holds a release key: only its own
 			// program runs its code, and it runs none of devvm's
-			// but the signature checks.
+			// but the signature checks and the base index's reader,
+			// both standard library alone.
 			name: "only cmd/devvm-cosign runs the co-signer",
 			from: []string{"..."}, exceptFrom: []string{"cmd/devvm-cosign", "internal/cosign"},
 			to: []string{"internal/cosign"},
@@ -138,8 +140,8 @@ func devvmLayers() []layer {
 			to: []string{"internal/basebuild"},
 		},
 		{
-			name: "the co-signer imports only internal/minisign",
-			from: []string{"internal/cosign", "cmd/devvm-cosign"}, exceptTo: []string{"internal/minisign", "internal/cosign"},
+			name: "the co-signer imports only internal/minisign and internal/baseindex",
+			from: []string{"internal/cosign", "cmd/devvm-cosign"}, exceptTo: []string{"internal/minisign", "internal/baseindex", "internal/cosign"},
 			to: []string{"..."},
 		},
 		{
@@ -182,6 +184,7 @@ func devvmLayers() []layer {
 				"assets", "locales", "packaging", "internal/platform", "internal/msg/gen", "internal/testbuild", "internal/hostgit",
 				"internal/shell", "internal/vmname", "internal/daemon", "internal/fetch", "internal/jsonc",
 				"internal/redact", "internal/agents", "internal/safefile", "internal/landlock", "internal/leaktest", "internal/memnet", "internal/minisign/...",
+				"internal/baseindex",
 			},
 			to: []string{"..."},
 		},
@@ -500,6 +503,7 @@ func devvmStatusSites() map[string]string {
 		"internal/from/from.go: DockerRunning":                    build,
 		"internal/from/registry.go: Registry.token":               build,
 		"internal/ubuntu/ubuntu.go: Finder.fetch":                 build,
+		"internal/build/published.go: PublishedBases.fetch":       "under PublishedBases.Newest's status line (base_published_finding)",
 		"internal/ubuntu/kernel.go: Finder.suiteKernel":           "the daily kernel check, in the background of a launch, which waits for it a second at most",
 		"internal/ubuntu/ubuntu.go: Download":                     "under its caller's status line: Lima's download of the cloud image (downloading_ubuntu)",
 		"internal/gitprotect/gitprotect.go: git":                  launch,
@@ -596,11 +600,17 @@ func devvmExactFolderIDs() map[string]string {
 // run as a command in a VM or on this machine, a second copy of the
 // VM-name grammar can read a project VM as an image, which gc deletes, and
 // a second copy of an agent's folders below the home folder can leave its
-// logins or history where its registry entry no longer looks.
+// logins or history where its registry entry no longer looks, and a second
+// reader of the published base's index could take an index that
+// internal/baseindex refuses, or read one index another way.
 func devvmLiterals() map[string]literalOwner {
 	literals := map[string]literalOwner{
 		`'\''`:         {"internal/shell", "shell.Quote"},
 		`[0-9a-f]{14}`: {"internal/vmname", "vmname.IsVM"},
+		// The published base's index: its file's name and its schema's
+		// roots, so no second reader can take one index two ways.
+		"base-index.json": {"internal/baseindex", "baseindex.Name and baseindex.Parse"},
+		`json:"roots"`:    {"internal/baseindex", "baseindex.Index and baseindex.Parse"},
 	}
 	for _, p := range agentHomePaths(agents.Defs) {
 		literals[p] = literalOwner{"internal/agents", "an agents.Def's paths"}

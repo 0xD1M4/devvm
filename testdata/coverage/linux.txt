@@ -8,6 +8,7 @@ internal/backend/backendtest 74.4
 internal/backend/lima 90.7
 internal/backend/registry 100.0
 internal/basebuild 78.3
+internal/baseindex 99.4
 internal/build 88.5
 internal/build/buildtest 59.7
 internal/cli 91.1

@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
@@ -407,6 +408,25 @@ func TestImageRef(t *testing.T) {
 	}
 }
 
+// asIndex reads fr as the index CI would make of it, with its own
+// serial, expiry, release tag and commit, and every file in its release,
+// through the parser devvm and the co-signer read an index with.
+func asIndex(t *testing.T, fr baseindex.Fragment) error {
+	t.Helper()
+	i := baseindex.Index{Format: baseindex.Format, Serial: 20261128031700, Expires: "2026-12-27", Snapshot: fr.Snapshot, Roots: fr.Roots, Kernels: fr.Kernels}
+	for n := range i.Roots {
+		i.Roots[n].Tag, i.Roots[n].Commit = "v0.2.1", strings.Repeat("a", 40)
+	}
+	for _, fs := range [][]baseindex.File{i.Roots[0].Files, i.Kernels[0].Files} {
+		for n := range fs {
+			fs[n].Tag = baseindex.Tag(i.Serial)
+		}
+	}
+	data, _ := json.Marshal(i) // strings, numbers and slices of them: it can't fail
+	_, err := baseindex.Parse(data)
+	return err
+}
+
 // The index's entries hold each published file's SHA-256 and size and
 // its inner files', each checked against what the build kept: a file
 // that isn't refuses the whole.
@@ -455,19 +475,25 @@ func TestPublishWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fr fragment
+	var fr baseindex.Fragment
 	if err := json.Unmarshal(data, &fr); err != nil {
 		t.Fatal(err)
 	}
 	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 	r, k := fr.Roots[0], fr.Kernels[0]
 	if r.Key != root || r.Kernel != bundle || r.Arch != "arm64" || len(r.Files) != 2 || r.Files[0].Role != "base" || r.Files[1].Name != "record-"+root+"-arm64.tar.gz" ||
-		!slices.Equal(r.Files[0].Contents, []inner{{"root.erofs", sum("root"), 4}, {"template.raw", sum("template"), 8}}) {
+		!slices.Equal(r.Files[0].Contents, []baseindex.Inner{{Name: "root.erofs", SHA256: sum("root"), Size: 4}, {Name: "template.raw", SHA256: sum("template"), Size: 8}}) {
 		t.Errorf("the root's entry: %+v", r)
 	}
 	if k.Key != bundle || k.PackageVersion != "7.0.0-44.44" || k.Release != "7.0.0-44-generic" || len(k.Files) != 2 ||
-		!slices.Equal(k.Files[1].Contents, []inner{{paths.KernelFullFile, sum("full"), 4}}) {
+		!slices.Equal(k.Files[1].Contents, []baseindex.Inner{{Name: paths.KernelFullFile, SHA256: sum("full"), Size: 4}}) {
 		t.Errorf("the kernel's entry: %+v", k)
+	}
+	// The fragment is the index's entries as devvm and the co-signer read
+	// them: given what CI adds (a serial, an expiry, its release's tag and
+	// commit, and each file's tag), it's an index baseindex takes.
+	if err := asIndex(t, fr); err != nil {
+		t.Errorf("the fragment as an index: %v", err)
 	}
 	// A record or an index there already isn't written over, or through.
 	if err := p.write(build.Root{Key: root, Bundle: bundle}); err == nil || !strings.Contains(err.Error(), "exists") {

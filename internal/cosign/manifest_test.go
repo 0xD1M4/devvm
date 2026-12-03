@@ -2,9 +2,12 @@ package cosign
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/devvmhq/devvm/internal/baseindex"
 )
 
 const (
@@ -50,19 +53,59 @@ func TestParseSums(t *testing.T) {
 	}
 }
 
-// index is a good base index at now, for a test to change.
-func index(now time.Time) BaseIndex {
-	return BaseIndex{
-		Format: 1, Serial: 41, Expires: now.Add(30 * 24 * time.Hour).Format(time.DateOnly),
-		Commit: testCommit, Snapshot: "20261201T000000Z", MinDevvm: "0.3.0",
-		Files: []BaseFile{
-			{Arch: "arm64", Role: "image", Name: "base-arm64.erofs", SHA256: sumA, Size: 10},
-			{Arch: "arm64", Role: "kernel", Name: "vmlinux-arm64", SHA256: sumB, Size: 10},
-		},
+// The test base's root and kernel bundle, on arm64, and their files'
+// names.
+const (
+	testRoot   = "1a2b3c4d5e6f"
+	testBundle = "9f8e7d6c5b4a"
+	baseName   = "base-" + testRoot + "-arm64.tar.gz"
+	recordName = "record-" + testRoot + "-arm64.tar.gz"
+	kernelName = "kernel-" + testBundle + "-arm64.tar.gz"
+)
+
+// serialOf is a test's base n's serial at now: n seconds after now's
+// midnight, UTC, as CI writes the time it wrote the index.
+func serialOf(now time.Time, n uint64) uint64 {
+	s, _ := strconv.ParseUint(now.UTC().Truncate(24*time.Hour).Format("20060102150405"), 10, 64)
+	return s + n
+}
+
+// index is a good base index at now, base 41 of today's snapshot, for a
+// test to change.
+func index(now time.Time) baseindex.Index {
+	return indexOf(now, 41, map[string][]byte{baseName: []byte("base"), recordName: []byte("record"), kernelName: []byte("kernel")})
+}
+
+// indexOf is the index of base n at now, a root and its kernel bundle,
+// each file's SHA-256 and size those of files' by its name, every file in
+// its own release.
+func indexOf(now time.Time, n uint64, files map[string][]byte) baseindex.Index {
+	serial := serialOf(now, n)
+	tag := baseindex.Tag(serial)
+	file := func(role, name string) baseindex.File {
+		return baseindex.File{
+			Role: role, Name: name, Tag: tag, SHA256: sha256Hex(files[name]), Size: int64(len(files[name])),
+			Contents: []baseindex.Inner{{Name: "inner", SHA256: sha256Hex(files[name]), Size: int64(len(files[name]))}},
+		}
+	}
+	return baseindex.Index{
+		Format: 1, Serial: serial, Expires: now.Add(30 * 24 * time.Hour).Format(time.DateOnly),
+		Snapshot: now.UTC().Truncate(24 * time.Hour).Format("20060102T150405Z"),
+		Roots: []baseindex.Root{{
+			// The root's release's commit, which isn't the commit of main
+			// that CI's run wrote the index on: the base's release is made
+			// at that one.
+			Key: testRoot, Arch: "arm64", Kernel: testBundle, Tag: "v0.2.1", Commit: strings.Repeat("c", 40),
+			Files: []baseindex.File{file(baseindex.RoleBase, baseName), file(baseindex.RoleRecord, recordName)},
+		}},
+		Kernels: []baseindex.Kernel{{
+			Key: testBundle, Arch: "arm64", PackageVersion: "7.0.0-44.44", Release: "7.0.0-44-generic", Busybox: "1:1.37.0-6ubuntu1",
+			Files: []baseindex.File{file(baseindex.RoleKernel, kernelName)},
+		}},
 	}
 }
 
-func indexJSON(t *testing.T, i BaseIndex) []byte {
+func indexJSON(t *testing.T, i baseindex.Index) []byte {
 	t.Helper()
 	b, _ := json.Marshal(i)
 	return b
@@ -73,24 +116,27 @@ func indexJSON(t *testing.T, i BaseIndex) []byte {
 const maxSnapshotAge = 60 * 24 * time.Hour
 
 // ParseIndex takes a good index, whose subject names its format, serial
-// and expiry, and refuses one that's expired, too far ahead, unnumbered,
-// built from a snapshot that's too old, has a field it doesn't know, or a
-// file that isn't one.
+// and expiry and whose manifest lists every root's and kernel's file, and
+// refuses one whose form baseindex refuses, one of another format, and
+// one out of date by the co-signer's own clock, with no tolerance:
+// expired, its serial over an hour ahead, its snapshot too old or ahead.
 func TestParseIndex(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	i, m, err := ParseIndex(indexJSON(t, index(now)), now, maxSnapshotAge)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Subject != "1 41 2026-12-31" || i.Subject() != m.Subject || m.Files["vmlinux-arm64"] != sumB || m.Name != indexName {
+	if m.Subject != "1 20261201000041 2026-12-31" || i.Subject() != m.Subject || len(m.Files) != 3 ||
+		m.Files[kernelName] != sha256Hex([]byte("kernel")) || m.Files[recordName] != sha256Hex([]byte("record")) || m.Name != indexName {
 		t.Errorf("ParseIndex: %+v %+v", i, m)
 	}
 	// The expiry is the last day the index is taken, in UTC, and a
 	// snapshot up to the bound old is taken.
-	for name, change := range map[string]func(*BaseIndex){
-		"expiring today":      func(i *BaseIndex) { i.Expires = now.Format(time.DateOnly) },
-		"a 60-day snapshot":   func(i *BaseIndex) { i.Snapshot = "20261002T120000Z" },
-		"a snapshot of today": func(i *BaseIndex) { i.Snapshot = "20261201T115959Z" },
+	for name, change := range map[string]func(*baseindex.Index){
+		"expiring today":       func(i *baseindex.Index) { i.Expires = now.Format(time.DateOnly) },
+		"a 60-day snapshot":    func(i *baseindex.Index) { i.Snapshot = "20261002T120000Z" },
+		"a serial an hour on":  func(i *baseindex.Index) { i.Serial = 20261201130000 },
+		"a snapshot of a time": func(i *baseindex.Index) { i.Snapshot = "20261201T000041Z" },
 	} {
 		good := index(now)
 		change(&good)
@@ -98,27 +144,19 @@ func TestParseIndex(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for name, change := range map[string]func(*BaseIndex){
-		"expired":           func(i *BaseIndex) { i.Expires = now.AddDate(0, 0, -1).Format(time.DateOnly) },
-		"a 61-day snapshot": func(i *BaseIndex) { i.Snapshot = "20261001T115959Z" },
-		"a snapshot ahead":  func(i *BaseIndex) { i.Snapshot = "20261202T000000Z" },
-		"a bad snapshot":    func(i *BaseIndex) { i.Snapshot = "2026-12-01" },
-		"no snapshot":       func(i *BaseIndex) { i.Snapshot = "" },
-		"32 days ahead":     func(i *BaseIndex) { i.Expires = now.Add(32 * 24 * time.Hour).Format(time.DateOnly) },
-		"no serial":         func(i *BaseIndex) { i.Serial = 0 },
-		"no format":         func(i *BaseIndex) { i.Format = 0 },
-		"a bad expiry":      func(i *BaseIndex) { i.Expires = "soon" },
-		"no commit":         func(i *BaseIndex) { i.Commit = "main" },
-		"no files":          func(i *BaseIndex) { i.Files = nil },
-		"a file twice":      func(i *BaseIndex) { i.Files[1].Name = i.Files[0].Name },
-		"a bad arch":        func(i *BaseIndex) { i.Files[0].Arch = "riscv64" },
-		"a bad role":        func(i *BaseIndex) { i.Files[0].Role = "initrd" },
-		"a folder name":     func(i *BaseIndex) { i.Files[0].Name = "a/b" },
-		"a signature":       func(i *BaseIndex) { i.Files[0].Name = "base-index.json.cosign.minisig" },
-		"the index":         func(i *BaseIndex) { i.Files[0].Name = indexName },
-		"a bad sha":         func(i *BaseIndex) { i.Files[0].SHA256 = "x" },
-		"an empty file":     func(i *BaseIndex) { i.Files[0].Size = 0 },
-		"too many files":    func(i *BaseIndex) { i.Files = make([]BaseFile, maxFiles+1) },
+	for name, change := range map[string]func(*baseindex.Index){
+		"expired":                     func(i *baseindex.Index) { i.Expires = now.AddDate(0, 0, -1).Format(time.DateOnly) },
+		"a 61-day snapshot":           func(i *baseindex.Index) { i.Snapshot = "20261001T115959Z" },
+		"a snapshot ahead":            func(i *baseindex.Index) { i.Serial, i.Snapshot = 20261201125959, "20261201T120001Z" },
+		"32 days ahead":               func(i *baseindex.Index) { i.Expires = now.Add(32 * 24 * time.Hour).Format(time.DateOnly) },
+		"a serial over an hour ahead": func(i *baseindex.Index) { i.Serial = 20261201130001 },
+		"a counter's serial":          func(i *baseindex.Index) { i.Serial = 41 },
+		"no format":                   func(i *baseindex.Index) { i.Format = 0 },
+		"format 2":                    func(i *baseindex.Index) { i.Format = 2 },
+		"no roots":                    func(i *baseindex.Index) { i.Roots, i.Kernels = nil, nil },
+		"a file twice":                func(i *baseindex.Index) { i.Roots[0].Files[1] = i.Roots[0].Files[0] },
+		"another key's file":          func(i *baseindex.Index) { i.Roots[0].Files[0].Name = "base-abcdefabcdef-arm64.tar.gz" },
+		"the index":                   func(i *baseindex.Index) { i.Roots[0].Files[0].Name = indexName },
 	} {
 		bad := index(now)
 		change(&bad)
@@ -128,7 +166,7 @@ func TestParseIndex(t *testing.T) {
 	}
 	good := string(indexJSON(t, index(now)))
 	for name, data := range map[string]string{
-		"an unknown field": strings.Replace(good, `{"format"`, `{"extra":1,"format"`, 1),
+		"an unknown field": strings.Replace(good, `{"format":1`, `{"format":1,"min_devvm":"0.3.0"`, 1),
 		"two values":       good + good,
 		"not JSON":         "{",
 		"over the size":    strings.Repeat(" ", maxManifest+1),
@@ -210,7 +248,8 @@ func FuzzParseSums(f *testing.F) {
 }
 
 // FuzzParseIndex: no input panics, and an index it takes has a subject
-// that names its own serial and expiry.
+// that names its own serial and expiry, and a manifest of every file it
+// lists, each a name a manifest may list, with a SHA-256.
 func FuzzParseIndex(f *testing.F) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	b, _ := json.Marshal(index(now))
@@ -221,8 +260,13 @@ func FuzzParseIndex(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if m.Subject != i.Subject() || i.Serial == 0 || len(m.Files) != len(i.Files) {
+		if m.Subject != i.Subject() || i.Serial == 0 || len(m.Files) != len(i.Files()) {
 			t.Fatalf("took %q as %+v", data, i)
+		}
+		for name, sum := range m.Files {
+			if !fileName.MatchString(name) || reserved(name) || !hexSum.MatchString(sum) {
+				t.Fatalf("listed %q %q", name, sum)
+			}
 		}
 	})
 }
