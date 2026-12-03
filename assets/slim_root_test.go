@@ -54,52 +54,73 @@ func TestSlimFilesUnpacks(t *testing.T) {
 	}
 }
 
-// build.sh sources adds the snapshot as a source at priority 900; when
-// apt's update fails, a snapshot suite whose InRelease apt didn't get
-// says the snapshot service failed (76, naming it), and with each one
-// there it was Ubuntu's archive or the mirror (75).
+// snapshotIn puts the snapshot's files that devvm gives the build into the
+// harness's packages' input, snapshot/: each of suites' InRelease and its
+// main list for arm64, each holding its own name.
+func snapshotIn(t *testing.T, h *slimHarness, suites ...string) {
+	t.Helper()
+	for _, s := range suites {
+		for _, f := range []string{"InRelease", "main/binary-arm64/Packages"} {
+			p := filepath.Join(h.dir, "vm/var/cache/devvm/packages/snapshot/dists", s, f)
+			must(t, os.MkdirAll(filepath.Dir(p), 0o750))
+			must(t, os.WriteFile(p, []byte(s+"/"+f+"\n"), 0o600))
+		}
+	}
+}
+
+// build.sh sources adds the snapshot as a source at priority 900, last of
+// the sources, and gives apt its InRelease files and lists from those
+// devvm sent the build, under the names apt gives the snapshot's, so apt
+// reads none of them from the snapshot service: it runs no update. A
+// suite devvm didn't send fails it before it adds anything, and a replay,
+// whose packages are only the recorded ones, adds nothing.
 func TestSlimSources(t *testing.T) {
 	const url = "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"
 	const lists = "vm/var/lib/apt/lists/snapshot.ubuntu.com_ubuntu_20261128T000000Z_dists_"
 	all := []string{"resolute", "resolute-updates", "resolute-security"}
 	for name, c := range map[string]struct {
-		update string   // the fake apt-get's exit code
-		got    []string // the suites whose InRelease apt has
+		sent   []string // the suites devvm sent
+		replay bool
 		code   int
 		says   string
 	}{
-		"apt updates":           {"0", nil, 0, ""},
-		"every suite there":     {"100", all, 75, "Ubuntu's archive"},
-		"-security missing":     {"100", all[:2], 76, "didn't give resolute-security"},
-		"none there":            {"100", nil, 76, "didn't give resolute "},
-		"the release's missing": {"100", all[1:], 76, "didn't give resolute "},
-		"another host's suites": {"100", nil, 76, "snapshot service"},
+		"from devvm":        {all, false, 0, ""},
+		"-security missing": {all[:2], false, 1, "devvm gave the build no InRelease of the snapshot's resolute-security"},
+		"none sent":         {nil, false, 1, "of the snapshot's resolute"},
+		"a replay":          {nil, true, 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newSlimHarness(t)
-			h.fake(t, "apt-get", "exit "+c.update)
+			h.lend(t, "cp", "mkdir")
+			h.fake(t, "apt-get", "exit 0")
 			for _, d := range []string{"vm/etc/apt/sources.list.d", "vm/etc/apt/preferences.d", "vm/var/lib/apt/lists"} {
 				must(t, os.MkdirAll(filepath.Join(h.dir, d), 0o750))
 			}
 			// Ubuntu's archive, as apt.sh begin writes it under the cloud image's name.
 			must(t, os.WriteFile(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/ubuntu.sources"), []byte("URIs: mirror+file:/x\n"), 0o600))
-			for _, s := range c.got {
-				must(t, os.WriteFile(filepath.Join(h.dir, lists+s+"_InRelease"), nil, 0o600))
-			}
-			if name == "another host's suites" {
-				for _, s := range all {
-					must(t, os.WriteFile(filepath.Join(h.dir, "vm/var/lib/apt/lists/archive.ubuntu.com_ubuntu_dists_"+s+"_InRelease"), nil, 0o600))
-				}
+			snapshotIn(t, h, c.sent...)
+			if c.replay {
+				must(t, os.MkdirAll(filepath.Join(h.dir, "vm/var/cache/devvm/packages/in"), 0o750))
+				must(t, os.WriteFile(filepath.Join(h.dir, "vm/var/cache/devvm/packages/in/Packages"), nil, 0o600))
 			}
 			out, code := h.exit(t, slimBash(t), "build.sh", "sources", url)
 			if code != c.code || !strings.Contains(out, c.says) {
-				t.Errorf("exit %d, want %d: %s", code, c.code, out)
+				t.Fatalf("exit %d, want %d: %s", code, c.code, out)
 			}
-			// apt downloads a package from the first source, in the files' C
-			// order, that has it: the snapshot's comes last, after Ubuntu's archive.
+			if hasCall(h.calls(t), "apt-get") {
+				t.Errorf("apt ran: %q", h.calls(t))
+			}
 			names, err := filepath.Glob(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/*"))
 			must(t, err)
 			slices.Sort(names)
+			if c.code != 0 || c.replay {
+				if len(names) != 1 {
+					t.Errorf("added a source: %q", names)
+				}
+				return
+			}
+			// apt downloads a package from the first source, in the files' C
+			// order, that has it: the snapshot's comes last, after Ubuntu's archive.
 			if len(names) != 2 || filepath.Base(names[0]) != "ubuntu.sources" {
 				t.Fatalf("the sources: %q", names)
 			}
@@ -107,8 +128,13 @@ func TestSlimSources(t *testing.T) {
 			if err != nil || !strings.Contains(string(src), "URIs: "+url+"\n") {
 				t.Errorf("the snapshot's source, last of the sources: %s: %q, %v", names[1], src, err)
 			}
-			if !hasCall(h.calls(t), "apt-get update") {
-				t.Errorf("apt's lists weren't updated: %q", h.calls(t))
+			for _, s := range all {
+				for f, name := range map[string]string{"InRelease": "_InRelease", "main/binary-arm64/Packages": "_main_binary-arm64_Packages"} {
+					got, err := os.ReadFile(filepath.Join(h.dir, lists+s+name)) //nolint:gosec // the harness's own
+					if err != nil || string(got) != s+"/"+f+"\n" {
+						t.Errorf("%s's %s as apt names the snapshot's: %q, %v", s, f, got, err)
+					}
+				}
 			}
 		})
 	}
@@ -118,8 +144,10 @@ func TestSlimSources(t *testing.T) {
 // source after it, as apt would then download from the snapshot first.
 func TestSlimSourcesLast(t *testing.T) {
 	h := newSlimHarness(t)
+	h.lend(t, "cp", "mkdir")
 	h.fake(t, "apt-get", "exit 0")
-	for _, d := range []string{"vm/etc/apt/sources.list.d", "vm/etc/apt/preferences.d"} {
+	snapshotIn(t, h, "resolute", "resolute-updates", "resolute-security")
+	for _, d := range []string{"vm/etc/apt/sources.list.d", "vm/etc/apt/preferences.d", "vm/var/lib/apt/lists"} {
 		must(t, os.MkdirAll(filepath.Join(h.dir, d), 0o750))
 	}
 	must(t, os.WriteFile(filepath.Join(h.dir, "vm/etc/apt/sources.list.d/zzz.sources"), nil, 0o600))
@@ -270,6 +298,48 @@ func TestSlimRootDownloads(t *testing.T) {
 				t.Errorf("no mmdebstrap: %q", h.calls(t))
 			}
 		})
+	}
+}
+
+// build.sh root's mmdebstrap runs no apt-get update of its own, which
+// would read the snapshot's lists from the snapshot service: its setup
+// hook gives its apt the build VM's lists, the archive's and the
+// snapshot's that sources gave apt, but apt's lock.
+func TestSlimRootLists(t *testing.T) {
+	h := newSlimHarness(t)
+	h.lend(t, "rm", "mkdir", "sed", "xargs", "echo", "tr", "tee", "awk", "cat", "cp", "sh")
+	h.fake(t, "date", "echo 1764288000")
+	h.fake(t, "dpkg", "echo arm64")
+	// mmdebstrap's setup hooks, each run with the root it makes, as mmdebstrap runs them.
+	h.fake(t, "mmdebstrap", `mkdir -p "$T/mm-root/var/lib/apt/lists"
+for a in "$@"; do case $a in --setup-hook=*) sh -c "${a#--setup-hook=}" sh "$T/mm-root" || exit 1 ;; esac; done`)
+	lists := []string{
+		"ports.ubuntu.com_ubuntu-ports_dists_resolute_InRelease",
+		"snapshot.ubuntu.com_ubuntu_20261128T000000Z_dists_resolute-updates_main_binary-arm64_Packages",
+	}
+	for p, body := range map[string]string{
+		"files/packages.txt":                       "apt\n",
+		"vm/etc/apt/sources.list.d/ubuntu.sources": "Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSigned-By: /x\n",
+		"vm/var/lib/apt/lists/lock":                "",
+		"vm/var/lib/apt/lists/" + lists[0]:         lists[0],
+		"vm/var/lib/apt/lists/" + lists[1]:         lists[1],
+	} {
+		must(t, os.MkdirAll(filepath.Join(h.dir, filepath.Dir(p)), 0o750))
+		must(t, os.WriteFile(filepath.Join(h.dir, p), []byte(body), 0o600))
+	}
+	if out, code := h.exit(t, slimBash(t), "build.sh", "root", "20261128T000000Z"); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if !hasCall(h.calls(t), "mmdebstrap --mode=root") || !strings.Contains(strings.Join(h.calls(t), "\n"), " --skip=update ") {
+		t.Errorf("mmdebstrap updates its lists: %q", h.calls(t))
+	}
+	for _, n := range lists {
+		if b, err := os.ReadFile(filepath.Join(h.dir, "mm-root/var/lib/apt/lists", n)); err != nil || string(b) != n { //nolint:gosec // the harness's own
+			t.Errorf("%s in mmdebstrap's lists: %q, %v", n, b, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(h.dir, "mm-root/var/lib/apt/lists/lock")); err == nil {
+		t.Error("apt's lock copied")
 	}
 }
 

@@ -798,7 +798,7 @@ func BuildFailed(image string, reason string) M {
 	return M{id: "build_failed", vals: []val{{"image", image}, {"reason", reason}}}
 }
 
-// BuildSnapshotUnreachable is [build_snapshot_unreachable]: "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, whose lists pin base's packages. The service may be down, so run the command again later."
+// BuildSnapshotUnreachable is [build_snapshot_unreachable]: "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, which keeps the versions of base's packages that the archive no longer has. The service may be down, so run the command again later."
 func BuildSnapshotUnreachable(script string, vm vmname.VM) M {
 	return M{id: "build_snapshot_unreachable", vals: []val{{"script", script}, {"vm", string(vm)}}}
 }
@@ -5433,6 +5433,16 @@ func SlimVMRootChanged(vm vmname.VM) M {
 	return M{id: "slim_vm_root_changed", vals: []val{{"vm", string(vm)}}}
 }
 
+// SnapshotListUnreachable is [snapshot_list_unreachable]: "Neither Ubuntu's archive nor its snapshot service gave {{.list}} as the snapshot of {{.time}} has it, so devvm can't build from that snapshot. Check that you're online, and if you are, try again later, as the snapshot service may be down."
+func SnapshotListUnreachable(list string, time string) M {
+	return M{id: "snapshot_list_unreachable", vals: []val{{"list", list}, {"time", time}}}
+}
+
+// SnapshotListsFetching is [snapshot_lists_fetching]: "fetching Ubuntu's package lists as they were at {{.time}}"
+func SnapshotListsFetching(time string) M {
+	return M{id: "snapshot_lists_fetching", vals: []val{{"time", time}}}
+}
+
 // SnapshotPinWaiting is [snapshot_pin_waiting]: "waiting for another devvm to finish pinning Ubuntu's archive"
 func SnapshotPinWaiting() M {
 	return M{id: "snapshot_pin_waiting"}
@@ -5441,6 +5451,11 @@ func SnapshotPinWaiting() M {
 // SnapshotPinned is [snapshot_pinned]: "base's packages come from Ubuntu's archive as it was at {{.time}}"
 func SnapshotPinned(time string) M {
 	return M{id: "snapshot_pinned", vals: []val{{"time", time}}}
+}
+
+// SnapshotPinnedStored is [snapshot_pinned_stored]: "Ubuntu's snapshot service didn't answer, so base's packages come from Ubuntu's archive as it was at {{.time}}, which devvm checked already. Run devvm rebuild base once the service answers to take a newer one."
+func SnapshotPinnedStored(time string) M {
+	return M{id: "snapshot_pinned_stored", vals: []val{{"time", time}}}
 }
 
 // SnapshotRefused is [snapshot_refused]: "{{.suite}} from Ubuntu's snapshot service at {{.url}} wasn't pinned: {{.why}}. Check that nothing between you and the service serves an old copy, then run the command again."
@@ -7415,8 +7430,11 @@ var specs = map[string]spec{
 	"slim_vm_config_refused":          {fields: []string{"file", "vm", "why"}},
 	"slim_vm_config_unreadable":       {fields: []string{"file", "vm"}},
 	"slim_vm_root_changed":            {fields: []string{"vm"}},
+	"snapshot_list_unreachable":       {fields: []string{"list", "time"}},
+	"snapshot_lists_fetching":         {fields: []string{"time"}},
 	"snapshot_pin_waiting":            {},
 	"snapshot_pinned":                 {fields: []string{"time"}},
+	"snapshot_pinned_stored":          {fields: []string{"time"}},
 	"snapshot_refused":                {fields: []string{"suite", "url", "why"}},
 	"snapshot_unreachable":            {fields: []string{"url"}},
 	"space_backend_unknown":           {fields: []string{"backend"}},

@@ -62,14 +62,11 @@ func (b BaseBuild) RootKey(at string) (string, error) {
 	return p.Root, err
 }
 
-// Pin is the snapshot of time at, its InRelease files fetched and
-// checked, as devvm pins one.
+// Pin is the snapshot of time at, its InRelease files checked, as devvm
+// pins one: from Env's store of snapshots when it has them, else fetched
+// and kept there.
 func (b BaseBuild) Pin(ctx context.Context, at string) (state.SnapshotPin, error) {
-	snaps, err := Builds(b).snapshots()
-	if err != nil {
-		return state.SnapshotPin{}, err
-	}
-	return snaps.Snapshot(ctx, at)
+	return snapshotPins{Builds(b)}.at(ctx, at)
 }
 
 // Kernel is the newest kernel the snapshot of time at has for Env's Arch,
@@ -105,7 +102,7 @@ func (b BaseBuild) Root(ctx context.Context, r backend.Steps, at string) (Root, 
 	if err != nil {
 		return Root{}, err
 	}
-	pk, err := cache{b.Dirs, b.Assets}.basePackages(p.Root, &pin)
+	pk, err := snapshotPins{Builds(b)}.basePackages(ctx, p.Root, &pin)
 	if err != nil {
 		return Root{}, err
 	}
@@ -159,7 +156,7 @@ func (b BaseBuild) Bundle(ctx context.Context, r backend.Steps, at string) (stri
 	// (Kernel's, which hashes the backend's origin too): this Env's
 	// folders are its own, so only the name has to be one.
 	key := image.Input{Image: bundleImage, Recipe: image.Recipe{Steps: steps}, Layout: string(state.SlimLayout)}.Key()
-	pk, err := cache{b.Dirs, b.Assets}.basePackages(key, &pin)
+	pk, err := snapshotPins{Builds(b)}.basePackages(ctx, key, &pin)
 	if err != nil {
 		return "", err
 	}

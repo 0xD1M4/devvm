@@ -13,6 +13,8 @@ var docs = map[string]string{ //nolint:gosec // message IDs and pages, not crede
 	"image_layout_unbuilt":            "contributing/testing#the-slim-layout",
 	"snapshot_unreachable":            "using/troubleshooting#ubuntus-snapshot-service-doesnt-answer",
 	"snapshot_refused":                "using/troubleshooting#ubuntus-snapshot-service-doesnt-answer",
+	"snapshot_list_unreachable":       "using/troubleshooting#ubuntus-snapshot-service-doesnt-answer",
+	"snapshot_pinned_stored":          "using/troubleshooting#ubuntus-snapshot-service-doesnt-answer",
 	"slim_refused":                    "using/troubleshooting#a-build-fails",
 	"base_downloaded":                 "using/images#where-base-comes-from",
 	"base_download_off":               "using/settings#downloading-base",

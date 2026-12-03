@@ -29,19 +29,26 @@ import (
 )
 
 // fakeSnapshots is a snapshot service that pins the slim build's
-// snapshot, counting its pins.
+// snapshot, counting its pins, and serves its package lists, counting
+// each list it serves; err is every pin's failure, listErr every list's.
 type fakeSnapshots struct {
 	mu   sync.Mutex
+	s    buildtest.Slim
 	pin  state.SnapshotPin
 	err  error
 	pins []string // each pin's time
+	// lists is each list it served, by suite and path, and the archives
+	// it was asked to try first.
+	lists    []string
+	archives []string
+	listErr  error
 	// showing is the status line shown, when set, which each pin records
 	// in shown.
 	showing func() (msg.M, bool)
 	shown   []string
 }
 
-func (f *fakeSnapshots) Snapshot(_ context.Context, at string) (state.SnapshotPin, error) {
+func (f *fakeSnapshots) Snapshot(_ context.Context, at string) (state.SnapshotPin, map[string][]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pins = append(f.pins, at)
@@ -49,9 +56,25 @@ func (f *fakeSnapshots) Snapshot(_ context.Context, at string) (state.SnapshotPi
 		m, _ := f.showing()
 		f.shown = append(f.shown, m.Names())
 	}
-	p := f.pin
-	p.Time = at
-	return p, f.err
+	if f.err != nil {
+		return state.SnapshotPin{}, nil, f.err
+	}
+	files := f.s.InReleases()
+	p := state.SnapshotPin{Time: at, InRelease: map[string]string{}, Pinned: f.pin.Pinned}
+	for suite, b := range files {
+		p.InRelease[suite] = sha256Of(b)
+	}
+	return p, files, nil
+}
+
+func (f *fakeSnapshots) SnapshotList(_ context.Context, _ string, r ubuntu.Release, l ubuntu.List, archives []string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists, f.archives = append(f.lists, r.Suite+"/"+l.Path), archives
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.s.ListGz(r.Suite), nil
 }
 
 // slimTest is testEnv in the slim layout: devvm's own slim/ files, its
@@ -94,7 +117,7 @@ func newSlimTest(t *testing.T) *slimTest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snaps := &fakeSnapshots{pin: pin}
+	snaps := &fakeSnapshots{s: s, pin: pin}
 	b.Snapshots, b.SnapshotAt = snaps, s.At
 	out, err := s.Files()
 	if err != nil {
@@ -115,7 +138,7 @@ func (st *slimTest) at(t *testing.T, at string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.snaps.pin = pin
+	st.snaps.pin, st.snaps.s = pin, st.s
 	if st.out, err = st.s.Files(); err != nil {
 		t.Fatal(err)
 	}
@@ -527,9 +550,11 @@ func TestBuildSlimReplays(t *testing.T) {
 	}
 }
 
-// devvm rebuild base pins a new snapshot; a pin that can't be read, a
-// snapshot service that fails and one that isn't there (the default's,
-// at a folder that holds none) stop the build before anything is built.
+// devvm rebuild base pins a new snapshot, from the snapshot service under
+// its status line, and a snapshot it has checked already from its store,
+// asking the service nothing; a pin that can't be read, a snapshot
+// service that fails and one that isn't there (the default's, at a
+// folder that holds none) stop the build before anything is built.
 func TestSlimSnapshotPins(t *testing.T) {
 	st := newSlimTest(t)
 	if err := st.build(t); err != nil {
@@ -540,8 +565,15 @@ func TestSlimSnapshotPins(t *testing.T) {
 	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
 		t.Fatal(err)
 	}
+	if len(st.snaps.pins) != 1 || len(st.snaps.shown) != 0 {
+		t.Errorf("the same snapshot: pinned %v under %v", st.snaps.pins, st.snaps.shown)
+	}
+	st.at(t, "20261129T000000Z")
+	if err := (Builds{st.b}).Rebuild(t.Context(), image.Base); err != nil {
+		t.Fatal(err)
+	}
 	if len(st.snaps.pins) != 2 || !slices.Equal(st.snaps.shown, []string{"checking_image image=base"}) {
-		t.Errorf("pinned %v under %v", st.snaps.pins, st.snaps.shown)
+		t.Errorf("a newer snapshot: pinned %v under %v", st.snaps.pins, st.snaps.shown)
 	}
 	for name, setUp := range map[string]func(*slimTest){
 		"a corrupt pin": func(st *slimTest) { write(t, st.b.Dirs.SnapshotPin(), "{}") },
@@ -883,7 +915,9 @@ func TestSlimPackagesFromSnapshot(t *testing.T) {
 		{"the live archive's", func(g map[string]string) { g["./2.InRelease"] = string(live) }, nil, "packages_refused why=an InRelease that isn't one of the snapshot"},
 		{"one left out", func(g map[string]string) { delete(g, "./1.InRelease"); delete(g, "./11.Packages") }, nil, "packages_lists_missing suite=resolute"},
 		{"one twice", func(g map[string]string) { g["./9.InRelease"] = g["./3.InRelease"] }, nil, "packages_refused why=twice"},
-		{"one the pin names, dated before the snapshot", func(g map[string]string) { g["./2.InRelease"] = string(stale) }, stale, "packages_refused why=resolute-updates's InRelease isn't the snapshot's"},
+		// Refused before the build: the snapshot's files the build VM gets
+		// are the pin's, checked as when it was pinned.
+		{"one the pin names, dated before the snapshot", func(g map[string]string) { g["./2.InRelease"] = string(stale) }, stale, "snapshot_refused suite=resolute-updates"},
 	} {
 		pin := st.snaps.pin
 		pin.InRelease = maps.Clone(pin.InRelease)

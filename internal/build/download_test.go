@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -242,6 +244,48 @@ func TestDownloadBase(t *testing.T) {
 	asked := d.srv.Requests()
 	if err := (Builds{d.b}).Build(t.Context(), image.Base); err != nil || d.srv.Requests() != asked {
 		t.Errorf("built again: %v, %d requests", err, d.srv.Requests()-asked)
+	}
+	// The record's snapshot files are kept in devvm's store, checked, so a
+	// build at its snapshot needs no snapshot service.
+	if rec, err := state.ReadSnapshotRecord(d.b.Dirs, d.s.At); err != nil || !maps.Equal(rec.InRelease, pin.InRelease) {
+		t.Errorf("the store's record %+v, %v", rec, err)
+	}
+	d.snaps.err, d.snaps.listErr = errDown, errDown
+	files, err := (snapshotPins{Builds{d.b}}).files(t.Context(), pin)
+	if err != nil || len(files) != 6 || len(d.snaps.pins)+len(d.snaps.lists) != 0 {
+		t.Errorf("the snapshot's files from the store: %v, %v, asked %v %v", files, err, d.snaps.pins, d.snaps.lists)
+	}
+}
+
+// A record's list that none of its checked InRelease files names isn't
+// kept in the store.
+func TestKeepRecordListsNamed(t *testing.T) {
+	st := newSlimTest(t)
+	dir := t.TempDir()
+	for i, suite := range ubuntu.SnapshotSuites() {
+		write(t, filepath.Join(dir, strconv.Itoa(i+1)+".InRelease"), string(st.s.InReleases()[suite]))
+	}
+	write(t, filepath.Join(dir, "11.Packages"), "Package: unsigned\n")
+	pin, err := (snapshotPins{Builds{st.b}}).at(t.Context(), st.s.At)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (snapshotPins{Builds{st.b}}).keepRecord(pin, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.b.Dirs.SnapshotFile(sha256Of([]byte("Package: unsigned\n")))); err == nil {
+		t.Error("an unsigned list was kept")
+	}
+	list, err := gunzip(st.s.ListGz(ubuntu.Series))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "12.Packages"), string(list))
+	if err := (snapshotPins{Builds{st.b}}).keepRecord(pin, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.b.Dirs.SnapshotFile(sha256Of(list))); err != nil {
+		t.Errorf("a signed list wasn't kept: %v", err)
 	}
 }
 

@@ -273,6 +273,11 @@ func (f fetched) takeAll(ctx context.Context, at []string, files []baseindex.Fil
 	if err != nil {
 		return refusedBy(err)
 	}
+	// The snapshot's files, checked, for a build at it, as the local
+	// build that stands in when the rest is refused.
+	if err := (snapshotPins{f.Builds}).keepRecord(pin, recDir); err != nil {
+		return err
+	}
 	if !kept {
 		if err := f.takeBundle(at[2], files[2], set, f.p.Kernel.Key); err != nil {
 			return err

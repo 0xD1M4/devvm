@@ -160,6 +160,16 @@ func (r Release) Lists(sum string, size int64) []List {
 	return out
 }
 
+// gzOf is the gzip of l, one of r's lists, as r names it.
+func (r Release) gzOf(l List) (List, bool) {
+	for _, g := range r.gz {
+		if g.Path == l.Path+".gz" {
+			return g, true
+		}
+	}
+	return List{}, false
+}
+
 // ListsFor is every package list r gives for arch's packages.
 func (r Release) ListsFor(arch string) []List {
 	var out []List

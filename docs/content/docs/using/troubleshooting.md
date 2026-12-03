@@ -349,7 +349,11 @@ curl -sI https://snapshot.ubuntu.com/ubuntu/   # check that this machine reaches
 devvm                                          # then run the command that stopped again, such as devvm
 ```
 
-A first build of base, and `devvm update` when it builds a newer kernel, read Ubuntu's archive through its snapshot service, `snapshot.ubuntu.com`. devvm tries the service again for over a minute when it doesn't answer, and then stops, naming what it couldn't read. When you're online, the service may be down, so try again later. When devvm refuses what the service sent, such as an old copy, it names why, so check that no proxy or cache in between serves an old copy. A later build of the same base needs no snapshot ([the snapshot](../internals/images.md#the-snapshot)).
+A first build of base, and `devvm update` when it builds a newer kernel, read Ubuntu's archive through its snapshot service, `snapshot.ubuntu.com`. devvm tries the service again for over a minute when it doesn't answer, and then stops, naming what it couldn't read. When you're online, the service may be down, so try again later, and when devvm refuses what the service sent, such as an old copy, it names why, so check that no proxy or cache in between serves an old copy.
+
+- **A later build of the same base** needs no snapshot.
+- **A build at a snapshot devvm has checked already** needs no snapshot service either, as devvm keeps each one's files ([the snapshot's files](../internals/images.md#the-snapshots-files)).
+- **When the service doesn't answer at base's first build,** devvm builds from the newest snapshot it has checked already that's under 60 days old, such as a published base's, and says so, and `devvm rebuild base` takes a newer one once the service answers.
 
 ## A VM whose creation didn't finish
 

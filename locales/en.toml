@@ -760,7 +760,7 @@ other = "{{.script}} failed in {{.vm}}, and devvm keeps it stopped until the nex
 other = "{{.script}} in {{.vm}} reached no package source, neither the mirror you set nor Ubuntu's archive. Check that you're online, then run the command again."
 
 [build_snapshot_unreachable]
-other = "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, whose lists pin base's packages. The service may be down, so run the command again later."
+other = "{{.script}} in {{.vm}} reached Ubuntu's archive but not Ubuntu's snapshot service, which keeps the versions of base's packages that the archive no longer has. The service may be down, so run the command again later."
 
 [layer_kernel_output]
 other = "The layer's build in {{.vm}} left kernel modules or a kernel package in the image, which the VMs made from it can't use, as they boot devvm's kernel: its build log names each. Install DKMS modules and kernel packages in the project's VM instead."
@@ -785,9 +785,17 @@ other = "devvm refused the packages base's build gave back, so it keeps none of 
 description = "time is a state of Ubuntu's archive on snapshot.ubuntu.com, as it names one (20261128T000000Z)"
 other = "base's packages come from Ubuntu's archive as it was at {{.time}}"
 
+[snapshot_pinned_stored]
+description = "time is the snapshot devvm pinned from its own copies of its files (20261128T000000Z)"
+other = "Ubuntu's snapshot service didn't answer, so base's packages come from Ubuntu's archive as it was at {{.time}}, which devvm checked already. Run devvm rebuild base once the service answers to take a newer one."
+
 [snapshot_unreachable]
 description = "url is the snapshot's InRelease devvm couldn't fetch"
 other = "Reading {{.url}} from Ubuntu's snapshot service failed, so base's packages can't be pinned. Check that you're online. If you are, the service may be down, so try again later."
+
+[snapshot_list_unreachable]
+description = "list is one of the snapshot's package lists, by its suite and path (resolute-updates/main/binary-arm64/Packages); time is the snapshot's"
+other = "Neither Ubuntu's archive nor its snapshot service gave {{.list}} as the snapshot of {{.time}} has it, so devvm can't build from that snapshot. Check that you're online, and if you are, try again later, as the snapshot service may be down."
 
 [snapshot_refused]
 description = "suite is the archive's suite (resolute-updates); url its InRelease at the snapshot; why what's wrong with it"
@@ -2089,6 +2097,10 @@ other = "waiting for another devvm to finish changing a rebuild counter"
 [ubuntu_pin_waiting]
 description = "a status step: devvm waits while another devvm pins Ubuntu's cloud image"
 other = "waiting for another devvm to finish pinning Ubuntu's image"
+
+[snapshot_lists_fetching]
+description = "a status step: devvm fetches the package lists of the snapshot of Ubuntu's archive at time (20261128T000000Z), which it hasn't kept yet"
+other = "fetching Ubuntu's package lists as they were at {{.time}}"
 
 [snapshot_pin_waiting]
 description = "a status step: devvm waits while another devvm pins the snapshot of Ubuntu's archive"

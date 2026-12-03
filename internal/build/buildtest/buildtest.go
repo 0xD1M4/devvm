@@ -93,7 +93,22 @@ func (s Slim) lists() map[string][]byte {
 	return map[string][]byte{ubuntu.Series: old, ubuntu.Series + "-updates": updates.Bytes(), ubuntu.Series + "-security": old}
 }
 
-// inRelease is suite's InRelease, dated as the snapshot's must be.
+// List is the path of the one package list each suite has, under its
+// suite's folder.
+func (s Slim) List() string { return "main/binary-" + s.Arch + "/Packages" }
+
+// ListGz is suite's package list in gzip, as the archive serves it, the
+// same bytes each time.
+func (s Slim) ListGz(suite string) []byte {
+	b, err := gz(s.lists()[suite])
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// inRelease is suite's InRelease, dated as the snapshot's must be, naming
+// its list and the list's gzip.
 func (s Slim) inRelease(suite string) []byte {
 	date := s.when().Add(-2 * time.Hour)
 	if suite == ubuntu.Series {
@@ -103,21 +118,33 @@ func (s Slim) inRelease(suite string) []byte {
 		}
 		date = d.Add(18 * time.Hour)
 	}
-	return s.Key.InRelease(suite, date, map[string][]byte{"main/binary-" + s.Arch + "/Packages": s.lists()[suite]})
+	return s.Key.InRelease(suite, date, map[string][]byte{s.List(): s.lists()[suite], s.List() + ".gz": s.ListGz(suite)})
+}
+
+// InReleases are the snapshot's InRelease files, by suite.
+func (s Slim) InReleases() map[string][]byte {
+	out := map[string][]byte{}
+	for _, suite := range ubuntu.SnapshotSuites() {
+		out[suite] = s.inRelease(suite)
+	}
+	return out
 }
 
 // Snapshot writes the snapshot into dir, as the snapshot service serves
-// it (dir/<At>/dists/<suite>/InRelease), and returns its pin.
+// it (dir/<At>/dists/<suite>/InRelease, and its list's gzip beside it),
+// and returns its pin.
 func (s Slim) Snapshot(dir string) (state.SnapshotPin, error) {
 	p := state.SnapshotPin{Time: s.At, InRelease: map[string]string{}, Pinned: s.when()}
 	for _, suite := range ubuntu.SnapshotSuites() {
 		b := s.inRelease(suite)
-		at := filepath.Join(dir, s.At, "dists", suite, "InRelease")
-		if err := os.MkdirAll(filepath.Dir(at), 0o750); err != nil {
+		at := filepath.Join(dir, s.At, "dists", suite)
+		if err := os.MkdirAll(filepath.Join(at, filepath.Dir(s.List())), 0o750); err != nil {
 			return state.SnapshotPin{}, err
 		}
-		if err := os.WriteFile(at, b, 0o600); err != nil { //nolint:forbidigo // a test's made-up archive, written once into its own folder
-			return state.SnapshotPin{}, err
+		for name, data := range map[string][]byte{"InRelease": b, s.List() + ".gz": s.ListGz(suite)} {
+			if err := os.WriteFile(filepath.Join(at, name), data, 0o600); err != nil { //nolint:forbidigo // a test's made-up archive, written once into its own folder
+				return state.SnapshotPin{}, err
+			}
 		}
 		sum := sha256.Sum256(b)
 		p.InRelease[suite] = hex.EncodeToString(sum[:])

@@ -234,11 +234,15 @@ func (b Builds) lookUp(ctx context.Context) error {
 	return nil
 }
 
-// Snapshotter pins a snapshot of Ubuntu's archive (ubuntu.Finder).
+// Snapshotter fetches a snapshot of Ubuntu's archive (ubuntu.Finder).
 type Snapshotter interface {
 	// Snapshot is the snapshot at at (ubuntu.SnapshotTime's form), its
-	// InRelease files fetched and checked.
-	Snapshot(ctx context.Context, at string) (state.SnapshotPin, error)
+	// InRelease files fetched and checked, and the files, by suite.
+	Snapshot(ctx context.Context, at string) (state.SnapshotPin, map[string][]byte, error)
+	// SnapshotList is l, one of r's package lists at the snapshot of time
+	// at, in gzip, checked: from archives first, by its SHA-256, then
+	// from the snapshot service.
+	SnapshotList(ctx context.Context, at string, r ubuntu.Release, l ubuntu.List, archives []string) ([]byte, error)
 }
 
 // snapshotPins pins the snapshot of Ubuntu's archive a slim base's
@@ -263,6 +267,16 @@ func (s snapshotPins) first(ctx context.Context, how backend.Pin) error {
 		return err
 	}
 	p, err := s.newest(ctx)
+	if msg.IDOf(err) == "snapshot_unreachable" {
+		// The newest snapshot devvm has checked already, as a published
+		// base's record leaves one, in its place, saying so.
+		stored, ok := s.newestStored()
+		if !ok {
+			return err
+		}
+		s.Warn(msg.SnapshotPinnedStored(stored.Time))
+		return state.WriteSnapshotPin(s.Dirs, stored)
+	}
 	if err != nil {
 		return err
 	}
@@ -270,18 +284,14 @@ func (s snapshotPins) first(ctx context.Context, how backend.Pin) error {
 }
 
 // newest is the snapshot devvm pins now, at SnapshotAt or the start of
-// the hour before now, its InRelease files fetched and checked; it pins
-// nothing.
+// the hour before now, its InRelease files checked, from the store when
+// it has them (at); it pins nothing.
 func (s snapshotPins) newest(ctx context.Context) (state.SnapshotPin, error) {
 	at := s.SnapshotAt
 	if at == "" {
 		at = ubuntu.SnapshotBefore(time.Now())
 	}
-	snaps, err := s.snapshots()
-	if err != nil {
-		return state.SnapshotPin{}, err
-	}
-	return snaps.Snapshot(ctx, at)
+	return s.at(ctx, at)
 }
 
 // pin pins p, under SnapshotPinLock, and says so.
@@ -330,8 +340,10 @@ type Archive struct{ *Env }
 func (b Archive) finder() (*ubuntu.Finder, error) {
 	f := ubuntu.New(b.Assets, "")
 	f.SnapshotURL, f.CAs = b.SnapshotURL, b.Dirs.TrustedCAs()
-	if err := onHost(b.Env, f.Client); err != nil {
-		return nil, err
+	for _, c := range []*fetch.Client{f.Client, f.Lists} {
+		if err := onHost(b.Env, c); err != nil {
+			return nil, err
+		}
 	}
 	return f, nil
 }
@@ -727,7 +739,7 @@ func (b Builds) buildWith(ctx context.Context, spec backend.ImageSpec, name imag
 	} else if snapshot == nil {
 		return backend.Built{}, nil, errors.New("a slim base without a pinned snapshot")
 	}
-	pk, err := cache{b.Dirs, b.Assets}.basePackages(spec.Key, snapshot)
+	pk, err := snapshotPins{b}.basePackages(ctx, spec.Key, snapshot)
 	if err != nil {
 		return backend.Built{}, nil, err
 	}

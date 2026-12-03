@@ -2,13 +2,16 @@ package ubuntu
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -102,7 +105,108 @@ func wantWhy(t *testing.T, err error, why string) {
 }
 
 func snapshotFinder(url string, k ubuntutest.Key) *Finder {
-	return &Finder{SnapshotURL: url, Assets: fstest.MapFS{ArchiveKeyring: {Data: k.Keyring}}, Client: NewClient(), Now: then}
+	return &Finder{SnapshotURL: url, Assets: fstest.MapFS{ArchiveKeyring: {Data: k.Keyring}}, Client: NewClient(), Lists: NewClient(), Now: then}
+}
+
+// fakeServer is a server at fake:// of files, by host and path, which
+// counts each path asked for in asked; anything else is a 404.
+func fakeServer(files map[string][]byte, asked map[string]int) roundTrip {
+	return func(r *http.Request) (*http.Response, error) {
+		p := r.URL.Host + r.URL.Path
+		asked[p]++
+		b, ok := files[p]
+		if !ok {
+			return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found", Body: http.NoBody, Request: r}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
+	}
+}
+
+// A snapshot's package list comes from Ubuntu's archive by its SHA-256
+// when the archive still has it, from a mirror first, and else from the
+// snapshot service; what a server gives that isn't the list its InRelease
+// names, packed or unpacked, is passed over, and a list no server gives
+// is snapshot_list_unreachable, naming it.
+func TestSnapshotList(t *testing.T) {
+	t.Parallel()
+	k := ubuntutest.NewKey()
+	list := []byte("Package: x\nVersion: 1\n")
+	gz := gzipped(t, string(list))
+	other := gzipped(t, "Package: y\nVersion: 1\n")
+	in := k.InRelease(Series+"-updates", at(-time.Hour), map[string][]byte{"main/binary-arm64/Packages": list, "main/binary-arm64/Packages.gz": gz})
+	r, err := VerifyRelease(fstest.MapFS{ArchiveKeyring: {Data: k.Keyring}}, in, then())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := r.ListsFor("arm64")[0]
+	sum := sha256.Sum256(gz)
+	byHash := "/dists/" + Series + "-updates/main/binary-arm64/by-hash/SHA256/" + hex.EncodeToString(sum[:])
+	snap := "snap/" + snapshotAt + "/dists/" + Series + "-updates/main/binary-arm64/Packages.gz"
+	for _, c := range []struct {
+		name  string
+		files map[string][]byte
+		want  string // the path it comes from; "" when none gives it
+	}{
+		{"the archive", map[string][]byte{"archive" + byHash: gz, snap: gz}, "archive" + byHash},
+		{"the mirror first", map[string][]byte{"mirror" + byHash: gz, "archive" + byHash: gz}, "mirror" + byHash},
+		{"the snapshot", map[string][]byte{snap: gz}, snap},
+		{"another list from the archive", map[string][]byte{"mirror" + byHash: other, "archive" + byHash: append(slices.Clone(gz), 0), snap: gz}, snap},
+		{"none", map[string][]byte{"archive" + byHash: other}, ""},
+		{"another list from the snapshot", map[string][]byte{snap: other}, ""},
+	} {
+		asked := map[string]int{}
+		f := snapshotFinder("fake://snap", k)
+		f.Lists.Transport().RegisterProtocol("fake", fakeServer(c.files, asked))
+		b, err := f.SnapshotList(t.Context(), snapshotAt, r, l, []string{"fake://mirror", "fake://archive/"})
+		if c.want == "" {
+			wantMsg(t, err, "snapshot_list_unreachable", "list="+Series+"-updates/main/binary-arm64/Packages", "time="+snapshotAt)
+			continue
+		}
+		if err != nil || !bytes.Equal(b, gz) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		for p, n := range asked {
+			if n != 1 {
+				t.Errorf("%s: asked for %s %d times", c.name, p, n)
+			}
+		}
+		if _, after := asked[snap]; after && c.want != snap {
+			t.Errorf("%s: asked the snapshot service too", c.name)
+		}
+		if asked[c.want] != 1 {
+			t.Errorf("%s: not from %s: %v", c.name, c.want, asked)
+		}
+	}
+	// A run that's been stopped asks for nothing more.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	asked := map[string]int{}
+	f := snapshotFinder("fake://snap", k)
+	f.Lists.Transport().RegisterProtocol("fake", fakeServer(map[string][]byte{snap: gz}, asked))
+	if _, err := f.SnapshotList(ctx, snapshotAt, r, l, []string{"fake://archive"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
+	}
+	// An InRelease whose gzip, though its SHA-256 is the one named, isn't
+	// one, is cut short, or unpacks to another list.
+	for name, named := range map[string][]byte{"not gzip": []byte("not gzip"), "cut short": gz[:len(gz)-6], "another list": other} {
+		odd := k.InRelease(Series+"-updates", at(-time.Hour), map[string][]byte{"main/binary-arm64/Packages": list, "main/binary-arm64/Packages.gz": named})
+		ro, err := VerifyRelease(fstest.MapFS{ArchiveKeyring: {Data: k.Keyring}}, odd, then())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f = snapshotFinder("fake://snap", k)
+		f.Lists.Transport().RegisterProtocol("fake", fakeServer(map[string][]byte{snap: named}, map[string]int{}))
+		if _, err = f.SnapshotList(t.Context(), snapshotAt, ro, ro.ListsFor("arm64")[0], nil); msg.IDOf(err) != "snapshot_list_unreachable" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// An InRelease that names no gzip of the list.
+	bare := k.InRelease(Series+"-updates", at(-time.Hour), map[string][]byte{"main/binary-arm64/Packages": list})
+	if r, err = VerifyRelease(fstest.MapFS{ArchiveKeyring: {Data: k.Keyring}}, bare, then()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = snapshotFinder("fake://snap", k).SnapshotList(t.Context(), snapshotAt, r, r.ListsFor("arm64")[0], nil)
+	wantMsg(t, err, "snapshot_list_unreachable")
 }
 
 // Pinning a snapshot fetches each suite's InRelease at its time, checks
@@ -114,11 +218,11 @@ func TestSnapshot(t *testing.T) {
 	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
 	t.Cleanup(srv.Close)
 	for _, url := range []string{"file://" + dir, srv.URL} {
-		p, err := snapshotFinder(url, k).Snapshot(t.Context(), snapshotAt)
+		p, files, err := snapshotFinder(url, k).Snapshot(t.Context(), snapshotAt)
 		if err != nil {
 			t.Fatalf("%s: %v", url, err)
 		}
-		if p.Time != snapshotAt || len(p.InRelease) != 3 {
+		if p.Time != snapshotAt || len(p.InRelease) != 3 || len(files) != 3 {
 			t.Fatalf("%s: pinned %+v", url, p)
 		}
 		for _, suite := range SnapshotSuites() {
@@ -129,6 +233,9 @@ func TestSnapshot(t *testing.T) {
 			sum := sha256.Sum256(b)
 			if p.InRelease[suite] != hex.EncodeToString(sum[:]) {
 				t.Errorf("%s: %s's SHA-256 is %s", url, suite, p.InRelease[suite])
+			}
+			if !bytes.Equal(files[suite], b) {
+				t.Errorf("%s: %s's InRelease isn't the one it fetched", url, suite)
 			}
 		}
 		if !p.Pinned.Equal(then()) {
@@ -180,7 +287,7 @@ func TestSnapshotTriedAgain(t *testing.T) {
 			f.RetryDelay = time.Second
 			f.Client.Transport().RegisterProtocol("fake", failing(dir, c.fails, tries))
 			start := time.Now()
-			_, err := f.Snapshot(t.Context(), snapshotAt)
+			_, _, err := f.Snapshot(t.Context(), snapshotAt)
 			first := "/" + snapshotAt + "/dists/" + Series + "/InRelease"
 			switch {
 			case c.want == "" && err != nil:
@@ -199,10 +306,19 @@ func TestSnapshotTriedAgain(t *testing.T) {
 	tries := map[string]int{}
 	f := snapshotFinder("fake://snap", k)
 	f.Client.Transport().RegisterProtocol("fake", failing(t.TempDir(), 0, tries))
-	_, err := f.Snapshot(t.Context(), snapshotAt)
+	_, _, err := f.Snapshot(t.Context(), snapshotAt)
 	wantMsg(t, err, "snapshot_unreachable")
 	if n := tries["/"+snapshotAt+"/dists/"+Series+"/InRelease"]; n != 1 {
 		t.Errorf("a missing file was asked for %d times", n)
+	}
+}
+
+// A list's request may take minutes, but one whose server hasn't begun
+// its answer after a minute has stalled, and is tried again.
+func TestListClient(t *testing.T) {
+	t.Parallel()
+	if got := New(nil, "").Lists.Transport().ResponseHeaderTimeout; got != listWait || listWait != time.Minute {
+		t.Errorf("waits %s for an answer", got)
 	}
 }
 
@@ -235,17 +351,17 @@ func TestRetriesFor(t *testing.T) {
 func TestSnapshotRefused(t *testing.T) {
 	t.Parallel()
 	k := ubuntutest.NewKey()
-	if _, err := snapshotFinder("file://"+t.TempDir(), k).Snapshot(t.Context(), snapshotAt); err == nil {
+	if _, _, err := snapshotFinder("file://"+t.TempDir(), k).Snapshot(t.Context(), snapshotAt); err == nil {
 		t.Fatal("pinned a snapshot that isn't there")
 	} else {
 		wantMsg(t, err, "snapshot_unreachable")
 	}
 	other := snapshotDir(t, ubuntutest.NewKey(), nil)
-	_, err := snapshotFinder("file://"+other, k).Snapshot(t.Context(), snapshotAt)
+	_, _, err := snapshotFinder("file://"+other, k).Snapshot(t.Context(), snapshotAt)
 	wantMsg(t, err, "snapshot_refused", "suite="+Series)
 	wantWhy(t, err, "no valid signature")
 	stale := snapshotDir(t, k, map[string]time.Time{Series + "-security": at(-48 * time.Hour)})
-	_, err = snapshotFinder("file://"+stale, k).Snapshot(t.Context(), snapshotAt)
+	_, _, err = snapshotFinder("file://"+stale, k).Snapshot(t.Context(), snapshotAt)
 	wantMsg(t, err, "snapshot_refused", "suite="+Series+"-security")
 	wantWhy(t, err, "dated")
 	swapped := snapshotDir(t, k, nil)
@@ -254,10 +370,10 @@ func TestSnapshotRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, updates, string(k.InRelease(Series+"-security", at(-time.Hour), nil)))
-	_, err = snapshotFinder("file://"+swapped, k).Snapshot(t.Context(), snapshotAt)
+	_, _, err = snapshotFinder("file://"+swapped, k).Snapshot(t.Context(), snapshotAt)
 	wantMsg(t, err, "snapshot_refused", "suite="+Series+"-updates")
 	wantWhy(t, err, "it's "+Series+"-security's InRelease")
-	if _, err := snapshotFinder("file://"+swapped, k).Snapshot(t.Context(), "../x"); err == nil {
+	if _, _, err := snapshotFinder("file://"+swapped, k).Snapshot(t.Context(), "../x"); err == nil {
 		t.Error("pinned a time that isn't one")
 	}
 }

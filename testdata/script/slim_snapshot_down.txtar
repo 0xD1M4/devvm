@@ -1,0 +1,47 @@
+# A slim base's build gets the snapshot's InRelease files and package
+# lists from devvm, which keeps those it checked, so a build at a
+# snapshot devvm has checked needs no snapshot service: here a recording
+# of base's packages again at the pinned snapshot, with the made-up
+# snapshot service gone. Without devvm's copies, the build stops before
+# anything is built, naming what it couldn't read.
+env IMAGES=$XDG_DATA_HOME/devvm/images
+env DEVVM_LAYOUT=
+slim_archive $WORK/archive
+
+exec devvm build base
+stdout '^==> snapshot_pinned time=20261128T000000Z$'
+stdout '^==> image_ready image=base$'
+# The build VM got the snapshot's files with its packages' input, laid out
+# as the snapshot serves them, and devvm kept them, each under its SHA-256.
+exec tar -tf $STUB_DIR/packages-in.tar
+stdout '^in/mirrors$'
+stdout '^snapshot/dists/resolute/InRelease$'
+stdout '^snapshot/dists/resolute-updates/InRelease$'
+stdout '^snapshot/dists/resolute-security/InRelease$'
+stdout '^snapshot/dists/resolute-updates/main/binary-\w+/Packages$'
+exists $IMAGES/snapshots/20261128T000000Z.json
+exec sh -c 'ls "$1"/snapshots/*.gz | wc -l' sh $IMAGES
+stdout '^ *[4-9]$'
+
+# The snapshot service gone, base's packages are recorded again at the
+# pinned snapshot, from devvm's copies of its files.
+rm $WORK/archive/snapshot
+exec devvm images rm --force base
+rm $DATA/packages/sets
+stub_reset
+exec devvm build base
+! stdout snapshot_pinned
+stdout '^==> image_ready image=base$'
+exec tar -tf $STUB_DIR/packages-in.tar
+stdout '^in/mirrors$'
+stdout '^snapshot/dists/resolute-updates/main/binary-\w+/Packages$'
+
+# Without them too, nothing builds.
+exec devvm images rm --force base
+rm $DATA/packages/sets
+rm $IMAGES/snapshots
+stub_reset
+! exec devvm build base
+stderr '^devvm: snapshot_unreachable url=file://\S+/snapshot/20261128T000000Z/dists/resolute/InRelease$'
+stub_calls
+! stdout 'limactl create'

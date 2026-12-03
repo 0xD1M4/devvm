@@ -58,3 +58,44 @@ func TestSnapshotPin(t *testing.T) {
 		}
 	}
 }
+
+// A snapshot's record in devvm's store reads back as written, by its
+// time; none is fs.ErrNotExist; one whose fields aren't a snapshot's, or
+// that's another time's under this one's name, isn't read, and a time
+// that isn't one names no file.
+func TestSnapshotRecord(t *testing.T) {
+	d := testDirs(t)
+	at := "20261128T000000Z"
+	if _, err := ReadSnapshotRecord(d, at); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("none stored: %v", err)
+	}
+	want := SnapshotPin{Time: at, InRelease: map[string]string{"resolute": strings.Repeat("a", 64)}, Pinned: time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC)}
+	if err := WriteSnapshotRecord(d, want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadSnapshotRecord(d, at); err != nil || got.Time != at || !maps.Equal(got.InRelease, want.InRelease) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if fi, err := os.Stat(d.Snapshots()); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the store's folder: %v, %v", fi, err)
+	}
+	var corrupt *CorruptError
+	if err := WriteSnapshotRecord(d, SnapshotPin{Time: "latest", InRelease: want.InRelease}); !errors.As(err, &corrupt) {
+		t.Errorf("a time that isn't one: written, %v", err)
+	}
+	if _, err := ReadSnapshotRecord(d, "../x"); !errors.As(err, &corrupt) {
+		t.Errorf("a path as its time: %v", err)
+	}
+	other := want
+	other.Time = "20261129T000000Z"
+	data, err := json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.SnapshotRecord(at), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSnapshotRecord(d, at); !errors.As(err, &corrupt) {
+		t.Errorf("another time's record: %v", err)
+	}
+}

@@ -103,15 +103,17 @@ type cache struct {
 // backend's own Ubuntu: the set key recorded, checked against the cache
 // (packages_missing for a file that's gone or changed), or a recording,
 // whose InRelease files must be those of snapshot, a slim base's pinned
-// snapshot, when it's set.
-func (b cache) basePackages(key string, snapshot *state.SnapshotPin) (*packages, error) {
+// snapshot, when it's set. extra, when set, adds what else the build VM
+// gets with its packages' input, either way: a slim build's snapshot's
+// files (snapshotPins' send).
+func (b cache) basePackages(key string, snapshot *state.SnapshotPin, extra func(*tar.Writer) error) (*packages, error) {
 	set, err := state.ReadPackageSet(b.Dirs, key)
 	switch {
 	case err == nil:
 		if err := b.checkCached(set); err != nil {
 			return nil, err
 		}
-		return &packages{spec: &backend.Packages{Send: func(w io.Writer) error { return b.sendSet(w, set) }}, replay: set}, nil
+		return &packages{spec: &backend.Packages{Send: func(w io.Writer) error { return b.sendSet(w, set, extra) }}, replay: set}, nil
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, err
 	}
@@ -122,7 +124,7 @@ func (b cache) basePackages(key string, snapshot *state.SnapshotPin) (*packages,
 	t := &taken{dirs: b, mirror: mirror, snapshot: snapshot}
 	return &packages{
 		spec: &backend.Packages{
-			Send: func(w io.Writer) error { return sendMirrors(w, mirror) },
+			Send: func(w io.Writer) error { return sendMirrors(w, mirror, extra) },
 			Take: t.take,
 		},
 		taken: t,
@@ -150,8 +152,9 @@ func hashFile(name string) (sum string, size int64, err error) {
 }
 
 // sendMirrors is a recording's input: in/mirrors, the mirror to try first
-// ("" for none), which apt.sh puts before each of Ubuntu's archives.
-func sendMirrors(w io.Writer, mirror string) error {
+// ("" for none), which apt.sh puts before each of Ubuntu's archives, and
+// what extra adds, when set.
+func sendMirrors(w io.Writer, mirror string, extra func(*tar.Writer) error) error {
 	tw := tar.NewWriter(w)
 	data := ""
 	if mirror != "" {
@@ -160,18 +163,29 @@ func sendMirrors(w io.Writer, mirror string) error {
 	if err := writeTarFile(tw, "in/mirrors", []byte(data)); err != nil {
 		return err
 	}
-	return tw.Close()
+	return closeWith(tw, extra)
 }
 
 // sendSet is a replay's input: set's package files, from the cache, and
-// in/Packages, their entries, each naming its file.
-func (b cache) sendSet(w io.Writer, set state.PackageSet) error {
+// in/Packages, their entries, each naming its file, and what extra adds,
+// when set.
+func (b cache) sendSet(w io.Writer, set state.PackageSet, extra func(*tar.Writer) error) error {
 	tw := tar.NewWriter(w)
 	if err := writeTarFile(tw, "in/Packages", replayList(set)); err != nil {
 		return err
 	}
 	for _, p := range set.Packages {
 		if err := b.sendCached(tw, p); err != nil {
+			return err
+		}
+	}
+	return closeWith(tw, extra)
+}
+
+// closeWith closes tw once extra, when set, has written to it.
+func closeWith(tw *tar.Writer, extra func(*tar.Writer) error) error {
+	if extra != nil {
+		if err := extra(tw); err != nil {
 			return err
 		}
 	}
@@ -449,8 +463,7 @@ func (t *taken) fromSnapshot() ([]ubuntu.Release, error) {
 	given := map[string]bool{}
 	var releases []ubuntu.Release
 	for _, in := range t.releases {
-		s := sha256.Sum256(in)
-		sum := hex.EncodeToString(s[:])
+		sum := sha256Of(in)
 		suite := ""
 		for name, pinned := range t.snapshot.InRelease {
 			if pinned == sum {
@@ -574,8 +587,7 @@ func (t *taken) recordRelease(name string, when, now time.Time, pin state.Snapsh
 	case pin.InRelease[r.Suite] != "":
 		return refused("twice: " + r.Suite + "'s InRelease")
 	}
-	sum := sha256.Sum256(data)
-	pin.InRelease[r.Suite] = hex.EncodeToString(sum[:])
+	pin.InRelease[r.Suite] = sha256Of(data)
 	t.names = append(t.names, filepath.Base(name))
 	t.releases = append(t.releases, data)
 	return nil

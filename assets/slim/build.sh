@@ -4,7 +4,8 @@
 # chroot of it) and apt.sh's. In the recipe's order:
 #   sources URL  the snapshot of Ubuntu's archive at URL as a source of its own, at priority 900, so
 #                its signed lists decide every version, with apt.sh's sources (Ubuntu's archive and
-#                any mirror) at apt's default 500 for the same files' bytes; nothing when replaying
+#                any mirror) at apt's default 500 for the same files' bytes, and its InRelease
+#                files and lists from devvm (SNAP), not the snapshot service; nothing when replaying
 #   tools        the build's own tools, from the same sources, each with every package it needs held
 #                at the snapshot's version, so a build VM of any cloud image, or a container, runs the
 #                same programs and libraries for every step that writes a byte
@@ -44,6 +45,10 @@ S=${DEVVM_SLIM_TEST:-/var/lib/devvm-build}
 V=${DEVVM_SLIM_TEST:+$DEVVM_SLIM_TEST/vm}
 F=$S/files ROOT=$S/root OUT=$S/out
 P=$V/var/cache/devvm/packages
+# The snapshot's InRelease files and package lists, which devvm gives the build with its packages'
+# input, laid out as the snapshot serves them (dists/<suite>/InRelease, dists/<suite>/main/
+# binary-arm64/Packages), so apt in the build VM reads none from the snapshot service (sources).
+SNAP=$P/snapshot
 suites="resolute resolute-updates resolute-security"
 # The snapshot's apt source. apt reads sources.list.d's files in C order, and it downloads a package
 # that more than one source lists with the same bytes from the first of them, then from the next
@@ -71,8 +76,9 @@ replaying() { [[ -f $P/in/Packages ]]; }
 
 # listprefix URL: the start of the names apt gives the lists it fetches from URL. apt also
 # %-escapes some characters ("_", "~", "%" and more), which the snapshot service's addresses
-# don't have: with one in DEVVM_SNAPSHOT_URL, sources would say 76 for 75, and leave would delete
-# every list, which the host then refuses, as the snapshot's InRelease files are missing.
+# don't have: with one in DEVVM_SNAPSHOT_URL, sources would give apt the snapshot's lists under
+# names apt doesn't read, and leave would delete every list, which the host then refuses, as the
+# snapshot's InRelease files are missing.
 listprefix() {
   local u=${1#*://}
   u=${u%/}
@@ -80,9 +86,12 @@ listprefix() {
 }
 
 sources() {
-  local url=$1 host f last=
+  local url=$1 host f last='' rel s lists=$V/var/lib/apt/lists
   replaying && return 0
   [[ $url == https://* || $url == http://* ]] || die "not a snapshot's address: $url"
+  for s in $suites; do
+    [[ -f $SNAP/dists/$s/InRelease ]] || die "devvm gave the build no InRelease of the snapshot's $s"
+  done
   host=${url#*://}
   host=${host%%/*}
   printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: main restricted universe multiverse\nSigned-By: %s\n' \
@@ -93,22 +102,15 @@ sources() {
   done
   [[ $last == "$snapsrc" ]] || die "apt reads $last after the snapshot's source, so it would download from the snapshot first"
   printf 'Package: *\nPin: origin "%s"\nPin-Priority: 900\n' "$host" > "$V/etc/apt/preferences.d/devvm-snapshot"
-  apt-get update --error-on=any || unreached "$url" "$V/var/lib/apt/lists"
-}
-
-# unreached URL LISTS: apt's update failed, and LISTS is its lists' folder. A suite of the snapshot
-# at URL missing there says the snapshot service failed (76), naming it; with each one there, it was
-# Ubuntu's archive or the mirror (75, as apt.sh's).
-unreached() {
-  local s
-  for s in $suites; do
-    if [[ ! -f $2/$(listprefix "$1")dists_${s}_InRelease ]]; then
-      echo "devvm: Ubuntu's snapshot service didn't give $s (above)" >&2
-      exit 76
-    fi
+  # The snapshot's InRelease files and lists that devvm checked against Ubuntu's archive key and
+  # sent, under the names apt gives the snapshot's: apt reads the lists it has as it reads those an
+  # update fetched, so no update reads one from the snapshot service, which has stalled for minutes.
+  mkdir -p "$lists"
+  for f in "$SNAP"/dists/*/InRelease "$SNAP"/dists/*/*/binary-*/Packages; do
+    [[ -f $f ]] || continue
+    rel=${f#"$SNAP"/}
+    cp "$f" "$lists/$(listprefix "$url")${rel//\//_}"
   done
-  echo "devvm: Ubuntu's archive didn't answer (above)" >&2
-  exit 75
 }
 
 # The builder's tools that write the bytes of what the build makes, or read them: each is held, with
@@ -242,10 +244,14 @@ root() {
   # The man pages' folders stay, empty: the exclusions, which stay in the root's dpkg settings,
   # leave them out, and update-alternatives fails a package whose alternative names a man page
   # there, such as OpenJDK's java.1.gz.
+  # mmdebstrap runs no apt-get update of its own (--skip=update), which would read the snapshot's
+  # lists from the snapshot service: its first setup hook gives its apt this VM's lists of the
+  # same sources, the archive's and the snapshot's that sources gave apt, or a replay's.
   # mmdebstrap exits 25 whatever failed, so apt's lines it passes on say whether a fetch did
   # (unfetched).
   if ! mmdebstrap --mode=root --variant=minbase --architectures="$(dpkg --print-architecture)" \
-    --keyring="$F/ubuntu-archive.gpg" ${opts[@]+"${opts[@]}"} --skip=essential/unlink \
+    --keyring="$F/ubuntu-archive.gpg" ${opts[@]+"${opts[@]}"} --skip=essential/unlink --skip=update \
+    --setup-hook="mkdir -p \"\$1/var/lib/apt/lists\" && for f in $(printf '%q' "$V")/var/lib/apt/lists/*_*; do [ ! -f \"\$f\" ] || cp \"\$f\" \"\$1/var/lib/apt/lists/\" || exit 1; done" \
     --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
     --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/info/*' \
     --dpkgopt='path-exclude=/usr/share/locale/*' --dpkgopt='path-include=/usr/share/locale/locale.alias' \

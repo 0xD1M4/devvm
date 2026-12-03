@@ -57,7 +57,14 @@ func PinArg(p state.UbuntuPin) string {
 const (
 	timeout = 60 * time.Second // per request, body included
 	maxBody = 4 << 20          // the listing and SHA256SUMS are a few KB
-	retries = 3
+	// listTimeout is a package list's request: the release pocket's
+	// universe list is 20 MB in gzip, which the snapshot service has sent
+	// at 0.27 MB/s.
+	listTimeout = 10 * time.Minute
+	// listWait is how long a server may take to begin its answer to a
+	// list's request: the snapshot service has stalled, sending nothing.
+	listWait = time.Minute
+	retries  = 3
 	// snapshotRetries is how many times a fetch from the snapshot service
 	// is tried again, waiting RetryDelay and then twice as long each time:
 	// from a second, over a minute in all, as the service has stalled and
@@ -114,6 +121,9 @@ type Finder struct {
 	Arch string
 	// Client fetches the listing and the checksums.
 	Client *fetch.Client
+	// Lists fetches a snapshot's package lists (SnapshotList), tens of MB
+	// that a slow server takes minutes to send.
+	Lists *fetch.Client
 	// CAs is the folder of the user's own CAs, which ubuntu_untrusted
 	// names.
 	CAs string
@@ -131,14 +141,29 @@ func New(assets fs.FS, url string) *Finder {
 		Assets:     assets,
 		Arch:       runtime.GOARCH,
 		Client:     NewClient(),
+		Lists:      newListClient(),
 		RetryDelay: time.Second,
 		Now:        time.Now,
 	}
 }
 
+// newListClient is the client a snapshot's lists come through: a request
+// may take listTimeout, but a server that hasn't begun its answer after
+// listWait has stalled, and the request fails, to be tried again.
+func newListClient() *fetch.Client {
+	c := newClient(listTimeout)
+	if t := c.Transport(); t != nil {
+		t.ResponseHeaderTimeout = listWait
+	}
+	return c
+}
+
 // NewClient returns the HTTP client a Finder uses: a timeout per request,
 // file:// URLs read from disk, and no redirects to another scheme.
-func NewClient() *fetch.Client {
+func NewClient() *fetch.Client { return newClient(timeout) }
+
+// newClient is NewClient's, with each request's own timeout.
+func newClient(timeout time.Duration) *fetch.Client {
 	c := fetch.NewClient(timeout, fetch.SameScheme)
 	if t := c.Transport(); t != nil {
 		// Only DEVVM_UBUNTU_URL can name a file: redirects can't switch to it.

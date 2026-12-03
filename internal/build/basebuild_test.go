@@ -173,11 +173,11 @@ func TestBaseBuildBundle(t *testing.T) {
 // not this machine's; an archive the snapshot doesn't have fails.
 func TestBaseBuildSnapshot(t *testing.T) {
 	st, bb, _ := baseBuild(t)
-	const at = "20251210T230000Z"
-	pin, err := bb.Pin(t.Context(), at)
-	if err != nil || pin.Time != at || !slices.Equal(st.snaps.pins, []string{at}) {
+	pin, err := bb.Pin(t.Context(), st.s.At)
+	if err != nil || pin.Time != st.s.At || !slices.Equal(st.snaps.pins, []string{st.s.At}) {
 		t.Errorf("Pin: %+v, %v, pinned %q", pin, err, st.snaps.pins)
 	}
+	const at = "20251210T230000Z"
 	dir := t.TempDir()
 	st.b.SnapshotURL = "file://" + dir
 	// A year before this test was written, so any clock that runs it would

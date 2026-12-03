@@ -2,8 +2,6 @@ package build
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -128,8 +126,7 @@ func (b PublishedBases) Index(ctx context.Context) (Published, error) {
 	if err := f.Index.Check(b.now(), MaxSnapshotAge, clockSkew); err != nil {
 		return Published{}, pubRefused(err)
 	}
-	sum := sha256.Sum256(f.Data)
-	p := Published{Index: f.Index, SHA256: hex.EncodeToString(sum[:])}
+	p := Published{Index: f.Index, SHA256: sha256Of(f.Data)}
 	if err := b.accept(ctx, p); err != nil {
 		return Published{}, typed(err)
 	}

@@ -143,6 +143,21 @@ func (d Dirs) SnapshotPin() string { return filepath.Join(d.Images(), "snapshot.
 // SnapshotPinLock is held by the devvm pinning the snapshot.
 func (d Dirs) SnapshotPinLock() string { return filepath.Join(d.ImageLocks(), "snapshot") }
 
+// Snapshots holds the files of the snapshots of Ubuntu's archive that
+// devvm has checked, so a build at one needs no snapshot service for
+// them: each InRelease and package list in gzip, under its own SHA-256
+// (SnapshotFile), and each snapshot's InRelease files by suite
+// (SnapshotRecord).
+func (d Dirs) Snapshots() string { return filepath.Join(d.Images(), "snapshots") }
+
+// SnapshotFile is the checked InRelease or package list whose SHA-256
+// (hex) is sum, in gzip, in Snapshots.
+func (d Dirs) SnapshotFile(sum string) string { return filepath.Join(d.Snapshots(), sum+".gz") }
+
+// SnapshotRecord is the snapshot of time at's InRelease files' SHA-256s,
+// by suite, in Snapshots.
+func (d Dirs) SnapshotRecord(at string) string { return filepath.Join(d.Snapshots(), at+".json") }
+
 // Published is what this machine has taken of devvm's published bases:
 // the highest serial and the newest snapshot of an index it accepted,
 // which a later index can never go below. No image's key hashes it.

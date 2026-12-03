@@ -61,3 +61,34 @@ func WriteSnapshotPin(d paths.Dirs, p SnapshotPin) error {
 	}
 	return writeJSON(d.SnapshotPin(), p)
 }
+
+// ReadSnapshotRecord reads what devvm's store of snapshots' files records
+// of the snapshot of time at (paths.Dirs' SnapshotRecord): its InRelease
+// files' SHA-256s, in a pin's form, Pinned when it was stored. None is an
+// error that matches fs.ErrNotExist, and one whose fields aren't a
+// snapshot's, or of another time, a CorruptError.
+func ReadSnapshotRecord(d paths.Dirs, at string) (SnapshotPin, error) {
+	if !snapshotTime.MatchString(at) {
+		return SnapshotPin{}, &CorruptError{Path: d.Snapshots(), Reason: "not a snapshot's time: " + at}
+	}
+	var p SnapshotPin
+	if err := readJSON(d.SnapshotRecord(at), &p); err != nil {
+		return SnapshotPin{}, err
+	}
+	if !p.valid() || p.Time != at {
+		return SnapshotPin{}, &CorruptError{Path: d.SnapshotRecord(at), Reason: "not a snapshot's record"}
+	}
+	return p, nil
+}
+
+// WriteSnapshotRecord records p in devvm's store of snapshots' files,
+// once each of its InRelease files is there.
+func WriteSnapshotRecord(d paths.Dirs, p SnapshotPin) error {
+	if !p.valid() {
+		return &CorruptError{Path: d.Snapshots(), Reason: "not a snapshot's record"}
+	}
+	if err := PrivateDir(d.Snapshots()); err != nil {
+		return err
+	}
+	return writeJSON(d.SnapshotRecord(p.Time), p)
+}

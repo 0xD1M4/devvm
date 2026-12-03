@@ -45,11 +45,7 @@ func (b Builds) Kernel(ctx context.Context, at string, full bool) (string, error
 	if err := b.pin(ctx, backend.PinFirst); err != nil {
 		return "", err
 	}
-	snaps, err := b.snapshots()
-	if err != nil {
-		return "", err
-	}
-	pin, err := snaps.Snapshot(ctx, at)
+	pin, err := snapshotPins{b}.at(ctx, at)
 	if err != nil {
 		return "", err
 	}
@@ -342,7 +338,7 @@ func FullFor(b *Env, name image.Name, bundle string) bool {
 // with its packages recorded or replayed under its key as a base's are,
 // and returns the bundle's key.
 func (b Builds) buildBundle(ctx context.Context, spec backend.ImageSpec, pin *state.SnapshotPin, full bool) (string, error) {
-	pk, err := cache{b.Dirs, b.Assets}.basePackages(spec.Key, pin)
+	pk, err := snapshotPins{b}.basePackages(ctx, spec.Key, pin)
 	if err != nil {
 		return "", err
 	}
