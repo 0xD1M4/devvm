@@ -207,6 +207,72 @@ func TestSlimBundleDownloads(t *testing.T) {
 	}
 }
 
+// build.sh root's mmdebstrap fetches the root's packages with apt, as
+// bundle's download does, and exits 25 on any failure (Perl's die, with
+// ENOTTY left in errno): apt's lines it passes on say which source failed,
+// the snapshot service (76) or the archive (75), so a build is tried again
+// as for any other fetch; a failure that reached no source fails as the
+// script.
+func TestSlimRootDownloads(t *testing.T) {
+	const url = "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"
+	const live = "http://ports.ubuntu.com/ubuntu-ports "
+	for name, c := range map[string]struct {
+		mm   string // what the fake mmdebstrap prints
+		exit string // and its exit code
+		code int
+		says string
+	}{
+		"made": {"I: success in 77.0 seconds", "0", 0, ""},
+		"the snapshot's lists": {
+			"Err:1 " + url + " resolute InRelease\n  503  Service Unavailable\nGet:2 " + live + "resolute InRelease [136 kB]\nE: mmdebstrap failed to run",
+			"25", 76, "Ubuntu's snapshot service didn't give the root's packages",
+		},
+		"a package from the snapshot": {
+			"Ign:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\nErr:5 " + url + " resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  503  Service Unavailable\nE: mmdebstrap failed to run",
+			"25", 76, "Ubuntu's snapshot service didn't give the root's packages",
+		},
+		"the archive": {
+			"Err:1 " + live + "resolute InRelease\n  Could not resolve 'ports.ubuntu.com'\nE: mmdebstrap failed to run",
+			"25", 75, "Ubuntu's archive didn't give the root's packages",
+		},
+		// Offline, both fail, and it's the archive that apt couldn't reach.
+		"offline": {
+			"Err:1 " + url + " resolute InRelease\n  Could not resolve 'snapshot.ubuntu.com'\nErr:2 " + live + "resolute InRelease\n  Could not resolve 'ports.ubuntu.com'\nE: mmdebstrap failed to run",
+			"25", 75, "Ubuntu's archive didn't give the root's packages",
+		},
+		// The archive answered without the file, and the snapshot failed.
+		"the archive's 404, then the snapshot": {
+			"Err:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  404  Not Found [IP: 1.2.3.4 80]\nErr:5 " + url + " resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  503  Service Unavailable\nE: mmdebstrap failed to run",
+			"25", 76, "Ubuntu's snapshot service didn't give the root's packages",
+		},
+		"no source": {"E: setup hook failed\nE: mmdebstrap failed to run", "25", 1, "mmdebstrap didn't make the root"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newSlimHarness(t)
+			// GNU xargs runs echo from the PATH; BSD's has its own.
+			h.lend(t, "rm", "mkdir", "sed", "xargs", "echo", "tr", "tee", "awk", "cat")
+			h.fake(t, "date", "echo 1764288000")
+			h.fake(t, "dpkg", "echo arm64")
+			h.fake(t, "mmdebstrap", "cat <<'EOF' >&2\n"+c.mm+"\nEOF\nexit "+c.exit)
+			for p, body := range map[string]string{
+				"files/packages.txt":                                  "apt\n",
+				"vm/etc/apt/sources.list.d/ubuntu.sources":            "Types: deb\nURIs: " + strings.TrimSuffix(live, " ") + "\nSigned-By: /x\n",
+				"vm/etc/apt/sources.list.d/zz-devvm-snapshot.sources": "Types: deb\nURIs: " + url + "\nSuites: resolute\nSigned-By: /x\n",
+			} {
+				must(t, os.MkdirAll(filepath.Join(h.dir, filepath.Dir(p)), 0o750))
+				must(t, os.WriteFile(filepath.Join(h.dir, p), []byte(body), 0o600))
+			}
+			out, code := h.exit(t, slimBash(t), "build.sh", "root", "20261128T000000Z")
+			if code != c.code || !strings.Contains(out, c.says) {
+				t.Errorf("exit %d, want %d: %s", code, c.code, out)
+			}
+			if !hasCall(h.calls(t), "mmdebstrap --mode=root") {
+				t.Errorf("no mmdebstrap: %q", h.calls(t))
+			}
+		})
+	}
+}
+
 // build.sh lists leaves apt only the snapshot's lists, and its lock and
 // partial folder, which apt.sh end then gives back; a replay's lists are
 // left as they are. build.sh bundle takes the full set alone after its

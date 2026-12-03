@@ -220,13 +220,13 @@ root() {
   rm -rf "$ROOT" "$S/mm"
   mkdir -p "$S/mm"
   # This VM's sources as they are now, each checked with devvm's copy of the archive key.
-  for f in /etc/apt/sources.list.d/*; do
+  for f in "$V"/etc/apt/sources.list.d/*; do
     [[ -f $f ]] || continue
     sed "s|^Signed-By: .*|Signed-By: $F/ubuntu-archive.gpg|" "$f" > "$S/mm/${f##*/}"
     srcs+=("$S/mm/${f##*/}")
   done
   [[ ${#srcs[@]} -gt 0 ]] || die "apt has no sources"
-  for f in /etc/apt/apt.conf.d/50devvm-*; do
+  for f in "$V"/etc/apt/apt.conf.d/50devvm-*; do
     [[ -f $f ]] && opts+=("--aptopt=$f")
   done
   if replaying; then
@@ -242,7 +242,9 @@ root() {
   # The man pages' folders stay, empty: the exclusions, which stay in the root's dpkg settings,
   # leave them out, and update-alternatives fails a package whose alternative names a man page
   # there, such as OpenJDK's java.1.gz.
-  mmdebstrap --mode=root --variant=minbase --architectures="$(dpkg --print-architecture)" \
+  # mmdebstrap exits 25 whatever failed, so apt's lines it passes on say whether a fetch did
+  # (unfetched).
+  if ! mmdebstrap --mode=root --variant=minbase --architectures="$(dpkg --print-architecture)" \
     --keyring="$F/ubuntu-archive.gpg" ${opts[@]+"${opts[@]}"} --skip=essential/unlink \
     --dpkgopt='path-exclude=/usr/share/doc/*' --dpkgopt='path-include=/usr/share/doc/*/copyright' \
     --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/info/*' \
@@ -253,7 +255,9 @@ root() {
     --customize-hook='rm -f "$1/etc/apt/preferences.d/devvm-snapshot"' \
     --customize-hook='for s in 1 2 3 4 5 6 7 8; do mkdir -p "$1/usr/share/man/man$s"; done' \
     --customize-hook='for d in "$1"/var/cache/apt/archives/*.deb; do [ ! -e "$d" ] || cp "$d" /var/cache/apt/archives/; done' \
-    resolute "$ROOT" "${srcs[@]}"
+    resolute "$ROOT" "${srcs[@]}" 2>&1 | tee "$S/mm/mmdebstrap.log" >&2; then
+    unfetched "$S/mm/mmdebstrap.log" "the root's packages" "mmdebstrap didn't make the root (above)"
+  fi
 }
 
 # bind FROM TO: FROM bound at TO in the root.
@@ -281,30 +285,54 @@ enter() {
   chmod 755 "$ROOT/usr/sbin/policy-rc.d"
 }
 
+# snapaddr: the snapshot's address as sources wrote it, without its scheme, so a redirect to https
+# still counts as the snapshot; nothing when there's no snapshot's source (a replay).
+snapaddr() {
+  local u
+  u=$(sed -n 's/^URIs: *//p' "$V/etc/apt/sources.list.d/$snapsrc" 2>/dev/null || true)
+  u=${u%/}
+  printf '%s' "${u#*://}"
+}
+
+# unfetched LOG WHAT FAILED: apt, or mmdebstrap's apt, failed with its output in LOG. An Err: line
+# naming another server than the snapshot whose reason, on the line after it, isn't an HTTP status
+# says apt couldn't reach Ubuntu's archive or the mirror (75, as apt.sh's), whatever the snapshot
+# did, as a machine that's offline fails both. Otherwise an Err: line naming the snapshot says the
+# snapshot service failed to give WHAT (76, as sources), and one naming another server, which
+# answered with an HTTP status, says Ubuntu's archive or the mirror did (75). A failure that reached
+# no source, such as a package no list has, or the mirror method's own failure on this machine (an
+# Err: line naming apt.sh's mirror+file: list), fails as the script, saying FAILED.
+unfetched() {
+  local snap
+  snap=$(snapaddr)
+  if awk -v u="$snap" 'e { if ($0 !~ /^ +[0-9][0-9][0-9] /) f = 1; e = 0 }
+    { s = $2; sub(/^[a-z]+:\/\//, "", s) }
+    $1 ~ /^Err:/ && s != u && $2 ~ /^(https?|mirror\+https?):/ { e = 1 } END { exit !f }' "$1"; then
+    echo "devvm: Ubuntu's archive didn't give $2 (above)" >&2
+    exit 75
+  fi
+  if [[ -n $snap ]] && awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) }
+    $1 ~ /^Err:/ && s == u { f = 1 } END { exit !f }' "$1"; then
+    echo "devvm: Ubuntu's snapshot service didn't give $2 (above)" >&2
+    exit 76
+  fi
+  if awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) }
+    $1 ~ /^Err:/ && s != u && $2 ~ /^(https?|mirror\+https?):/ { f = 1 } END { exit !f }' "$1"; then
+    echo "devvm: Ubuntu's archive didn't give $2 (above)" >&2
+    exit 75
+  fi
+  die "$3"
+}
+
 # download W PKG...: apt's download of each package into W/debs, from Ubuntu's archive (or the mirror
 # before it) where it has the file, else from the snapshot service, naming each package the snapshot
-# gave. When apt gets one from neither, the source it tried last says which failed: the snapshot
-# service (76, as sources), or Ubuntu's archive or the mirror (75, as apt.sh's); a failure that
-# reached no source, such as a package no list has, or the mirror method's own failure on this
-# machine (an Err: line naming apt.sh's mirror+file: list), fails as the script. The snapshot is
-# matched by its address without the scheme, so a redirect to https still counts as the snapshot.
+# gave. When apt gets one from neither, the source it tried last says which failed (unfetched).
 download() {
   local w=$1 snap
   shift
-  snap=$(sed -n 's/^URIs: *//p' "$V/etc/apt/sources.list.d/$snapsrc" 2>/dev/null || true)
-  snap=${snap%/} snap=${snap#*://}
+  snap=$(snapaddr)
   if ! (cd "$w/debs" && apt-get download "$@") 2>&1 | tee "$w/download.log"; then
-    if [[ -n $snap ]] && awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) }
-      $1 ~ /^Err:/ && s == u { f = 1 } END { exit !f }' "$w/download.log"; then
-      echo "devvm: Ubuntu's snapshot service didn't give the kernel's packages (above)" >&2
-      exit 76
-    fi
-    if awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) }
-      $1 ~ /^Err:/ && s != u && $2 ~ /^(https?|mirror\+https?):/ { f = 1 } END { exit !f }' "$w/download.log"; then
-      echo "devvm: Ubuntu's archive didn't give the kernel's packages (above)" >&2
-      exit 75
-    fi
-    die "apt didn't download the kernel's packages (above)"
+    unfetched "$w/download.log" "the kernel's packages" "apt didn't download the kernel's packages (above)"
   fi
   [[ -z $snap ]] || awk -v u="$snap" '{ s = $2; sub(/^[a-z]+:\/\//, "", s) } $1 ~ /^Get:/ && s == u && NF >= 7 {
     print "devvm: " $5 " " $7 " came from Ubuntu'"'"'s snapshot service, as Ubuntu'"'"'s archive didn'"'"'t give it" }' "$w/download.log" >&2
