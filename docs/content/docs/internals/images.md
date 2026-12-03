@@ -447,6 +447,8 @@ gc holds the share's lock throughout, so no tool build or `devvm tools update` c
 
 gc also trims the [shared Nix cache](network.md#the-shared-nix-cache) to its cap, deleting its least recently used files under the lock that the VMs' proxies take, and with `--nix-cache`, it deletes all of the cache's files. `devvm images` ends with what the cache takes of its cap when it holds anything.
 
+gc also deletes what downloads of the [published base](#downloading-the-published-base) left in `images/.downloads`: a file, or a part with `.part` after its SHA-256, that hasn't changed for 7 days, which no run resumed, and a record's folder, `.record-<sha256>-<random>`, which only a killed run leaves, at any age (`gc_downloads`). It passes over one whose file's lock, `images/locks/download-<sha256>`, a devvm holds, as that devvm is downloading or reading it, and takes that lock itself while it deletes one, so a devvm that starts the download meanwhile waits. Holding it, gc checks the file again and leaves one that changed since it listed it, as one a devvm resumed while gc asked. It leaves any other name alone. `devvm space` counts the folder as `downloads`, and what gc would free of it.
+
 ### gc on the slim layout
 
 On a machine with no slim image, no slim VM and no kernel bundle, such as one with only a devvm older than 0.2.1's VMs and images, gc does as above and asks the backend nothing more. A slim VM boots its base's root, in that image's folder, and its kernel bundle's files at every start, so gc keeps what a VM may boot, as [the design](../contributing/design.md#gc) says:

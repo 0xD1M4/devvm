@@ -342,6 +342,21 @@ func (e spaceEnv) kernelsRow() (spaceRow, error) {
 	}, err
 }
 
+// downloadsRow is what downloads of devvm's published base keep while
+// they download, and what a stalled one kept for the next run: what devvm
+// gc frees of them is what it deletes (build.Images' StaleDownloads).
+func (e spaceEnv) downloadsRow() (spaceRow, error) {
+	d := e.b.Dirs
+	n, err := entriesIn(d.Downloads(), func(fs.DirEntry) bool { return true })
+	if err != nil {
+		return spaceRow{}, err
+	}
+	stale, err := build.Images{Env: e.b}.StaleDownloads(e.now)
+	return spaceRow{
+		What: "downloads", Count: n.count, Size: du(d.Downloads()), Sized: true, Kept: keptRemade, GC: stale.Size, Rest: "-",
+	}, err
+}
+
 // slimFiles is the disk the slim bases' roots and templates in their
 // images' folders take, which their images' rows count.
 func (e spaceEnv) slimFiles() int64 {
@@ -461,6 +476,10 @@ func (e spaceEnv) dataRows(ctx context.Context) ([]spaceRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	downloads, err := e.downloadsRow()
+	if err != nil {
+		return nil, err
+	}
 	// Ubuntu's cloud images, as a backend downloaded them for base: with
 	// what a stopped download left.
 	cloud, err := filesIn(d.UbuntuImages(), func(string) bool { return true })
@@ -472,7 +491,7 @@ func (e spaceEnv) dataRows(ctx context.Context) ([]spaceRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	other := otherState(d) - left.Size - vmLogs.size - cloud.size - kernels.Size - e.slimFiles()
+	other := otherState(d) - left.Size - vmLogs.size - cloud.size - kernels.Size - downloads.Size - e.slimFiles()
 	// The backends' disks no VM names, in their own folders, not devvm's.
 	n, size := vm.UnnamedSize(*e.unnamed)
 	left.Count, left.Size = left.Count+n, left.Size+size
@@ -492,6 +511,7 @@ func (e spaceEnv) dataRows(ctx context.Context) ([]spaceRow, error) {
 		spaceRow{What: "mise", Count: mise.count, Size: mise.size, Sized: true, Kept: keptRemade, GC: dirsSize(oldMise), Rest: "-"},
 		spaceRow{What: "packages", Count: debs.count, Size: debs.size, Sized: true, Kept: keptRemade, GC: stalePackages.Size, Rest: "rebuild base"},
 		kernels,
+		downloads,
 		// Not remade: a release Ubuntu removed can't be downloaded again.
 		spaceRow{What: "cloud images", Count: cloud.count, Size: cloud.size, Sized: true, Kept: keptState, Rest: "gc --caches"},
 		nix,

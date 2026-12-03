@@ -1583,6 +1583,11 @@ func DeletedCache(backend string, count int) M {
 	return M{id: "deleted_cache", plural: true, count: count, vals: []val{{"backend", backend}, {"count", strconv.Itoa(count)}}}
 }
 
+// DeletedDownloads is [deleted_downloads]: "deleted {{.count}} files that downloads of devvm's published base left"
+func DeletedDownloads(count int) M {
+	return M{id: "deleted_downloads", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
+}
+
 // DeletedFullSets is [deleted_full_sets]: "deleted the full sets of modules of {{.count}} kernels"
 func DeletedFullSets(count int) M {
 	return M{id: "deleted_full_sets", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
@@ -2076,6 +2081,11 @@ func GCDeadLink(name string, port string, target string, vm vmname.VM) M {
 // GCDeadLinks is [gc_dead_links]: "{{.count}} links to VMs that are gone:"
 func GCDeadLinks(count int) M {
 	return M{id: "gc_dead_links", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}}}
+}
+
+// GCDownloads is [gc_downloads]: "{{.count}} files that downloads of devvm's published base left are a week old or no longer of use ({{.size}})."
+func GCDownloads(count int, size string) M {
+	return M{id: "gc_downloads", plural: true, count: count, vals: []val{{"count", strconv.Itoa(count)}, {"size", size}}}
 }
 
 // GCFailed is [gc_failed]: "Cleaning up failed: {{.reason}}."
@@ -6610,6 +6620,7 @@ var specs = map[string]spec{
 	"delete_parent_vm":                {fields: []string{"dir", "vm"}},
 	"deleted":                         {fields: []string{"vm"}},
 	"deleted_cache":                   {plural: true, fields: []string{"backend", "count"}},
+	"deleted_downloads":               {plural: true, fields: []string{"count"}},
 	"deleted_full_sets":               {plural: true, fields: []string{"count"}},
 	"deleted_history":                 {plural: true, fields: []string{"count"}},
 	"deleted_image":                   {fields: []string{"image", "key"}},
@@ -6709,6 +6720,7 @@ var specs = map[string]spec{
 	"gc_confirm":                      {},
 	"gc_dead_link":                    {fields: []string{"name", "port", "target", "vm"}},
 	"gc_dead_links":                   {plural: true, fields: []string{"count"}},
+	"gc_downloads":                    {plural: true, fields: []string{"count", "size"}},
 	"gc_failed":                       {fields: []string{"reason"}},
 	"gc_full_sets":                    {plural: true, fields: []string{"count", "size", "versions"}},
 	"gc_history":                      {plural: true, fields: []string{"count", "size"}},

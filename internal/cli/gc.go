@@ -291,6 +291,9 @@ func showGC(u *ui.UI, p vm.GCPlan) {
 	if n := len(p.Packages.Files); n > 0 || len(p.Packages.Sets) > 0 {
 		u.Say(msg.GCPackages(n, humanSize(p.Packages.Size)))
 	}
+	if n := len(p.Downloads.Paths); n > 0 {
+		u.Say(msg.GCDownloads(n, humanSize(p.Downloads.Size)))
+	}
 	showNixCache(u, p.Nix)
 	if len(p.Exports) > 0 {
 		u.Say(msg.GCHistory(len(p.Exports), humanSize(vm.ExportsSize(p.Exports))))
@@ -344,6 +347,9 @@ func showGCDone(u *ui.UI, d vm.GCDone) {
 	}
 	if d.PackagesDeleted {
 		u.Info(msg.DeletedPackages(d.Packages))
+	}
+	if d.Downloads > 0 {
+		u.Info(msg.DeletedDownloads(d.Downloads))
 	}
 	for _, c := range []struct {
 		n    int

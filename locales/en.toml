@@ -1356,6 +1356,14 @@ other = "{{.count}} older versions of the mise devvm runs on this machine are le
 one = "{{.count}} package file that no base needs is left in devvm's package cache ({{.size}})."
 other = "{{.count}} package files that no base needs are left in devvm's package cache ({{.size}})."
 
+[gc_downloads]
+one = "{{.count}} file that a download of devvm's published base left is a week old or no longer of use ({{.size}})."
+other = "{{.count}} files that downloads of devvm's published base left are a week old or no longer of use ({{.size}})."
+
+[deleted_downloads]
+one = "deleted {{.count}} file that a download of devvm's published base left"
+other = "deleted {{.count}} files that downloads of devvm's published base left"
+
 [deleted_packages]
 one = "deleted {{.count}} package file from devvm's package cache"
 other = "deleted {{.count}} package files from devvm's package cache"

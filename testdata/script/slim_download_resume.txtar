@@ -33,5 +33,18 @@ exec cat one.out two.out
 stdout -count=1 '^==> base_downloaded '
 ! stdout 'building_image|base_download_'
 
+# What downloads left: devvm space counts it, and devvm gc deletes a part
+# no run went on from for a week and a record's folder a killed run
+# left, and keeps a fresh part, which the next run resumes.
+exec sh -c 'cd "$1"/.downloads && printf x > "$(printf %064d 1).part" && touch -t 202001010000 "$(printf %064d 1).part" && printf y > "$(printf %064d 2).part" && mkdir ".record-$(printf %064d 3)-1"' sh $IMAGES
+exec devvm space
+stdout '^downloads +3 +\S+ +remade +\S+ +- +-$'
+exec devvm gc --force
+stdout '^gc_downloads count=2 size=\S+$'
+stdout '^==> deleted_downloads count=2$'
+exec sh -c 'ls -A "$1"/.downloads' sh $IMAGES
+stdout -count=1 '^\S+$'
+stdout '^0{63}2\.part$'
+
 -- features.json --
 {"features": ["cli-tools", "fzf", "omb"]}

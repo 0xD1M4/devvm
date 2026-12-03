@@ -47,7 +47,7 @@ exec sh -c 'printf part > "$DATA/images/.downloads/$(printf %064d 1).part"'
 stub_reset
 exec devvm gc --orphans --force
 ! stderr 'unreadable|corrupt|failed'
-! stdout 'gc_kernels|gc_full_sets|gc_unnamed_disks'
+! stdout 'gc_kernels|gc_full_sets|gc_unnamed_disks|gc_downloads'
 exec devvm space --json
 ! stderr 'unreadable|corrupt'
 exec sh -c 'ls "$DATA"/images/*/root.erofs "$DATA"/images/kernels/*/kernel "$DATA/images/kernel.json" "$DATA/images/snapshot.json" "$DATA/images/published.json" | wc -l'
