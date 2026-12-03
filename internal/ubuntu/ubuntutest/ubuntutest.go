@@ -103,16 +103,12 @@ func (k Key) InRelease(suite string, date time.Time, lists map[string][]byte) []
 	return k.Clearsign(b.String(), date)
 }
 
-// mpi is b as an OpenPGP MPI.
+// mpi is b as an OpenPGP MPI: its bit count, then its bytes without
+// leading zeros, which big.Int drops, as a random key's numbers only
+// sometimes have them.
 func mpi(b []byte) []byte {
-	for len(b) > 0 && b[0] == 0 {
-		b = b[1:]
-	}
-	bits := 0
-	if len(b) > 0 {
-		bits = (len(b)-1)*8 + big.NewInt(int64(b[0])).BitLen()
-	}
-	return append(be16(bits), b...)
+	n := new(big.Int).SetBytes(b)
+	return append(be16(n.BitLen()), n.Bytes()...)
 }
 
 // packet is a new-format packet with a 5-byte length.
