@@ -7,9 +7,12 @@
 # source of its own for that one package, as the live archive's lists drop an older kernel's
 # packages once a newer one supersedes it, and through the proxy in cidata, as /etc/environment
 # isn't written yet and apt's own config names the last start's. The source is a mirror list: apt
-# takes every list from the snapshot, so it checks every file against the snapshot's SHA-256s, and
-# each file from the VM's own archive first, as the snapshot service can be far slower, then from
-# the snapshot service, which keeps every version, naming each file that came from it.
+# takes every list from the snapshot, so it checks every file against the snapshot's SHA-256s,
+# reading the lists from the modules image's copy (devvm/archive) first, which the bundle's build
+# put there, so the snapshot service, which has stalled for minutes, is needed for no list the image
+# has; and it takes each file from the VM's own archive first, as the snapshot service can be far
+# slower, then from the snapshot service, which keeps every version, naming each file that came
+# from it.
 # It checks the headers' build link rather than the package, as headers that apt upgrade
 # installed ahead of a kernel leave their link on the root overlay, hidden under the modules
 # overlay. Then it builds the modules with dkms autoinstall.
@@ -88,6 +91,13 @@ mirrors() {
     flush
   fi
   eval "$nocase"
+  # The snapshot's InRelease files and main lists, which the bundle's build put in the modules
+  # image, for its lists alone (type:index), as files of the VM's: apt checks them against Ubuntu's
+  # archive key as it checks any it fetches, and reads one the image lacks from the service.
+  if [[ -d $mods/devvm/archive/dists ]]; then
+    n=$((n + 1))
+    printf 'file:%s/\tpriority:%d\ttype:index\n' "$mods/devvm/archive" "$n"
+  fi
   printf 'http://snapshot.ubuntu.com/ubuntu/%s/\tpriority:%d\n' "$1" "$((n + 1))"
 }
 
@@ -151,9 +161,12 @@ build() {
     mkdir -p "$lists/partial"
     mirrors "$snap" > "$src/mirrors"
     chmod 644 "$src/mirrors"
+    # A folder of files has no by-hash folders, so apt asks for each list by its own name.
     for s in "$codename" "$codename-updates" "$codename-security"; do
-      printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s %s main\n' "$src/mirrors" "$s"
+      printf 'deb [by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s %s main\n' "$src/mirrors" "$s"
     done > "$src/sources.list"
+    # apt reads the package lists alone, which the modules image carries: no translations, AppStream
+    # or command-not-found indexes, which only the snapshot service would give.
     # A server that sends nothing for 10 s is tried again, at most three times, so an archive that
     # stalls costs under a minute before the snapshot service's turn, of the 230 s.
     # apt's proxies are cidata's, or DIRECT with none: devvm writes the proxy into apt's config
@@ -165,6 +178,8 @@ build() {
     apt=(-q -o "Dir::Etc::SourceList=$src/sources.list" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$lists"
       -o "Acquire::http::Proxy=${http_proxy:-${HTTP_PROXY:-DIRECT}}"
       -o "Acquire::https::Proxy=${https_proxy:-${HTTPS_PROXY:-DIRECT}}"
+      -o Acquire::Languages=none -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+      -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
       -o APT::Get::List-Cleanup=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10
       -o DPkg::Lock::Timeout=60)
     apt-get "${apt[@]}" update || fail "can't install $headers: apt can't read the snapshot of $snap"

@@ -360,7 +360,7 @@ bundle() {
     "linux-headers-$abi-generic" "linux-headers-$abi" busybox-static
   # Recorded with the rest by apt.sh end.
   cp "$w"/debs/*.deb /var/cache/apt/archives/
-  bash "$F/bundle.sh" "$w/debs" "$OUT" "$at" ${set:+"$set"}
+  bash "$F/bundle.sh" "$w/debs" "$SNAP" "$OUT" "$at" ${set:+"$set"}
   rm -rf "$w"
 }
 

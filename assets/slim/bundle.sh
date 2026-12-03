@@ -1,12 +1,15 @@
 #!/bin/bash
-# bundle.sh DEBS OUT TIME [full]: a slim base's kernel bundle, from the .deb files in DEBS that apt checked
-# against the snapshot of TIME's signed lists (linux-image-generic, which names the kernel, and
-# linux-image-unsigned, linux-modules, both linux-headers and busybox-static, one each), into OUT:
+# bundle.sh DEBS ARCHIVE OUT TIME [full]: a slim base's kernel bundle, from the .deb files in DEBS that apt
+# checked against the snapshot of TIME's signed lists (linux-image-generic, which names the kernel, and
+# linux-image-unsigned, linux-modules, both linux-headers and busybox-static, one each), into OUT;
+# ARCHIVE is the snapshot's InRelease files and lists that devvm gave the build, as the snapshot serves
+# them (dists/<suite>/InRelease, dists/<suite>/main/binary-<arch>/Packages):
 #   kernel         arm64: the uncompressed Image cut out of the package's EFI zboot vmlinuz; amd64: its bzImage
 #   initrd         mkinitrd.sh's, of initrd-init, busybox and the modules EROFS and overlayfs need
 #   modules.erofs  the subset's modules (subset.txt), decompressed and depmod'ed, as an lz4hc EROFS
-#                  image labelled devvm-mods, with devvm/release, devvm/package-version, devvm/key
-#                  and devvm/snapshot
+#                  image labelled devvm-mods, with devvm/release, devvm/package-version, devvm/key,
+#                  devvm/snapshot and devvm/archive, ARCHIVE's InRelease files and main lists for this
+#                  architecture, from which devvm-kmod installs the kernel's headers
 #   modules-full.erofs  with full only: every module, as the subset's image is made
 #   config         the kernel's config
 #   modules.map    "CONFIG_X module SET" for each option the headers' Kbuild files build a module of,
@@ -55,8 +58,8 @@ if [[ ${1:-} == --manifest && $# == 5 ]]; then
   manifest "$2" "$3" "$4" "$5"
   exit 0
 fi
-[[ $# == 3 || $# == 4 && $4 == full ]] || { echo "usage: bundle.sh DEBS OUT TIME [full]" >&2; exit 2; }
-debs=$1 out=$2 at=$3 set=${4:-}
+[[ $# == 4 || $# == 5 && $5 == full ]] || { echo "usage: bundle.sh DEBS ARCHIVE OUT TIME [full]" >&2; exit 2; }
+debs=$1 lists=$2 out=$3 at=$4 set=${5:-}
 
 image=$(one 'linux-image-unsigned-*.deb')
 busybox_deb=$(one 'busybox-static_*.deb')
@@ -84,6 +87,21 @@ mods=$w/x/usr/lib/modules/$rel
 [[ -d $mods ]] || die "linux-modules-$rel has no modules folder"
 mkdir -p "$out"
 rm -f "$out/kernel" "$out/initrd" "$out/modules.erofs" "$out/modules-full.erofs" "$out/config" "$out/modules.map" "$out/bundle.txt"
+
+# archive DIR: the snapshot's InRelease files and its main lists for this architecture, from ARCHIVE,
+# into DIR/devvm/archive as the snapshot serves them: devvm-kmod's apt reads the kernel's headers'
+# lists from there, checking them against Ubuntu's archive key itself, so it needs the snapshot
+# service for none of them. A suite with no InRelease fails the bundle, as devvm sends all three.
+archive() {
+  local s
+  for s in resolute resolute-updates resolute-security; do
+    [[ -f $lists/dists/$s/InRelease ]] || die "the build has no InRelease of the snapshot's $s"
+    mkdir -p "$1/devvm/archive/dists/$s/main/binary-$arch"
+    cp "$lists/dists/$s/InRelease" "$1/devvm/archive/dists/$s/InRelease"
+    [[ ! -f $lists/dists/$s/main/binary-$arch/Packages ]] ||
+      cp "$lists/dists/$s/main/binary-$arch/Packages" "$1/devvm/archive/dists/$s/main/binary-$arch/Packages"
+  done
+}
 
 # uuid SEED: a UUID made from SEED, the same for the same SEED.
 uuid() {
@@ -162,8 +180,9 @@ mkdir -p "$sub/devvm"
 echo "$ver" > "$sub/devvm/package-version"
 echo "$rel" > "$sub/devvm/release"
 echo "$key-subset" > "$sub/devvm/key"
-# devvm-kmod installs the kernel's headers from the snapshot it came from.
+# devvm-kmod installs the kernel's headers from the snapshot it came from, by its lists.
 echo "$at" > "$sub/devvm/snapshot"
+archive "$sub"
 mkfs.erofs --quiet -T"$SOURCE_DATE_EPOCH" -U"$(uuid "devvm-mods $key subset")" -L devvm-mods --all-root -x -1 \
   -zlz4hc,12 -C65536 "$out/modules.erofs" "$sub"
 echo "devvm: the subset has $(wc -l < "$w/sel") of $(find "$full" -name '*.ko' | wc -l) modules" >&2
@@ -192,6 +211,7 @@ if [[ $set == full ]]; then
   echo "$rel" > "$full/devvm/release"
   echo "$key-full" > "$full/devvm/key"
   echo "$at" > "$full/devvm/snapshot"
+  archive "$full"
   mkfs.erofs --quiet -T"$SOURCE_DATE_EPOCH" -U"$(uuid "devvm-mods $key full")" -L devvm-mods --all-root -x -1 \
     -zlz4hc,12 -C65536 "$out/modules-full.erofs" "$full"
 fi

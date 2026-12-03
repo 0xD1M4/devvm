@@ -45,6 +45,12 @@ case " $* " in *" install "*) /bin/mkdir -p "$R/usr/src/linux-headers-`+rel+`" &
 	h.put(t, mods+"/.devvm-kmod-new", "")
 	h.put(t, mods+"/devvm/snapshot", "20261128T000000Z\n")
 	h.put(t, mods+"/devvm/key", modsKey+"-full\n")
+	// The snapshot's InRelease files and main lists, which the bundle's
+	// modules image carries.
+	for _, s := range []string{"resolute", "resolute-updates", "resolute-security"} {
+		h.put(t, mods+"/devvm/archive/dists/"+s+"/InRelease", s+"\n")
+		h.put(t, mods+"/devvm/archive/dists/"+s+"/main/binary-arm64/Packages", s+"\n")
+	}
 	must(t, os.Symlink(filepath.Join(h.root, "usr/src/linux-headers-"+rel), filepath.Join(h.root, mods, "build")))
 	h.put(t, "etc/os-release", "NAME=\"Ubuntu\"\nVERSION_CODENAME=resolute\nID=ubuntu\n")
 	h.put(t, "etc/apt/sources.list.d/ubuntu.sources", kmodUbuntuSources)
@@ -76,29 +82,36 @@ Suites: resolute
 Enabled: no`
 
 // kmodSources is the sources.list devvm-kmod gives apt: the snapshot's
-// suites, each through the mirror list beside it.
-var kmodSources = regexp.MustCompile(`^deb \[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute main
-deb \[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-updates main
-deb \[signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-security main
+// suites, each through the mirror list beside it, by their files' own
+// names, which a folder of files serves (by-hash=no).
+var kmodSources = regexp.MustCompile(`^deb \[by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute main
+deb \[by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-updates main
+deb \[by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-security main
 $`)
 
 // devvm-kmod installs the kernel's headers by the snapshot of the bundle's
 // time, through a source of its own and the proxy in cidata: the
-// snapshot's lists alone, so apt checks every file against them, and the
-// files from the VM's own archive first, the snapshot service last. It
-// reinstalls them when dpkg has them but their build link is hidden,
-// skips them when the link is there, and builds the VM's DKMS modules,
-// then clears the new folder's mark; with no mark, or no DKMS modules,
-// it does nothing more.
+// snapshot's lists alone, so apt checks every file against them, read
+// from the modules image's copy of them first and from the snapshot
+// service only for one the image lacks, and the files from the VM's own
+// archive first, the snapshot service last. It reinstalls them when dpkg
+// has them but their build link is hidden, skips them when the link is
+// there, and builds the VM's DKMS modules, then clears the new folder's
+// mark; with no mark, or no DKMS modules, it does nothing more. A modules
+// image without the snapshot's lists has apt read them all from the
+// snapshot service.
 func TestDevvmKmod(t *testing.T) {
-	mirrors := "http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\ttype:deb\nhttp://snapshot.ubuntu.com/ubuntu/20261128T000000Z/\tpriority:2\n"
 	mods := "usr/lib/modules/" + modsRelease
 	for name, tc := range map[string]struct {
 		change  func(h *slimHarness)
 		install string // the apt-get install's flags, or "" for none
 		builds  bool
 	}{
-		"headers to install":    {func(*slimHarness) {}, "install -y --no-install-recommends linux-headers-" + modsRelease, true},
+		"headers to install": {func(*slimHarness) {}, "install -y --no-install-recommends linux-headers-" + modsRelease, true},
+		"no lists in the modules image": {
+			func(h *slimHarness) { must(t, os.RemoveAll(filepath.Join(h.root, mods, "devvm/archive"))) },
+			"install -y --no-install-recommends linux-headers-" + modsRelease, true,
+		},
 		"headers hidden":        {func(h *slimHarness) { h.put(t, "../headers.installed", "") }, "install -y --no-install-recommends --reinstall linux-headers-" + modsRelease, true},
 		"headers there":         {func(h *slimHarness) { h.put(t, "usr/src/linux-headers-"+modsRelease+"/Makefile", "") }, "", true},
 		"no DKMS modules":       {func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.dir, "dkms.status"))) }, "", false},
@@ -121,6 +134,22 @@ func TestDevvmKmod(t *testing.T) {
 			env, _ := os.ReadFile(filepath.Join(h.dir, "apt.env"))
 			if !kmodSources.Match(b) || string(env) != "http_proxy=http://devvm:pw@192.168.5.2:3128\n" { //nolint:gosec // G101: a stand-in password
 				t.Errorf("%s: apt's sources:\n%s\nits proxy: %s", name, b, env)
+			}
+			// apt reads the package lists alone: no translations, AppStream
+			// or command-not-found indexes, which the image doesn't carry
+			// and only the snapshot service would give.
+			for _, c := range h.calls(t) {
+				if strings.HasPrefix(c, "apt-get ") && (!strings.Contains(c, " -o Acquire::Languages=none ") ||
+					!strings.Contains(c, " -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false ") ||
+					!strings.Contains(c, " -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false ")) {
+					t.Errorf("%s: apt reads more than the package lists: %s", name, c)
+				}
+			}
+			mirrors := "http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\ttype:deb\n" +
+				"file:" + filepath.Join(h.root, mods, "devvm/archive") + "/\tpriority:2\ttype:index\n" +
+				"http://snapshot.ubuntu.com/ubuntu/20261128T000000Z/\tpriority:3\n"
+			if name == "no lists in the modules image" {
+				mirrors = "http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\ttype:deb\nhttp://snapshot.ubuntu.com/ubuntu/20261128T000000Z/\tpriority:2\n"
 			}
 			if m := h.read(t, "../src/mirrors"); m != mirrors {
 				t.Errorf("%s: the mirror list:\n%q\nwant\n%q", name, m, mirrors)
@@ -174,6 +203,8 @@ func TestDevvmKmodMirrors(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := kmodHarness(t)
+			// The VM's archive alone: a modules image without the snapshot's lists.
+			must(t, os.RemoveAll(filepath.Join(h.root, "usr/lib/modules", modsRelease, "devvm/archive")))
 			must(t, os.Remove(filepath.Join(h.root, "etc/apt/sources.list.d/ubuntu.sources")))
 			if c.sources != "" {
 				h.put(t, "etc/apt/sources.list.d/ubuntu.sources", c.sources)
