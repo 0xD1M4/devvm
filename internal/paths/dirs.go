@@ -152,6 +152,20 @@ func (d Dirs) Published() string { return filepath.Join(d.Images(), "published.j
 // and raising it.
 func (d Dirs) PublishedLock() string { return filepath.Join(d.ImageLocks(), "published") }
 
+// Downloads holds a published base's files while they download and until
+// they're taken, each under its SHA-256 (Download), a part beside it with
+// .part, which the next run resumes.
+func (d Dirs) Downloads() string { return filepath.Join(d.Images(), ".downloads") }
+
+// Download is the published file with this SHA-256 (hex), in Downloads.
+func (d Dirs) Download(sha256 string) string { return filepath.Join(d.Downloads(), sha256) }
+
+// ImagePackages holds what a downloaded slim base with this key was built
+// from, in its image's folder: its record's InRelease files, the
+// snapshot's pin they make (snapshot.json) and its packages
+// (packages.json). A local build records its own in the package cache.
+func (d Dirs) ImagePackages(key string) string { return filepath.Join(d.Image(key), "packages") }
+
 // Kernels holds the slim base's kernel bundles, each in a folder named
 // by its own key (Kernel): the kernel, its initrd, its modules' image and
 // what the bundle was made of.

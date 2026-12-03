@@ -157,14 +157,30 @@ base is built in the slim layout, which [building the slim base](../internals/im
 - **Ubuntu's own kernel, booted directly,** with an init of devvm's in place of cloud-init, so a stopped VM starts in a few seconds. A daily check says when Ubuntu has a newer kernel, and `devvm update` moves the VMs to it ([kernel updates](#kernel-updates)).
 - **The everyday tools,** such as htop, tmux, lsof, strace, tcpdump, rsync and nano, and none of the server extras that Ubuntu's cloud image comes with, such as snapd and apt's background updates.
 
-The first time devvm builds base on this machine, it builds it in a VM of the newest release of Ubuntu's cloud image, which it downloads first, 943 MB, and it pins base's packages, about 300 of them, to Ubuntu's archive as it was an hour before, through Ubuntu's snapshot service. The packages download from Ubuntu's archive, or first from a [mirror you set](settings.md#an-ubuntu-mirror), so a first build takes a few minutes on a fast link. A package that the archive no longer lists, such as an older kernel's, comes from the snapshot service itself, which can be much slower.
+### Where base comes from
+
+The first time devvm needs base on this machine, it downloads devvm's published base when it can: base's root and its kernel, built from your devvm's own recipe by two builders of devvm's, GitHub's CI and a machine of the maintainer's, and signed by two of devvm's three base keys. That's about 385 MB, less than half of what a build downloads, and devvm checks every file before it uses any of it ([what a downloaded base trusts](../safety/_index.md#a-downloaded-base)). When devvm can't download it, it says why in one line and builds base on this machine instead:
+
+| devvm says | Why |
+| --- | --- |
+| `base-download` is false | your `config.toml` turns downloads off ([downloading base](settings.md#downloading-base)) |
+| the backend can't use it | the backend lacks the download, which Lima has |
+| no published base to download | none is published for your devvm's version, or for the features you chose, as the published base has every feature; a devvm built without devvm's base keys, such as one built from its source, downloads none |
+| older than this machine's | this machine's base is from a newer state of Ubuntu's archive than the published base, so devvm never goes back |
+| couldn't reach it | the network, a company proxy or a firewall refused GitHub |
+| refused it | a file or a signature failed devvm's checks, which names what failed |
+
+A download that starts and then stalls is the one case that doesn't build: devvm keeps what came and stops, and the next command that needs base goes on from where it stopped, because a network too slow for the download would be slower still for a build. `devvm rebuild base --local` builds base on this machine instead.
+
+To build base, devvm uses a VM of the newest release of Ubuntu's cloud image, which it downloads first, 943 MB, and it pins base's packages, about 300 of them, to Ubuntu's archive as it was an hour before, through Ubuntu's snapshot service. The packages download from Ubuntu's archive, or first from a [mirror you set](settings.md#an-ubuntu-mirror), so a build takes a few minutes on a fast link. A package that the archive no longer lists, such as an older kernel's, comes from the snapshot service itself, which can be much slower.
 
 ```sh
-devvm images rm base   # build the same base again later: its packages come from devvm's copies, with no network
-devvm rebuild base     # start again from the newest cloud image and packages
+devvm images rm base         # base again later: the newest published base, or, when devvm can't download it, the same base built from devvm's copies of its packages
+devvm rebuild base           # start again from the newest cloud image and packages
+devvm rebuild base --local   # build base on this machine, never downloading it
 ```
 
-devvm keeps a copy of each package it installed, so building the same base again installs exactly those packages from the copies ([rebuilding](#rebuilding)).
+devvm keeps a copy of each package a build installed, so building the same base again installs exactly those packages from the copies ([rebuilding](#rebuilding)).
 
 ### VMs on the legacy layout
 
@@ -318,8 +334,9 @@ A new VM gets the tools chosen for it when devvm makes it, and keeps those versi
 When you edit a layer's script, devvm builds that layer again the next time it's used, together with every layer built on it, and it reuses the layers below. A new choice of base's features rebuilds base and everything on it in the same way. To build an image again yourself:
 
 ```sh
-devvm rebuild base     # base again from the newest packages (on Lima, the newest cloud image too)
-devvm rebuild docker   # the docker layer again, on base as it is now
+devvm rebuild base           # base again from the newest packages (on Lima, the newest cloud image too)
+devvm rebuild base --local   # the same: a rebuild builds base on this machine, never downloading it
+devvm rebuild docker         # the docker layer again, on base as it is now
 ```
 
 `devvm rebuild IMAGE` builds an image again from its parent as the parent is now, where IMAGE is base or a stack of layers, such as `docker` or `foo+bar`. That's how you get the newest packages that a script installs without a pin. On Lima, `devvm rebuild base` also pins the newest cloud image and Ubuntu's archive as it was an hour before, so a slim base rebuilt within that hour builds nothing new, and says so ([rebuilding](../internals/images.md#rebuilding)). devvm also builds the images on it again, on the new image, the next time they're needed. When there are such images, devvm lists them first and, in a terminal, asks before it goes on. After the build, devvm deletes the old images that no VM uses.

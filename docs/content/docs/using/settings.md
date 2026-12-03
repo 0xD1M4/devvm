@@ -25,7 +25,7 @@ Upgrading devvm keeps this folder as it is. Back it up, such as in a dotfiles re
 
 ## config.toml
 
-`~/.config/devvm/config.toml` sets the defaults that new VMs get, the retention settings, the company proxy, an Ubuntu mirror, the kernel's modules, the release check, transparent mode, the API keys that VMs get as they are and the folders that `devvm agent import` follows links into, in a file you write by hand. devvm reads it and never writes it. Every key is optional, and devvm has no `config.toml` until you write one. This example sets every key:
+`~/.config/devvm/config.toml` sets the defaults that new VMs get, the retention settings, the company proxy, whether base is downloaded, an Ubuntu mirror, the kernel's modules, the release check, transparent mode, the API keys that VMs get as they are and the folders that `devvm agent import` follows links into, in a file you write by hand. devvm reads it and never writes it. Every key is optional, and devvm has no `config.toml` until you write one. This example sets every key:
 
 ```toml
 # The network tier new VMs get: open, internet, allowlist or none.
@@ -42,6 +42,9 @@ agents = ["claude", "codex"]
 
 # The layers new VMs get, bottom first, or [] for none.
 layers = ["docker"]
+
+# Whether devvm downloads its published base, rather than building base on this machine.
+base-download = true
 
 # A mirror of Ubuntu's archive that base's first build tries first.
 ubuntu-mirror = "http://mirror.example.com/ubuntu-ports"
@@ -110,6 +113,14 @@ The `[pass-keys]` table names, for an agent, the providers whose API keys its VM
 - devvm refuses another agent, a name that isn't a provider's ID and a repeat (`config.toml` names the line).
 - A provider whose key the VM's proxy puts in ([API keys the proxy puts in](coding-agents.md#api-keys-the-proxy-puts-in)) never needs the table, because the proxy puts its key in without it. When the table lists one all the same, the VM gets that key's placeholder from its next launch on, not the key, and devvm notes at each launch that you can take the provider out. A VM that got such a key as it was before then may still hold copies of it, which keep working, so make a new key when you don't trust that VM ([API keys the proxy puts in](coding-agents.md#api-keys-the-proxy-puts-in)).
 
+### Downloading base
+
+```toml
+base-download = false   # in ~/.config/devvm/config.toml: build base on this machine, never downloading it
+```
+
+When devvm needs base, it downloads devvm's published base when it can, which two of devvm's builders built and two of its three base keys signed ([where base comes from](images.md#where-base-comes-from)). `base-download = false` turns that off, as for a company that allows only images built on its own machines: devvm then builds base on this machine, saying so each time it does. It must be `true` or `false`, and devvm refuses anything else (`config.toml` names the line). `devvm setup` doesn't ask, and no command saves it, so it's only ever in `config.toml`. `devvm rebuild base --local` builds base on this machine once, whatever it's set to.
+
 ### An Ubuntu mirror
 
 ```toml
@@ -119,7 +130,7 @@ ubuntu-mirror = "http://mirror.example.com/ubuntu-ports"   # in ~/.config/devvm/
 `ubuntu-mirror` is a mirror of Ubuntu's archive, such as one your company or university runs, which the first build of base gets its packages from before it tries Ubuntu's own. It must mirror the archive for this machine's architecture: `archive.ubuntu.com/ubuntu` on an Intel or AMD machine, or `ports.ubuntu.com/ubuntu-ports` on an Apple silicon Mac or another arm64 machine. Give it as an `http://` or `https://` address without a user, a query or spaces, and devvm refuses anything else (`config.toml` names the line). A package that the mirror doesn't have, or a mirror that doesn't answer, falls back to Ubuntu's archive for that file.
 
 - **What it can't do:** a mirror can't give base a package that Ubuntu didn't publish, because apt and devvm both check every list and package against Ubuntu's archive key. On the slim layout, the versions come from Ubuntu's snapshot of the archive, and the mirror only serves the same files, so a mirror that's behind can't hold base back ([the snapshot](../internals/images.md#the-snapshot)). A legacy base takes its lists from the mirror, and devvm refuses lists more than a day older than the Ubuntu cloud image base starts from, names the mirror and keeps none of the build's packages ([old package lists](troubleshooting.md#base-gets-old-package-lists)). A mirror that fell behind after that image's date can still give a legacy base packages older than Ubuntu's, so set only a mirror you trust to keep up ([base's packages](../internals/images.md#bases-packages)).
-- **What uses it:** the first build of each base, because a later build of the same base installs the packages devvm kept from that first build ([base](images.md#base)), and the daily check for a newer kernel ([kernel updates](images.md#kernel-updates)). VMs don't use it, and neither do layers or a `--from` base.
+- **What uses it:** the first build of each base, because a later build of the same base installs the packages devvm kept from that first build ([base](images.md#base)), and the daily check for a newer kernel ([kernel updates](images.md#kernel-updates)). VMs don't use it, and neither do layers, a `--from` base or a download of devvm's published base, which comes from GitHub.
 - **Where it's set:** no command saves it, so it's only ever in `config.toml`.
 
 ### Kernel modules

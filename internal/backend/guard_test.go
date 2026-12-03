@@ -202,6 +202,17 @@ func TestGuardRefuses(t *testing.T) {
 			s.Format = "ext4"
 			return b.BuildTools(ctx, s)
 		}, "format"},
+		{"a base downloaded", func(b backend.Backend) error {
+			return b.ImportBase(ctx, importSpec(), backend.SlimFiles{Key: baseKey, Root: "fedcba987654"})
+		}, "backend_lacks backend=fake feature=base-download what=base"},
+		{"a layer's files imported", func(b backend.Backend) error {
+			s := importSpec()
+			s.Parent = layerKey
+			return b.ImportBase(ctx, s, backend.SlimFiles{Key: baseKey, Root: "fedcba987654"})
+		}, "only a slim base's files"},
+		{"files of another key", func(b backend.Backend) error {
+			return b.ImportBase(ctx, importSpec(), backend.SlimFiles{Key: layerKey, Root: "fedcba987654"})
+		}, "only a slim base's files"},
 	} {
 		_, f, b := guardedFake(t, backend.Caps{
 			backend.FeatureClone: backend.Native, backend.FeatureCPUs: backend.Native,
@@ -217,6 +228,11 @@ func TestGuardRefuses(t *testing.T) {
 	}
 }
 
+// importSpec is a slim base's spec, as a download's ImportBase gets it.
+func importSpec() backend.ImageSpec {
+	return backend.ImageSpec{Image: "base", Key: baseKey, Root: "fedcba987654", Layout: state.SlimLayout, Net: backend.NetInternet}
+}
+
 // What the backend has, or an unreviewed emulation let through, reaches
 // it, without a second warning: the caller's own Require gave one.
 func TestGuardLetsThrough(t *testing.T) {
@@ -224,7 +240,7 @@ func TestGuardLetsThrough(t *testing.T) {
 	r, f, b := guardedFake(t, backend.Caps{
 		backend.FeatureClone: backend.Native, backend.FeatureProjectMount: backend.Native,
 		backend.FeatureEgressProxy: backend.Emulated(false), backend.FeatureBuildImage: backend.Native,
-		backend.FeatureBuildConfinement: backend.Native,
+		backend.FeatureBuildConfinement: backend.Native, backend.FeatureBaseDownload: backend.Native,
 	})
 	f.ImageKeys = []string{baseKey}
 	var warned msg.Recorder
@@ -241,7 +257,11 @@ func TestGuardLetsThrough(t *testing.T) {
 	if err := b.BuildTools(ctx, toolsSpec()); err != nil {
 		t.Errorf("BuildTools: %v", err)
 	}
-	if ms := f.Methods(); !slices.Equal(ms, []string{"CreateVM", "Start", "BuildImage", "BuildTools"}) {
+	f.ImageKeys = nil
+	if err := b.ImportBase(ctx, importSpec(), backend.SlimFiles{Key: baseKey, Root: "fedcba987654"}); err != nil {
+		t.Errorf("ImportBase: %v", err)
+	}
+	if ms := f.Methods(); !slices.Equal(ms, []string{"CreateVM", "Start", "BuildImage", "BuildTools", "ImportBase"}) {
 		t.Errorf("the backend was asked %q", ms)
 	}
 	if len(warned.Names()) != 0 {

@@ -73,10 +73,12 @@ type Env struct {
 	// your ubuntu-mirror or Ubuntu's own.
 	ArchiveURL string
 	// BaseURL is where devvm's published bases are, a repository's
-	// releases laid out as GitHub's (PublishedBases): a test build's
-	// DEVVM_BASE_URL, or "" for none, as no devvm reads a published base
-	// before it can download one.
+	// releases laid out as GitHub's (PublishedBases): PublishedURL, or a
+	// test build's DEVVM_BASE_URL.
 	BaseURL string
+	// Local is a rebuild's --local: base is built on this machine, never
+	// downloaded (downloads).
+	Local bool
 	// BaseKeys are the base keys' public halves, by role, two of which
 	// sign each published base's index: devvm's own (none until the real
 	// keys are made), or a test build's DEVVM_BASE_KEYS; none checks
@@ -115,6 +117,14 @@ type Env struct {
 	// templateSize is the size a slim base's template must be, in bytes:
 	// 0 for backend.SlimTemplateGiB's; tests give a smaller one.
 	templateSize int64
+	// publishedClient is the client the published base is read and
+	// downloaded with: nil for one that reaches it as this machine does
+	// (PublishedBases' client); tests give one on a network in memory.
+	// downloadStall is how long a download's try may read nothing, and
+	// downloadDelay the wait after its first failure: 0 for the
+	// constants'.
+	publishedClient              *fetch.Client
+	downloadStall, downloadDelay time.Duration
 
 	// looked is set once lookUp has run, which holds lookMu: builds on
 	// one Env may run at once.
@@ -193,10 +203,17 @@ func (b Builds) lookUp(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := b.pin(ctx, backend.PinFirst); err != nil {
+	// A base downloaded needs no build VM, so nothing of Ubuntu's cloud
+	// image is pinned for it.
+	made, err := (downloads{b}).try(ctx)
+	if err != nil {
 		return err
 	}
-	b.tryPublished(ctx)
+	if !made {
+		if err := b.pin(ctx, backend.PinFirst); err != nil {
+			return err
+		}
+	}
 	if err := (snapshotPins{b}).first(ctx, backend.PinFirst); err != nil {
 		return err
 	}
@@ -994,6 +1011,9 @@ func (b Builds) Rebuild(ctx context.Context, name image.Name) error {
 	slimBase := name == image.Base && b.ImageLayout() == state.SlimLayout
 	var newer state.SnapshotPin
 	if slimBase {
+		// It pins the snapshot of the hour before now, which no published
+		// base is as new as, so it builds, never looking for one.
+		b.Local = true
 		var same bool
 		if newer, same, err = (rebuilding{b}).slimBaseCurrent(ctx, old); err != nil || same {
 			return err

@@ -6,6 +6,7 @@ import (
 	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/backend/lima"
+	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/minisign/minisigntest"
 	"github.com/devvmhq/devvm/internal/platform"
@@ -88,9 +89,9 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	if have != 0 && have != len(minisign.Roles()) {
 		t.Errorf("%d of the release keys built in", have)
 	}
-	// No published base is read, and the base keys are keys/'s, but for
-	// a placeholder, which none trusts.
-	if env.BaseURL != "" {
+	// The published base is devvmhq/base's, and the base keys are keys/'s,
+	// but for a placeholder, which none trusts.
+	if env.BaseURL != build.PublishedURL || build.PublishedURL != "https://github.com/devvmhq/base" {
 		t.Errorf("the published base's URL %q", env.BaseURL)
 	}
 	for _, r := range minisign.Roles() {

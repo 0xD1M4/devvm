@@ -18,6 +18,7 @@ const (
 	FeatureBuildImage       Feature = "build-image"       // build images from the layer and feature scripts
 	FeatureBuildConfinement Feature = "build-confinement" // builds reach the internet but not host loopback (NetInternet), or nothing (NetNone)
 	FeatureFrom             Feature = "from"              // base from a container image (--from)
+	FeatureBaseDownload     Feature = "base-download"     // a slim base made from devvm's published base's files (ImportBase)
 	FeatureClone            Feature = "clone"             // a VM from an image
 	FeatureProjectMount     Feature = "project-mount"     // the project folder, read-write
 	FeatureReadOnlyPaths    Feature = "read-only-paths"   // paths in the project folder the guest can't change while it runs (Confinement.Pins)
@@ -40,7 +41,7 @@ const (
 
 // Features is every feature, in the backends page's order.
 var Features = []Feature{
-	FeatureBuildImage, FeatureBuildConfinement, FeatureFrom, FeatureClone,
+	FeatureBuildImage, FeatureBuildConfinement, FeatureFrom, FeatureBaseDownload, FeatureClone,
 	FeatureProjectMount, FeatureReadOnlyPaths, FeatureMountCache, FeatureAgentFolders, FeatureToolsShare,
 	FeatureEgressProxy, FeatureSSH, FeaturePorts, FeaturePortsAll,
 	FeatureAgentForwarding, FeatureAgentToggle,
@@ -115,7 +116,7 @@ func (f Feature) BuiltOn() (Feature, bool) {
 		return FeatureProjectMount, true
 	case FeatureMountCache: // the project folder mount's own option
 		return FeatureProjectMount, true
-	case FeatureBuildImage, FeatureBuildConfinement, FeatureFrom, FeatureClone,
+	case FeatureBuildImage, FeatureBuildConfinement, FeatureFrom, FeatureBaseDownload, FeatureClone,
 		FeatureProjectMount, FeatureAgentFolders, FeatureToolsShare,
 		FeatureEgressProxy, FeatureSSH, FeaturePorts, FeatureAgentForwarding,
 		FeatureCPUs, FeatureMemory, FeatureDisk, FeatureDockerLayer, FeatureNixLayer:

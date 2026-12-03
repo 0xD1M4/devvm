@@ -328,6 +328,13 @@ func TestEntry(t *testing.T) {
 			t.Errorf("Entry(%q, %q) = %+v", q[0], q[1], r)
 		}
 	}
+	// Its files by role, none for a role it lacks.
+	if f := FileOf(r.Files, RoleRecord); f.Role != RoleRecord || f.Name == "" {
+		t.Errorf("FileOf record: %+v", f)
+	}
+	if f := FileOf(r.Files, RoleKernel); f.Name != "" {
+		t.Errorf("FileOf kernel on a root: %+v", f)
+	}
 }
 
 // A base's release's tag is base-<serial>, written and read back, and

@@ -52,9 +52,20 @@ type Image struct {
 	MadeBy string       `json:"made_by"` // the version of the devvm that built it
 }
 
-// ImageSource is where a slim base came from: a build on this machine.
+// ImageSource is where a slim base came from: a build on this machine,
+// or a download of devvm's published base.
 type ImageSource struct {
-	Build *BuildSource `json:"build,omitempty"`
+	Build    *BuildSource    `json:"build,omitempty"`
+	Download *DownloadSource `json:"download,omitempty"`
+}
+
+// DownloadSource is a slim base downloaded from devvm's published bases:
+// the serial of the index it was taken from, that index's SHA-256, and
+// the release that held it.
+type DownloadSource struct {
+	Serial uint64 `json:"serial"`
+	Index  string `json:"index"`
+	Tag    string `json:"tag"`
 }
 
 // BuildSource is a slim base built on this machine: its build VM's

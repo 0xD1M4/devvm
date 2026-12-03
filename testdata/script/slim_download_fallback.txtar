@@ -1,0 +1,97 @@
+# When devvm can't download its published base, it says why in one line
+# and builds base on this machine: config.toml turns downloads off, a
+# devvm without base keys has nothing to check one with, the features
+# differ from the published base's, the server can't be reached, one key
+# alone signed it, or two keys signed a root with a disk header or
+# another key's UUID. rebuild base --local builds with no look at all.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=
+cp features.json $XDG_DATA_HOME/devvm/settings.json
+
+# Turned off: nothing is asked for.
+base_server
+cp off.toml $XDG_CONFIG_HOME/devvm/config.toml
+exec devvm build base
+stdout '^==> base_download_off$'
+stdout '^==> building_image image=base key='
+stdout '^==> image_ready image=base$'
+! exists $IMAGES/published.json
+rm $XDG_CONFIG_HOME/devvm/config.toml
+exec devvm images rm --force base
+
+# No base keys.
+env KEYS=$DEVVM_BASE_KEYS
+env DEVVM_BASE_KEYS=
+exec devvm build base
+stdout '^==> base_download_none why=this devvm has no base keys'
+stdout '^==> building_image image=base key='
+env DEVVM_BASE_KEYS=$KEYS
+exec devvm images rm --force base
+
+# Other features than the published base's.
+cp nofeatures.json $XDG_DATA_HOME/devvm/settings.json
+exec devvm build base
+stdout '^==> base_download_none why=base-\d{14} has no root [0-9a-f]{12} on \w+'
+stdout '^==> building_image image=base key='
+exec devvm images rm --force base
+cp features.json $XDG_DATA_HOME/devvm/settings.json
+
+# The server gone.
+env URL=$DEVVM_BASE_URL
+env DEVVM_BASE_URL=https://127.0.0.1:1
+exec devvm build base
+stdout '^==> base_download_unreachable why='
+stdout '^==> building_image image=base key='
+env DEVVM_BASE_URL=$URL
+exec devvm images rm --force base
+
+# One signature.
+rm $IMAGES/published.json
+base_server -sigs ci
+exec devvm build base
+stdout '^==> base_download_refused why=base-\d{14}''s base-index.json: 1 of the base''s 3 signatures check out, not 2'
+stdout '^==> building_image image=base key='
+exec devvm images rm --force base
+
+# A disk header in the root, which two keys signed.
+rm $IMAGES/published.json
+base_server -alter qcow2
+exec devvm build base
+stdout '^==> base_download_refused why=root\.erofs: its first 1024 bytes'
+stdout '^==> building_image image=base key='
+exec sh -c 'ls -A "$1"/.downloads | grep -v "^\." || true' sh $IMAGES
+! stdout .
+exec devvm images rm --force base
+
+# A root of another key, by its UUID.
+rm $IMAGES/published.json
+base_server -alter uuid
+exec devvm build base
+stdout '^==> base_download_refused why=root\.erofs: its UUID is'
+stdout '^==> building_image image=base key='
+exec devvm images rm --force base
+
+# --local: built here, nothing looked up.
+rm $IMAGES/published.json
+base_server
+exec devvm rebuild base --local
+! stdout 'base_download'
+stdout '^==> building_image image=base key='
+! exists $IMAGES/published.json
+
+# A rebuild pins the snapshot of the hour before now, newer than any
+# published base, so it doesn't look for one either.
+exec devvm images rm --force base
+exec devvm rebuild base
+! stdout 'base_download'
+stdout '^==> building_image image=base key='
+! exists $IMAGES/published.json
+
+-- features.json --
+{"features": ["cli-tools", "fzf", "omb"]}
+-- nofeatures.json --
+{"features": []}
+-- off.toml --
+base-download = false

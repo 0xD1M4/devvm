@@ -35,12 +35,10 @@ This page assumes you've [installed devvm](install.md) and that `devvm doctor` f
    > [!TIP]
    > Keep allowlist, the default, unless the VM needs more. The allowlist [network tier](../safety/network.md) limits the VM to the hosts you allow, and every tier keeps your secrets on your machine. When you don't know yet which hosts the project needs, choose `learn`: the VM reaches any public host while it learns them, and `devvm network lock` then keeps the ones you choose on the allowlist tier ([learning the hosts a VM needs](../safety/network.md#learning-the-hosts-a-vm-needs)).
 
-5. **Wait for the base image.** The first time, devvm builds it with the extras you chose, which takes a few minutes once, and later VMs start in seconds. That build downloads Ubuntu's cloud image to build in, 943 MB, and about 300 packages ([base](../using/images.md#base)).
+5. **Wait for the base image.** The first time, devvm downloads devvm's published base, about 385 MB, which is ready in under a minute on a good link, and later VMs start in seconds. When it can't, such as for extras other than every one in their usual order, it says why and builds base with the extras you chose. A build takes a few minutes once, and downloads Ubuntu's cloud image to build in, 943 MB, and about 300 packages ([where base comes from](../using/images.md#where-base-comes-from)).
 
    ```console
-   ==> building image base (e9f517dddef1)
-       a few minutes, and Ubuntu's cloud image to download the first time
-       (details: ~/.local/share/devvm/logs/runs/20261024-090616-83541.log)
+   ==> base comes from devvm's published base base-20261209031700, which two of devvm's base keys signed
    ==> image base ready
    ==> creating devvm-some-project-71a99b1076d92c from base
    ==> starting devvm-some-project-71a99b1076d92c

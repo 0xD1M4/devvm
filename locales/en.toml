@@ -2074,6 +2074,41 @@ other = "finding devvm's newest published base"
 description = "a status step: devvm waits while another devvm records the newest published base it took"
 other = "waiting for another devvm to finish reading the published base"
 
+[base_downloading]
+description = "a status step: devvm downloads its published base; tag is its release (base-20261209031700), size its files' in MB"
+other = "downloading base from {{.tag}} ({{.size}} MB)"
+
+[base_downloaded]
+description = "tag is the published base's release (base-20261209031700): base's image is made from it"
+other = "base comes from devvm's published base {{.tag}}, which two of devvm's base keys signed"
+
+[base_download_off]
+other = "config.toml's base-download is false, so devvm builds base on this machine."
+
+[base_download_backend]
+description = "backend is a backend's name, such as lima"
+other = "The {{.backend}} backend can't use devvm's published base, so devvm builds base on this machine."
+
+[base_download_none]
+description = "why is what devvm found: no base keys, none published, or none for this devvm's version and features"
+other = "devvm has no published base to download, so it builds base on this machine: {{.why}}."
+
+[base_download_older]
+description = "published and pinned are times of Ubuntu's archive (20261128T000000Z): the published base's, and the one pinned on this machine"
+other = "devvm's newest published base is from Ubuntu's archive at {{.published}}, older than this machine's {{.pinned}}, so devvm builds base on this machine."
+
+[base_download_unreachable]
+description = "why is the network's error, in Go's words"
+other = "devvm couldn't reach its published base, so it builds base on this machine: {{.why}}."
+
+[base_download_refused]
+description = "why is what failed devvm's checks of its published base"
+other = "devvm refused its published base, so it builds base on this machine: {{.why}}."
+
+[base_download_stalled]
+description = "why is the network's error, in Go's words"
+other = "Downloading base stalled, and devvm kept what came ({{.why}}). Run the command again to go on from there, or devvm rebuild base --local to build base on this machine."
+
 [ubuntu_image_waiting]
 description = "a status step: devvm waits while another devvm downloads Ubuntu's cloud image"
 other = "waiting for another devvm to finish downloading Ubuntu's image"

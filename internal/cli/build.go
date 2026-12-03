@@ -55,6 +55,7 @@ func newRebuildCmd(a *app) *cobra.Command {
 		Example: examples(
 			"devvm rebuild foo", "build foo again with the newest packages",
 			"devvm rebuild base --force", "rebuild base without asking, as a script must",
+			"devvm rebuild base --local", "build base on this machine, not from devvm's published base",
 		),
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -64,15 +65,18 @@ func newRebuildCmd(a *app) *cobra.Command {
 	}
 	f.add(cmd)
 	addForceFlag(cmd.Flags(), &f.force)
+	cmd.Flags().BoolVar(&f.local, "local", false, "build base on this machine, never downloading devvm's published base")
+	// A --from base is always built here.
+	exclusive(cmd, "from", "local")
 	return cmd
 }
 
 // imageFlags are the flags of the commands that build or delete an image
 // by its name: the container image its base starts from; rebuild's
-// --force too.
+// --force and --local too.
 type imageFlags struct {
-	from  string
-	force bool
+	from         string
+	force, local bool
 }
 
 func (f *imageFlags) add(cmd *cobra.Command) {
@@ -84,7 +88,7 @@ func (f *imageFlags) add(cmd *cobra.Command) {
 func imageCmd(ctx context.Context, a *app, f imageFlags, name string, do func(build.Builds, context.Context, image.Name) error) error {
 	b, err := a.builder()
 	if err == nil {
-		b.From, b.Force = fromRef(f.from), f.force
+		b.From, b.Force, b.Local = fromRef(f.from), f.force, f.local
 		err = from.Check(b.From)
 	}
 	var img image.Name

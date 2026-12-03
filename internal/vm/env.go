@@ -126,9 +126,10 @@ type Env struct {
 	// ArchiveURL is Ubuntu's live archive, which the daily kernel check
 	// reads (build.Env's): a test build's DEVVM_ARCHIVE_URL, "" otherwise.
 	ArchiveURL string
-	// BaseURL is where devvm's published bases are (build.Env's): a test
-	// build's DEVVM_BASE_URL, "" otherwise; BaseKeys the base keys that
-	// check them, devvm's own but for a placeholder, or a test build's.
+	// BaseURL is where devvm's published bases are (build.Env's):
+	// devvmhq/base's, or a test build's DEVVM_BASE_URL; BaseKeys the base
+	// keys that check them, devvm's own but for a placeholder, or a test
+	// build's.
 	BaseURL  string
 	BaseKeys map[minisign.Role]string
 	// Links returns the links a VM's start and setup give it: its targets'

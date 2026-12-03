@@ -69,6 +69,16 @@ flowchart TB
 > [!NOTE]
 > Everything here rests on the VM's boundary: the VM runs its own kernel, apart from this machine's.
 
+## A downloaded base
+
+When devvm downloads its published base rather than building one, the base runs only as your VMs' guest, never on this machine, so it can do no more than any VM's code can. What devvm trusts for it is two of its three base keys: GitHub's CI and a machine of the maintainer's each build base from your devvm's own recipe and sign it only when their builds match, and a third, offline key stands in for either. Before it uses a byte, devvm checks the signatures, that the base is newer than any it took before and not out of date, every file against the SHA-256 the signatures cover, and that Ubuntu's own signatures date the packages it was built from. Then it runs the checks it runs on a base built here, so no file can lead Lima to a file on this machine ([downloading the published base](../internals/images.md#downloading-the-published-base)).
+
+If you'd rather trust only what this machine builds, set `base-download = false`:
+
+```sh
+echo 'base-download = false' >> ~/.config/devvm/config.toml   # build base on this machine from now on
+```
+
 ## More on staying safe
 
 - [Network tiers](network.md): choosing a VM's tier, allowlists, logs and secrets.

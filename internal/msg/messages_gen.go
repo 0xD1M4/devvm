@@ -708,6 +708,51 @@ func BaseBuildTime() M {
 	return M{id: "base_build_time"}
 }
 
+// BaseDownloadBackend is [base_download_backend]: "The {{.backend}} backend can't use devvm's published base, so devvm builds base on this machine."
+func BaseDownloadBackend(backend string) M {
+	return M{id: "base_download_backend", vals: []val{{"backend", backend}}}
+}
+
+// BaseDownloadNone is [base_download_none]: "devvm has no published base to download, so it builds base on this machine: {{.why}}."
+func BaseDownloadNone(why string) M {
+	return M{id: "base_download_none", vals: []val{{"why", why}}}
+}
+
+// BaseDownloadOff is [base_download_off]: "config.toml's base-download is false, so devvm builds base on this machine."
+func BaseDownloadOff() M {
+	return M{id: "base_download_off"}
+}
+
+// BaseDownloadOlder is [base_download_older]: "devvm's newest published base is from Ubuntu's archive at {{.published}}, older than this machine's {{.pinned}}, so devvm builds base on this machine."
+func BaseDownloadOlder(pinned string, published string) M {
+	return M{id: "base_download_older", vals: []val{{"pinned", pinned}, {"published", published}}}
+}
+
+// BaseDownloadRefused is [base_download_refused]: "devvm refused its published base, so it builds base on this machine: {{.why}}."
+func BaseDownloadRefused(why string) M {
+	return M{id: "base_download_refused", vals: []val{{"why", why}}}
+}
+
+// BaseDownloadStalled is [base_download_stalled]: "Downloading base stalled, and devvm kept what came ({{.why}}). Run the command again to go on from there, or devvm rebuild base --local to build base on this machine."
+func BaseDownloadStalled(why string) M {
+	return M{id: "base_download_stalled", vals: []val{{"why", why}}}
+}
+
+// BaseDownloadUnreachable is [base_download_unreachable]: "devvm couldn't reach its published base, so it builds base on this machine: {{.why}}."
+func BaseDownloadUnreachable(why string) M {
+	return M{id: "base_download_unreachable", vals: []val{{"why", why}}}
+}
+
+// BaseDownloaded is [base_downloaded]: "base comes from devvm's published base {{.tag}}, which two of devvm's base keys signed"
+func BaseDownloaded(tag string) M {
+	return M{id: "base_downloaded", vals: []val{{"tag", tag}}}
+}
+
+// BaseDownloading is [base_downloading]: "downloading base from {{.tag}} ({{.size}} MB)"
+func BaseDownloading(size string, tag string) M {
+	return M{id: "base_downloading", vals: []val{{"size", size}, {"tag", tag}}}
+}
+
 // BaseFeatures is [base_features]: "The base image has these features: {{.features}}. To change them, run devvm setup."
 func BaseFeatures(features string) M {
 	return M{id: "base_features", vals: []val{{"features", features}}}
@@ -6385,6 +6430,15 @@ var specs = map[string]spec{
 	"bad_secret_scheme":               {fields: []string{"given"}},
 	"bad_secret_service":              {},
 	"base_build_time":                 {},
+	"base_download_backend":           {fields: []string{"backend"}},
+	"base_download_none":              {fields: []string{"why"}},
+	"base_download_off":               {},
+	"base_download_older":             {fields: []string{"pinned", "published"}},
+	"base_download_refused":           {fields: []string{"why"}},
+	"base_download_stalled":           {fields: []string{"why"}},
+	"base_download_unreachable":       {fields: []string{"why"}},
+	"base_downloaded":                 {fields: []string{"tag"}},
+	"base_downloading":                {fields: []string{"size", "tag"}},
 	"base_features":                   {fields: []string{"features"}},
 	"base_features_none":              {},
 	"base_fitted":                     {fields: []string{"cpus", "memory"}},

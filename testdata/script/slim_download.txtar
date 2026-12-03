@@ -1,0 +1,59 @@
+# A first run downloads devvm's published base rather than building one
+# (base_server: devvmhq/base as a server of the test's own, signed with
+# base keys of its own, from slim_archive's made-up archive). Its files
+# are checked and kept, and base's image is made from them with no build
+# VM: one limactl create, of the template booting the bundle. Its record
+# says where it came from, the snapshot is pinned from it, and its
+# downloads go. A VM is made on it and starts. The next run finds base
+# made and asks for nothing.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+slim_archive $WORK/archive
+base_server
+env DEVVM_LAYOUT=
+cp features.json $XDG_DATA_HOME/devvm/settings.json
+
+exec devvm build base
+stdout '^==> base_downloaded tag=base-\d{14}$'
+stdout '^==> image_ready image=base$'
+# Nothing of Ubuntu's cloud image is pinned: no build VM boots it.
+! stdout 'building_image|base_download_|origin_pinned'
+! exists $IMAGES/ubuntu.json
+! stderr .
+stub_calls
+! stdout 'limactl shell'
+stdout -count=1 '^limactl create '
+stdout '^limactl create --tty=false --mount-none --name=devvm-img-[0-9a-f]{12} --set \.images = \[\{"location":"\S+/images/[0-9a-f]{12}/template\.raw","arch":"\w+","kernel":\{"location":"\S+/images/kernels/[0-9a-f]{12}/kernel","cmdline":"console=\w+ quiet .* devvm\.base=[0-9a-f]{12} devvm\.image=[0-9a-f]{12}"\},"initrd":\{"location":"\S+/images/kernels/[0-9a-f]{12}/initrd"\}\}\] --cpus=\d+ --memory=\d+ --disk=4 -$'
+catg $IMAGES/????????????/record.json
+stdout '^  "layout": "slim",$'
+stdout '^    "download": \{$'
+stdout '^      "serial": \d{14},$'
+stdout '^      "tag": "base-\d{14}"$'
+stdout '^  "root_sha256": "[0-9a-f]{64}",$'
+exists $IMAGES/snapshot.json
+exists $IMAGES/published.json
+exec sh -c 'ls "$1"/????????????/packages' sh $IMAGES
+stdout 'packages\.json'
+exec sh -c 'ls -A "$1"/.downloads | grep -v "^\." || true' sh $IMAGES
+! stdout .
+exec sh -c 'for f in "$1"/????????????/root.erofs "$1"/????????????/template.raw "$1"/kernels/*/kernel; do ls -ln "$f"; done' sh $IMAGES
+stdout -count=3 '^-r--r--r--[@.+]? '
+
+# A VM on it starts as on a base built here.
+mkdir $HOME/src/app
+cd $HOME/src/app
+exec devvm --network open
+stdout '^==> starting what=devvm-app-'
+! stdout 'base_download|building_image image=base'
+! stderr 'refused|failed'
+cd $WORK
+
+# Made already: nothing is asked for.
+stub_reset
+exec devvm build base
+! stdout 'base_download'
+stub_calls
+! stdout 'limactl create'
+
+-- features.json --
+{"features": ["cli-tools", "fzf", "omb"]}

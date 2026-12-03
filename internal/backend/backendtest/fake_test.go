@@ -13,6 +13,25 @@ import (
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
+// ImportBase keeps the files and lists the image, and refuses one it
+// holds already, as a backend does, or its preset error.
+func TestFakeImportBase(t *testing.T) {
+	f := New("fake", nil)
+	spec := backend.ImageSpec{Image: "base", Key: "0123456789ab", Layout: state.SlimLayout}
+	files := backend.SlimFiles{Template: "/t", Key: spec.Key}
+	if err := f.ImportBase(t.Context(), spec, files); err != nil || f.SlimFiles != files || !slices.Equal(f.ImageKeys, []string{spec.Key}) {
+		t.Fatalf("ImportBase: %v, %+v, %q", err, f.SlimFiles, f.ImageKeys)
+	}
+	if err := f.ImportBase(t.Context(), spec, files); err == nil {
+		t.Error("an image held already was made again")
+	}
+	f.Errs = map[string]error{"ImportBase": errors.New("no")}
+	spec.Key = "ba9876543210"
+	if err := f.ImportBase(t.Context(), spec, files); err == nil || slices.Contains(f.ImageKeys, spec.Key) {
+		t.Errorf("a preset error: %v, %q", err, f.ImageKeys)
+	}
+}
+
 // A check that the project folder is mounted is answered as a guest whose
 // folder is: without ExecFunc, or when ExecFunc says nothing; an ExecFunc
 // that answers, or fails, has its own way. Other commands get no answer.

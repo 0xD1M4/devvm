@@ -507,6 +507,17 @@ func (i Index) Files() []File {
 	return fs
 }
 
+// FileOf is the file of role among files, an entry's, which Parse makes
+// sure is there; a zero File when it isn't.
+func FileOf(files []File, role string) File {
+	for _, f := range files {
+		if f.Role == role {
+			return f
+		}
+	}
+	return File{}
+}
+
 // Entry is the root of key on arch, and the kernel it boots, or false
 // when i has none.
 func (i Index) Entry(key, arch string) (Root, Kernel, bool) {

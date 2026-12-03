@@ -2,6 +2,9 @@ package lima
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"sync/atomic"
 
 	"github.com/devvmhq/devvm/internal/backend"
@@ -97,7 +100,7 @@ func slimSteps(spec backend.ImageSpec, host backend.HostProxy) int {
 // meanwhile, so a failure's cleanup deletes what's left of it. A kernel
 // bundle's build alone (spec's Bundle) makes no image. Nothing for any
 // other image.
-func (l *images) remakeSlim(ctx context.Context, inst vmname.VM, spec backend.ImageSpec, yaml []byte, size backend.Size, files backend.SlimFiles, created *atomic.Bool) error {
+func remakeSlim(ctx context.Context, l *images, inst vmname.VM, spec backend.ImageSpec, yaml []byte, size backend.Size, files backend.SlimFiles, created *atomic.Bool) error {
 	if spec.Slim == nil {
 		return nil
 	}
@@ -108,12 +111,88 @@ func (l *images) remakeSlim(ctx context.Context, inst vmname.VM, spec backend.Im
 	if spec.Bundle {
 		return nil
 	}
+	return makeSlim(ctx, l, inst, yaml, size, files, created)
+}
+
+// makeSlim makes a slim base's instance, inst, from files, with yaml's
+// settings (slim.yaml) and size, at the template's disk, setting created
+// once it's made.
+func makeSlim(ctx context.Context, l *images, inst vmname.VM, yaml []byte, size backend.Size, files backend.SlimFiles, created *atomic.Bool) error {
 	size.DiskGiB = backend.SlimTemplateGiB
 	if err := l.create(ctx, msg.Creating(inst), inst, yaml, createArgs(inst, slimImages(l.OS, l.Arch, files), size)); err != nil {
 		return err
 	}
 	created.Store(true)
 	return nil
+}
+
+// ImportBase makes a slim base's instance, devvm-img-<key>, from files,
+// as a slim base's build makes it once its files are taken
+// (remakeSlim): slim.yaml and base's size from its recipe's origin
+// (originOf). An interrupt, or a create that fails, deletes the
+// instance (a ui cleanup), as BuildImage's does.
+func (l *images) ImportBase(ctx context.Context, spec backend.ImageSpec, files backend.SlimFiles) error {
+	inst, err := vmname.Image(spec.Key)
+	if err != nil {
+		return err
+	}
+	if _, err := l.inspect(ctx, inst); err == nil {
+		return fmt.Errorf("lima: %s exists already", inst)
+	} else if !errors.Is(err, backend.ErrNotFound) {
+		return err
+	}
+	o, err := importOrigin(spec.Recipe.Origin)
+	if err != nil {
+		return err
+	}
+	_, size, err := l.buildSize(o)
+	if err != nil {
+		return err
+	}
+	// Made only once its disk is read-only too: until then a failure's
+	// cleanup deletes what there is of it.
+	var created, done atomic.Bool
+	remove := l.AddCleanup(func(ctx context.Context) {
+		if !done.Load() || l.Interrupted() {
+			l.unfinished(ctx, inst)
+		}
+	})
+	if err := makeSlim(ctx, l, inst, o.slimYAML, size, files, &created); err != nil {
+		return err
+	}
+	if err := readOnlyDisk(l, inst); err != nil {
+		return err
+	}
+	done.Store(true)
+	remove()
+	return nil
+}
+
+// importOrigin is what of a slim base's origin steps (Origin's) its
+// image's instance is made with, no build VM's: its disk's size and
+// slim.yaml. The cloud image a build VM would boot needn't be pinned.
+func importOrigin(steps []image.Step) (origin, error) {
+	o, _, err := readOrigin(steps)
+	if err != nil {
+		return origin{}, err
+	}
+	if o.slimYAML == nil || o.diskGiB <= 0 {
+		return origin{}, errors.New("lima: a slim base's recipe has no slim.yaml or disk size")
+	}
+	return o, nil
+}
+
+// readOnlyDisk makes an image's disk read-only where project VMs' disks
+// are overlays of it (overlays): it never changes again.
+func readOnlyDisk(l *images, inst vmname.VM) error {
+	if !l.overlays() {
+		return nil
+	}
+	fi, err := os.Stat(l.disk(inst))
+	if err != nil {
+		return nil //nolint:nilerr // no disk of its own: nothing to keep from changing, as BuildImage had it
+	}
+	return os.Chmod(l.disk(inst), fi.Mode().Perm()&^0o222)
 }
 
 // takeSlim hands s.Take what the build VM's build made (backend.TakeSlim)

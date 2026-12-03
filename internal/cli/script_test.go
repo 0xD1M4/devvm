@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,8 @@ import (
 	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/agents"
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/baseindex"
+	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/build/buildtest"
 	"github.com/devvmhq/devvm/internal/daemon"
 	"github.com/devvmhq/devvm/internal/image"
@@ -60,6 +64,7 @@ func TestScript(t *testing.T) {
 // TestCommandLines leaves their lines out, as they aren't devvm's.
 func scriptCmds() map[string]func(ts *testscript.TestScript, neg bool, args []string) {
 	return map[string]func(ts *testscript.TestScript, neg bool, args []string){
+		"base_server":    baseServer,
 		"catg":           catGlob,
 		"cp_exe":         cpExe,
 		"fixture":        fixture,
@@ -246,6 +251,7 @@ func sandbox(env *testscript.Env, bin, stubs string) error {
 	// Messages by their names, and devvm's own folders, which scripts read:
 	// a script that checks wording sets DEVVM_MESSAGES= itself.
 	env.Setenv("DEVVM_MESSAGES", "names")
+	env.Values[slimKept{}] = &buildtest.Slim{}
 	for name, dir := range scriptFolders(root) {
 		env.Setenv(name, dir)
 	}
@@ -645,6 +651,9 @@ func slimArchive(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	dir := ts.MkAbs(args[0])
 	s := buildtest.Slim{Key: ubuntutest.NewKey(), Arch: runtime.GOARCH, At: slimAt, Assets: assets.FS, TemplateSize: backend.SlimTemplateGiB << 30}
+	if kept, ok := ts.Value(slimKept{}).(*buildtest.Slim); ok {
+		*kept = s // for base_server, which signs with its archive key
+	}
 	_, err := s.Snapshot(filepath.Join(dir, "snapshot"))
 	ts.Check(err)
 	ts.Check(os.WriteFile(filepath.Join(dir, "archive.gpg"), s.Key.Keyring, 0o600))
@@ -673,6 +682,92 @@ func slimArchive(ts *testscript.TestScript, neg bool, args []string) {
 	ts.Setenv("DEVVM_SNAPSHOT_URL", "file://"+filepath.Join(dir, "snapshot"))
 	ts.Setenv("DEVVM_ARCHIVE_URL", "file://"+filepath.Join(dir, "live"))
 	ts.Setenv("DEVVM_SNAPSHOT", slimAt)
+}
+
+// slimKept is the key of the script's value that holds slim_archive's
+// made-up archive, which base_server signs its record with.
+type slimKept struct{}
+
+// baseServer serves devvm's published base as devvmhq/base does, over
+// TLS, from slim_archive's made-up archive (which must come first), and
+// points the test build at it: DEVVM_BASE_URL, DEVVM_BASE_KEYS (three
+// keys of its own, CI's and the co-signer's signing) and its CA among the
+// trusted CAs. Its base is the root a devvm with every feature builds at
+// the snapshot of the hour before now, for this machine's architecture,
+// as devvm-basebuild publishes one, its index serial now, expiring in 30
+// days. -sigs ROLE signs with that role's key alone; -alter qcow2 puts a
+// disk header in its root, and -alter uuid gives its root another key's
+// UUID, both after two keys sign them; -cut serves the first half of the
+// root's file to the first request for it, then a 403 to the next.
+func baseServer(ts *testscript.TestScript, neg bool, args []string) {
+	usage := "usage: base_server [-sigs ROLE] [-alter qcow2|uuid] [-cut]"
+	roles := []minisign.Role{minisign.CI, minisign.Cosign}
+	var alter func(string, map[string][]byte)
+	cut := false
+	for ; len(args) > 0; args = args[1:] {
+		switch {
+		case args[0] == "-sigs" && len(args) > 1:
+			roles, args = []minisign.Role{minisign.Role(args[1])}, args[1:]
+		case args[0] == "-alter" && len(args) > 1:
+			alter, args = baseAlter(ts, args[1]), args[1:]
+		case args[0] == "-cut":
+			cut = true
+		default:
+			ts.Fatalf("%s", usage)
+		}
+	}
+	s, ok := ts.Value(slimKept{}).(*buildtest.Slim)
+	if neg || !ok || s.Assets == nil {
+		ts.Fatalf("%s, after slim_archive", usage)
+	}
+	now := time.Now().UTC()
+	pub := *s
+	pub.At = ubuntu.SnapshotBefore(now)
+	pub.Assets = archiveKeyFS(assets.FS, ts.Getenv("DEVVM_ARCHIVE_KEY"))
+	root, err := build.BaseBuild{Env: &build.Env{Assets: pub.Assets, Arch: runtime.GOARCH}}.RootKey(pub.At)
+	ts.Check(err)
+	serial, err := strconv.ParseUint(now.Format("20060102150405"), 10, 64)
+	ts.Check(err)
+	p, err := pub.Publish(root, baseindex.Tag(serial), alter)
+	ts.Check(err)
+	srv := buildtest.NewBaseHandler()
+	srv.Server = httptest.NewTLSServer(srv)
+	ts.Defer(srv.Close)
+	keys := buildtest.NewBaseSigners()
+	srv.Publish(baseindex.Tag(serial), keys.Release(pub.Index(serial, now.AddDate(0, 0, 30).Format(time.DateOnly), p), []buildtest.Publication{p}, roles...))
+	if cut {
+		srv.Fail(p.Root.Files[0].Name, buildtest.Failure{Cut: p.Root.Files[0].Size / 2}, buildtest.Failure{Status: http.StatusForbidden})
+	}
+	cas := filepath.Join(ts.Getenv("XDG_CONFIG_HOME"), "devvm", "ca")
+	ts.Check(os.MkdirAll(cas, 0o700))
+	ts.Check(os.WriteFile(filepath.Join(cas, "base-server.pem"), srv.CA(), 0o600))
+	var pubKeys []string
+	for _, r := range minisign.Roles() {
+		pubKeys = append(pubKeys, string(r)+"="+keys[r].Public())
+	}
+	ts.Setenv("DEVVM_BASE_URL", srv.URL)
+	ts.Setenv("DEVVM_BASE_KEYS", strings.Join(pubKeys, " "))
+}
+
+// baseAlter is base_server's -alter WHAT: what it changes of the files it
+// publishes.
+func baseAlter(ts *testscript.TestScript, what string) func(string, map[string][]byte) {
+	switch what {
+	case "qcow2":
+		return func(_ string, in map[string][]byte) {
+			if f, ok := in["root.erofs"]; ok {
+				in["root.erofs"] = append([]byte("QFI\xfb"), f[4:]...)
+			}
+		}
+	case "uuid":
+		return func(_ string, in map[string][]byte) {
+			if f, ok := in["root.erofs"]; ok {
+				in["root.erofs"] = buildtest.ErofsUUID(f, image.RootUUID("ffffffffffff"))
+			}
+		}
+	}
+	ts.Fatalf("base_server: no -alter %s", what)
+	return nil
 }
 
 // catGlob writes the one file a glob matches to stdout, and fails when it

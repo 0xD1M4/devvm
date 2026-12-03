@@ -14,6 +14,7 @@ import (
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/build/buildtest"
+	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
 )
 
@@ -24,7 +25,7 @@ func TestSlimChecksRefuseOtherKinds(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "root.erofs")
 	write(t, good, string(buildtest.Erofs("devvm-root", 4)))
-	if err := checkErofs(good, "devvm-root"); err != nil {
+	if err := checkErofs(good, "devvm-root", nil); err != nil {
 		t.Fatalf("a good image: %v", err)
 	}
 	link := filepath.Join(dir, "link")
@@ -37,8 +38,8 @@ func TestSlimChecksRefuseOtherKinds(t *testing.T) {
 	}
 	for _, p := range []string{link, fifo, dir} {
 		for name, check := range map[string]func(string) error{
-			"erofs":  func(p string) error { return checkErofs(p, "devvm-root") },
-			"ext4":   func(p string) error { return checkExt4(p, "devvm-disk", 4096) },
+			"erofs":  func(p string) error { return checkErofs(p, "devvm-root", nil) },
+			"ext4":   func(p string) error { return checkExt4(p, "devvm-disk", 4096, nil) },
 			"kernel": func(p string) error { return backend.CheckKernel(p, "arm64") },
 			"initrd": backend.CheckInitrd,
 		} {
@@ -91,12 +92,16 @@ func TestSlimDiskChecks(t *testing.T) {
 		return p
 	}
 	header := func(b []byte, h string) []byte { b = slices.Clone(b); copy(b, h); return b }
-	erofs := buildtest.Erofs("devvm-mods", 2)
+	// A download's images are checked for the UUIDs of their keys too.
+	key := image.ModulesUUID("abcdefabcdef", "subset")
+	erofs := buildtest.ErofsUUID(buildtest.Erofs("devvm-mods", 2), key)
 	for name, c := range map[string]struct {
 		data []byte
 		want string // in the error; "" for none
 	}{
 		"good":            {erofs, ""},
+		"another UUID":    {buildtest.ErofsUUID(erofs, image.ModulesUUID("abcdefabcdef", "full")), "UUID"},
+		"no UUID":         {buildtest.Erofs("devvm-mods", 2), "UUID"},
 		"qcow2":           {header(erofs, "QFI\xfb"), "first 1024"},
 		"VHD":             {header(erofs, "conectix"), "first 1024"},
 		"VMDK":            {header(erofs, "KDMV"), "first 1024"},
@@ -107,12 +112,18 @@ func TestSlimDiskChecks(t *testing.T) {
 		"not EROFS":       {make([]byte, 8192), "not an EROFS"},
 		"a block size of": {func() []byte { b := slices.Clone(erofs); b[1024+12] = 30; return b }(), "doesn't fit"},
 	} {
-		err := checkErofs(at(strings.ReplaceAll(name, " ", "-"), c.data), "devvm-mods")
+		err := checkErofs(at(strings.ReplaceAll(name, " ", "-"), c.data), "devvm-mods", key[:])
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("EROFS, %s: %v, want %q", name, err, c.want)
 		}
 	}
+	// A local build's aren't.
+	if err := checkErofs(at("local", buildtest.Erofs("devvm-mods", 2)), "devvm-mods", nil); err != nil {
+		t.Errorf("EROFS with no UUID asked for: %v", err)
+	}
+	disk := image.DiskUUID("0123456789ab")
 	tpl := template(1 << 20)
+	copy(tpl[1024:], buildtest.Ext4UUID(tpl[1024:2048], disk))
 	// A count that would wrap when shifted: 2^48 more blocks of 64 KiB.
 	wraps := slices.Clone(tpl)
 	copy(wraps[1024:], buildtest.Ext4Super("devvm-disk", 1<<20))
@@ -139,8 +150,9 @@ func TestSlimDiskChecks(t *testing.T) {
 		"64bit, wrapping": {wraps, "whole file"},
 		"another label":   {func() []byte { b := slices.Clone(tpl); copy(b[1024+0x78:], "other\x00"); return b }(), "label"},
 		"not ext4":        {make([]byte, 1<<20), "not an ext4"},
+		"another UUID":    {func() []byte { b := slices.Clone(tpl); b[1024+0x68] ^= 1; return b }(), "UUID"},
 	} {
-		err := checkExt4(at(strings.ReplaceAll(name, " ", "-"), c.data), "devvm-disk", 1<<20)
+		err := checkExt4(at(strings.ReplaceAll(name, " ", "-"), c.data), "devvm-disk", 1<<20, disk[:])
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("ext4, %s: %v, want %q", name, err, c.want)
 		}

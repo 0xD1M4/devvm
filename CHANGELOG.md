@@ -156,8 +156,14 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 - `devvm agent save` no longer crashes on an agent's settings file that's a single JSON string ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-settings-file-thats-one-string), [1ecd1fa](https://github.com/devvmhq/devvm/commit/1ecd1faa735c32521c193b1b7ab710a2aea10906)).
 
 </details>
+<details><summary>If you use images built only on your own machines</summary>
+
+- Set `base-download = false` in `config.toml`, as a first run otherwise downloads devvm's published base when it can, and `devvm rebuild base --local` builds base on this machine once ([downloading base](https://next.devvm.dev/docs/using/settings/#downloading-base), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+
+</details>
 <details><summary>If you use a company proxy or network</summary>
 
+- Let `github.com` and GitHub's release files' hosts through your company proxy, as devvm downloads its published base from `github.com/devvmhq/base` through it, and builds base on this machine when it can't ([where base comes from](https://next.devvm.dev/docs/using/images/#where-base-comes-from), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
 - Let `cloud-images.ubuntu.com` through your company proxy, because devvm now downloads Ubuntu's cloud image through it, where Lima's download went around it ([details](https://next.devvm.dev/docs/releases/0.2.1/#ubuntus-cloud-image-in-devvms-folder)).
 - Coming from 0.1.0, use a host's full name, such as `jenkins.corp.example.com`, where a VM's tool used a short one, such as `jenkins`, as the proxy no longer adds this machine's DNS search domain ([a name that doesn't resolve](https://next.devvm.dev/docs/using/troubleshooting/#a-name-that-doesnt-resolve), [details](https://next.devvm.dev/docs/releases/0.2.1/#names-are-looked-up-as-theyre-written), [c872cfe](https://github.com/devvmhq/devvm/commit/c872cfe66c349533820c885b2ed11b5db617fc24)).
 - A launch, a `devvm network` change or a `devvm restart` that devvm refuses, such as for a missing `proxy` secret, now leaves a running VM running ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-refused-launch), [4a4aabe](https://github.com/devvmhq/devvm/commit/4a4aabe9a8dd4d85f08b8dbeaf4b3c0ec9aaf3a5)).

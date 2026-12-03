@@ -56,6 +56,9 @@ type configFile struct {
 	// ReleaseCheck is the daily check for a newer release (ReleaseCheck),
 	// which no command saves.
 	ReleaseCheck opt[switchKind] `toml:"release-check"`
+	// BaseDownload is whether base is downloaded from devvm's published
+	// bases (BaseDownload), which no command saves.
+	BaseDownload opt[switchKind] `toml:"base-download"`
 	// TransparentProxy is whether confined VMs send tools that skip the
 	// proxy settings to the proxy (TransparentProxy), which no command
 	// saves.

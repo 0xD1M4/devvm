@@ -167,7 +167,8 @@ func (s Slim) Files() (map[string][]byte, error) {
 		return nil, err
 	}
 	return map[string][]byte{
-		"root.erofs": Erofs("devvm-root", 4), "modules.erofs": Erofs("devvm-mods", 2), "kernel": Kernel(s.Arch),
+		"root.erofs": Erofs("devvm-root", 4), "modules.erofs": ErofsUUID(Erofs("devvm-mods", 2), image.ModulesUUID(b.Key(), "subset")),
+		"kernel": Kernel(s.Arch),
 		"initrd": initrd.Bytes(), "config": []byte("CONFIG_TUN=y\nCONFIG_WIREGUARD=m\nCONFIG_SND_DUMMY=m\n# CONFIG_BTRFS_FS is not set\n"),
 		"modules.map": []byte("CONFIG_SND_DUMMY snd-dummy full\nCONFIG_WIREGUARD wireguard subset\n"),
 		"bundle.txt":  []byte(rec),
@@ -184,7 +185,11 @@ func (s Slim) Bundle(full bool) (map[string][]byte, error) {
 	}
 	delete(files, "root.erofs")
 	if full {
-		files["modules-full.erofs"] = Erofs("devvm-mods", 8)
+		b, err := image.NewBundle(s.Assets, PackageVersion, s.Arch, s.At, Busybox)
+		if err != nil {
+			return nil, err
+		}
+		files["modules-full.erofs"] = ErofsUUID(Erofs("devvm-mods", 8), image.ModulesUUID(b.Key(), "full"))
 	}
 	return files, nil
 }
@@ -247,6 +252,21 @@ func Erofs(label string, blocks uint32) []byte {
 	return b
 }
 
+// ErofsUUID is img, a raw EROFS image (Erofs'), with the UUID u in its
+// superblock.
+func ErofsUUID(img []byte, u [16]byte) []byte {
+	img = slices.Clone(img)
+	copy(img[1024+48:1024+64], u[:])
+	return img
+}
+
+// Ext4UUID is sb, an ext4 superblock (Ext4Super's), with the UUID u.
+func Ext4UUID(sb []byte, u [16]byte) []byte {
+	sb = slices.Clone(sb)
+	copy(sb[0x68:0x78], u[:])
+	return sb
+}
+
 // Ext4Super is an ext4 superblock, at 1024 of a disk, of a file system
 // of size bytes in 4 KiB blocks, labelled label.
 func Ext4Super(label string, size int64) []byte {
@@ -274,9 +294,14 @@ func Kernel(arch string) []byte {
 // tarOf is a tar stream of files, sorted, then of sparse, a template of
 // size bytes holding only an ext4 superblock at 1024, unless it's "".
 func tarOf(files map[string][]byte, sparse string, size int64) []byte {
+	return tarWith(files, sparse, size, Ext4Super("devvm-disk", size))
+}
+
+// tarWith is tarOf with sb, the template's superblock.
+func tarWith(files map[string][]byte, sparse string, size int64, sb []byte) []byte {
 	var buf bytes.Buffer
 	if sparse != "" {
-		writeSparse(&buf, sparse, size, 1024, Ext4Super("devvm-disk", size))
+		writeSparse(&buf, sparse, size, 1024, sb)
 	}
 	tw := tar.NewWriter(&buf)
 	for _, name := range slices.Sorted(maps.Keys(files)) {

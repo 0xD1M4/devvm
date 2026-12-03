@@ -69,6 +69,14 @@ type Images interface {
 	// BuildImage builds an image from its parent (or, for base, from the
 	// backend's own Ubuntu or spec.From) by running its scripts in order.
 	BuildImage(ctx context.Context, spec ImageSpec) (Built, error)
+	// ImportBase makes a slim base's image from its files, kept on this
+	// machine and checked (SlimFiles): spec is base's, its key, root's key
+	// and recipe, whose origin holds the backend's own settings for it.
+	// It's what a slim base's build does once its files are taken, and
+	// what a download of devvm's published base does
+	// (FeatureBaseDownload). Its image never starts. One there already is
+	// an error, and an interrupted or failed one leaves none.
+	ImportBase(ctx context.Context, spec ImageSpec, files SlimFiles) error
 	// Images lists the keys of the images the backend holds.
 	Images(ctx context.Context) ([]string, error)
 	// ImageSize is the disk space an image takes on this machine, in

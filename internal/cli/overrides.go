@@ -66,8 +66,8 @@ type Overrides struct {
 	// in place of your mirror and Ubuntu's, which a file:// folder can be.
 	Snapshot, SnapshotURL, ArchiveKey, ArchiveURL string
 	// BaseURL (DEVVM_BASE_URL) is where devvm's published bases are, a
-	// server laid out as GitHub's releases, which only a test build reads
-	// a base from until downloads land; BaseKeys (DEVVM_BASE_KEYS) are
+	// server laid out as GitHub's releases, in place of devvmhq/base's
+	// (build.PublishedURL); BaseKeys (DEVVM_BASE_KEYS) are
 	// the base keys' minisign public keys, as ROLE=KEY words
 	// (keysOf).
 	BaseURL, BaseKeys string

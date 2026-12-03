@@ -460,41 +460,27 @@ func TestNewestPublishedNeverLowered(t *testing.T) {
 	}
 }
 
-// A run's look-up before its builds (lookUp, once a run) checks the
-// newest published base only when a test build names where it is, and
-// only for a slim base of Ubuntu's own: it writes what it took, or why
-// not, to the run log, and records it, and asks the server nothing
-// otherwise.
-func TestTryPublished(t *testing.T) {
+// A run's look-up before its builds (lookUp, once a run) asks for the
+// newest published base only for a slim base of Ubuntu's own, when it
+// knows where it is, and not for a rebuild's --local: it asks the server
+// nothing otherwise, and says nothing.
+func TestTryDownloadAsksNothing(t *testing.T) {
 	s := newPubSetup(t)
-	s.env.Layout = state.SlimLayout
-	var log strings.Builder
-	s.env.Reporter.(*msg.Fake).Log = &log
 	s.publish(s.index(pubSerial))
-	Builds{s.env}.tryPublished(t.Context())
-	if !strings.Contains(log.String(), "has this devvm's root "+s.root) {
-		t.Errorf("run log: %q", log.String())
-	}
-	if got, err := s.accepted(); err != nil || got.Serial != pubSerial {
-		t.Errorf("published.json: %+v, %v", got, err)
-	}
-	log.Reset()
-	s.env.Arch = "amd64"
-	Builds{s.env}.tryPublished(t.Context())
-	if !strings.Contains(log.String(), "not taken: ") {
-		t.Errorf("run log: %q", log.String())
-	}
-	asked := s.srv.Requests()
 	for name, change := range map[string]func(e *Env){
 		"no base URL":   func(e *Env) { e.BaseURL = "" },
 		"a --from base": func(e *Env) { e.From = "docker.io/library/debian:13" },
 		"legacy layout": func(e *Env) { e.Layout = state.LegacyLayout },
+		"--local":       func(e *Env) { e.Local = true },
 	} {
-		e := &Env{Dirs: s.env.Dirs, Assets: assets.FS, Reporter: &msg.Fake{}, BaseURL: s.srv.URL, BaseKeys: s.keys.Public(), Layout: state.SlimLayout}
+		said := &msg.Recorder{}
+		e := &Env{
+			Dirs: s.env.Dirs, Assets: assets.FS, Reporter: &msg.Fake{OnAny: said.Add}, BaseURL: s.srv.URL, BaseKeys: s.keys.Public(),
+			Layout: state.SlimLayout,
+		}
 		change(e)
-		Builds{e}.tryPublished(t.Context())
-		if s.srv.Requests() != asked {
-			t.Errorf("%s: asked the server", name)
+		if made, err := (downloads{Builds{e}}).try(t.Context()); made || err != nil || s.srv.Requests() != 0 || len(said.Names()) != 0 {
+			t.Errorf("%s: %v, %d requests, said %q", name, err, s.srv.Requests(), said.Names())
 		}
 	}
 }

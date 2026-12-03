@@ -29,6 +29,7 @@ func sections() []section {
 		{name: "from", guess: 1800, run: fromSection},
 		{name: "link", guess: 900, tools: linkTools(), run: linkSection},
 		{name: "slim", guess: 900, tools: slimTools(), run: slimSection},
+		{name: "download", guess: 1800, tools: downloadTools(), run: downloadSection},
 		{name: "upgrade", guess: 3000, run: upgradeSection},
 	}
 }

@@ -277,6 +277,22 @@ func (f *images) BuildImage(_ context.Context, spec backend.ImageSpec) (backend.
 	return f.Built, nil
 }
 
+// ImportBase records the call, keeps files as SlimFiles and adds the key
+// to ImageKeys; one there already is an error, as a backend's is.
+func (f *images) ImportBase(_ context.Context, spec backend.ImageSpec, files backend.SlimFiles) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.record("ImportBase", spec, files); err != nil {
+		return err
+	}
+	if slices.Contains(f.ImageKeys, spec.Key) {
+		return fmt.Errorf("fake: image %s exists already", spec.Key)
+	}
+	f.SlimFiles = files
+	f.ImageKeys = append(f.ImageKeys, spec.Key)
+	return nil
+}
+
 // Images records the call and returns ImageKeys.
 func (f *images) Images(context.Context) ([]string, error) {
 	f.mu.Lock()

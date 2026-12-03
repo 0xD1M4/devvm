@@ -3,6 +3,7 @@ package build
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"strconv"
 
@@ -18,8 +19,10 @@ import (
 // regular file.
 
 // checkErofs checks that name is a raw EROFS image labelled label, its
-// first backend.DiskHeadLen bytes zero and its block count within the file.
-func checkErofs(name, label string) error {
+// first backend.DiskHeadLen bytes zero and its block count within the
+// file, with the UUID uuid unless that's nil (image.SeedUUID's: a
+// download's, which names the key it's for).
+func checkErofs(name, label string, uuid []byte) error {
 	head, size, err := backend.ReadHead(name, backend.DiskHeadLen+128)
 	if err != nil {
 		return err
@@ -42,12 +45,22 @@ func checkErofs(name, label string) error {
 	if got := string(bytes.TrimRight(sb[64:80], "\x00")); got != label {
 		return errors.New("its EROFS label is " + strconv.Quote(got) + ", not " + strconv.Quote(label))
 	}
+	return checkUUID(sb[48:64], uuid)
+}
+
+// checkUUID checks that got, a file system's UUID, is want, unless want
+// is nil.
+func checkUUID(got, want []byte) error {
+	if want != nil && !bytes.Equal(got, want) {
+		return errors.New("its UUID is " + hex.EncodeToString(got) + ", not " + hex.EncodeToString(want) + ", its key's")
+	}
 	return nil
 }
 
 // checkExt4 checks that name is a raw ext4 file system of exactly size
-// bytes, on the whole file, labelled label, its first backend.DiskHeadLen bytes zero.
-func checkExt4(name, label string, size int64) error {
+// bytes, on the whole file, labelled label, its first backend.DiskHeadLen
+// bytes zero, with the UUID uuid unless that's nil.
+func checkExt4(name, label string, size int64, uuid []byte) error {
 	head, got, err := backend.ReadHead(name, backend.DiskHeadLen+1024)
 	if err != nil {
 		return err
@@ -78,5 +91,5 @@ func checkExt4(name, label string, size int64) error {
 	if l := string(bytes.TrimRight(sb[0x78:0x88], "\x00")); l != label {
 		return errors.New("its ext4 label is " + strconv.Quote(l) + ", not " + strconv.Quote(label))
 	}
-	return nil
+	return checkUUID(sb[0x68:0x78], uuid)
 }

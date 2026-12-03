@@ -63,6 +63,18 @@ func (g *guarded) BuildImage(ctx context.Context, spec ImageSpec) (Built, error)
 	return g.Backend.BuildImage(ctx, spec)
 }
 
+// ImportBase refuses a spec that isn't a slim base's, with its keys, and
+// a backend without FeatureBaseDownload.
+func (g *guarded) ImportBase(ctx context.Context, spec ImageSpec, files SlimFiles) error {
+	if !spec.SlimBase() || !image.IsKey(spec.Key) || !image.IsKey(spec.Root) || files.Key != spec.Key || files.Root != spec.Root {
+		return fmt.Errorf("only a slim base's files, with its keys, make an image: %q, %q", spec.Key, spec.Root)
+	}
+	if err := g.r.refusal(g.Backend, spec.Image, nil, []Feature{FeatureBaseDownload}); err != nil {
+		return err
+	}
+	return g.Backend.ImportBase(ctx, spec, files)
+}
+
 func (g *guarded) BuildTools(ctx context.Context, spec ToolsSpec) error {
 	if err := spec.Validate(g.ToolFormat()); err != nil {
 		return err

@@ -188,7 +188,7 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 	if err := os.RemoveAll(l.Dirs.VM(inst).Dir); err != nil {
 		return backend.Built{}, err
 	}
-	if err := l.remakeSlim(ctx, inst, spec, o.slimYAML, size, files, &created); err != nil {
+	if err := remakeSlim(ctx, l, inst, spec, o.slimYAML, size, files, &created); err != nil {
 		return backend.Built{}, err
 	}
 	if spec.SlimLayer() {
@@ -196,14 +196,8 @@ func (l *images) BuildImage(ctx context.Context, spec backend.ImageSpec) (backen
 			return backend.Built{}, err
 		}
 	}
-	if l.overlays() {
-		// Project VMs' disks are overlays of this one: it never changes
-		// again.
-		if fi, err := os.Stat(l.disk(inst)); err == nil {
-			if err := os.Chmod(l.disk(inst), fi.Mode().Perm()&^0o222); err != nil {
-				return backend.Built{}, err
-			}
-		}
+	if err := readOnlyDisk(l, inst); err != nil {
+		return backend.Built{}, err
 	}
 	remove()
 	return built, nil

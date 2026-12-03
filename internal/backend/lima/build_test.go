@@ -370,6 +370,64 @@ func TestSlimCmdline(t *testing.T) {
 
 // A slim base whose files are refused is stopped and kept, as any failed
 // build is, and its instance isn't made again.
+// A slim base's image made from files it didn't build (ImportBase, a
+// download's) is made as a build's last step makes it, with no build VM:
+// one limactl create of the template booting the bundle with base's keys,
+// slim.yaml as its settings and base's size, at a 4 GiB disk, with no
+// cloud image pinned. One that's there already is refused, making
+// nothing, and so is a recipe without slim.yaml.
+func TestImportBase(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			l, f := buildLima(t, goos, "")
+			const inst = vmname.ImagePrefix + baseKey
+			spec := slimSpec(t, l)
+			files := backend.SlimFiles{Template: "/d/images/" + baseKey + "/template.raw", Kernel: "/d/kernels/k/kernel", Initrd: "/d/kernels/k/initrd", Key: baseKey, Root: rootKey}
+			// No cloud image pinned: a download boots none.
+			if err := os.Remove(l.Dirs.UbuntuPin()); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.ImportBase(t.Context(), spec, files); err != nil {
+				t.Fatal(err)
+			}
+			var creates []call
+			for _, c := range f.calls {
+				if strings.HasPrefix(c.line(), "limactl create") {
+					creates = append(creates, c)
+				}
+			}
+			if len(creates) != 1 {
+				t.Fatalf("limactl create ran %d times: %q", len(creates), f.lines())
+			}
+			got := creates[0].line()
+			if !strings.Contains(got, "--name="+inst+" --set .images = [{\"location\":\""+files.Template+"\"") ||
+				!strings.Contains(got, " devvm.base="+rootKey+" devvm.image="+baseKey+"\"},\"initrd\":{\"location\":\""+files.Initrd+"\"}}]") ||
+				!strings.Contains(got, " --disk=4 ") || creates[0].stdin != "containerd:\n  system: false\n" {
+				t.Errorf("limactl create: %s, input %q", got, creates[0].stdin)
+			}
+			for _, line := range f.lines() {
+				if strings.Contains(line, " shell ") || strings.Contains(line, " start ") {
+					t.Errorf("ran %s", line)
+				}
+			}
+			n := len(f.calls)
+			if err := l.ImportBase(t.Context(), spec, files); err == nil || !strings.Contains(err.Error(), "exists already") {
+				t.Errorf("again: %v", err)
+			}
+			for _, c := range f.calls[n:] {
+				if strings.HasPrefix(c.line(), "limactl create") {
+					t.Errorf("made again: %s", c.line())
+				}
+			}
+			bare := spec
+			bare.Key, bare.Recipe.Origin = "ba9876543210", spec.Recipe.Origin[:1]
+			if err := l.ImportBase(t.Context(), bare, files); err == nil || !strings.Contains(err.Error(), "slim.yaml") {
+				t.Errorf("no slim.yaml: %v", err)
+			}
+		})
+	}
+}
+
 func TestBuildSlimBaseRefused(t *testing.T) {
 	l, f := buildLima(t, "darwin", "")
 	const inst = vmname.ImagePrefix + baseKey

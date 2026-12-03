@@ -71,6 +71,9 @@ const (
 type PublishedError struct {
 	Reason PublishedReason
 	Err    error
+	// published and pinned are, for PublishedOlder, the index's snapshot
+	// and this machine's pin.
+	published, pinned string
 }
 
 func (e *PublishedError) Error() string { return e.Err.Error() }
@@ -78,9 +81,9 @@ func (e *PublishedError) Unwrap() error { return e.Err }
 
 // pubRefused, pubNone and pubUnreachable are a PublishedError of their
 // reason.
-func pubRefused(err error) error     { return &PublishedError{PublishedRefused, err} }
-func pubNone(err error) error        { return &PublishedError{PublishedNone, err} }
-func pubUnreachable(err error) error { return &PublishedError{PublishedUnreachable, err} }
+func pubRefused(err error) error     { return &PublishedError{Reason: PublishedRefused, Err: err} }
+func pubNone(err error) error        { return &PublishedError{Reason: PublishedNone, Err: err} }
+func pubUnreachable(err error) error { return &PublishedError{Reason: PublishedUnreachable, Err: err} }
 
 // Newest finds the newest published base at BaseURL and checks
 // it, in this order, so no parser reads a byte two signatures don't cover
@@ -95,6 +98,9 @@ func pubUnreachable(err error) error { return &PublishedError{PublishedUnreachab
 // root devvm works out for its snapshot, architecture and features, with
 // the kernel whose key devvm works out. A failure is a PublishedError.
 func (b PublishedBases) Newest(ctx context.Context) (Published, error) {
+	if len(b.BaseKeys) == 0 {
+		return Published{}, pubNone(errors.New("this devvm has no base keys to check one with"))
+	}
 	keys, err := minisign.NewKeys(minisign.Base, b.BaseKeys)
 	if err != nil {
 		return Published{}, pubNone(fmt.Errorf("this devvm has no base keys: %w", err))
@@ -146,7 +152,7 @@ func (b PublishedBases) now() time.Time {
 // role's signature: a signature that isn't there (404) is none, which
 // Verify counts out.
 func (b PublishedBases) fetch(ctx context.Context) (string, []byte, map[minisign.Role][]byte, error) {
-	c, err := b.client()
+	c, err := b.client(publishedTimeout)
 	if err != nil {
 		return "", nil, nil, pubUnreachable(err)
 	}
@@ -192,9 +198,13 @@ func fetchFailed(err error) error {
 }
 
 // client is a client for the published base as this machine reaches
-// GitHub (onHost), HTTPS only.
-func (b PublishedBases) client() (*fetch.Client, error) {
-	c := fetch.NewClient(publishedTimeout, fetch.HTTPSOnly)
+// GitHub (onHost), HTTPS only, each request within timeout, its body
+// included; Client's, a test's, when it's set.
+func (b PublishedBases) client(timeout time.Duration) (*fetch.Client, error) {
+	if b.publishedClient != nil {
+		return b.publishedClient, nil
+	}
+	c := fetch.NewClient(timeout, fetch.HTTPSOnly)
 	return c, onHost(b.Env, c)
 }
 
@@ -261,7 +271,10 @@ func (b PublishedBases) notOlder(i baseindex.Index) error {
 	case err != nil:
 		return err
 	case i.Snapshot < pin.Time:
-		return &PublishedError{PublishedOlder, fmt.Errorf("%s's snapshot %s is older than this machine's, %s", baseindex.Tag(i.Serial), i.Snapshot, pin.Time)}
+		return &PublishedError{
+			Reason: PublishedOlder, published: i.Snapshot, pinned: pin.Time,
+			Err: fmt.Errorf("%s's snapshot %s is older than this machine's, %s", baseindex.Tag(i.Serial), i.Snapshot, pin.Time),
+		}
 	}
 	return nil
 }
@@ -289,25 +302,6 @@ func (b PublishedBases) entry(p Published) (Published, error) {
 	}
 	p.Root, p.Kernel = r, k
 	return p, nil
-}
-
-// tryPublished checks the newest published base when BaseURL names where
-// it is, for a slim base of Ubuntu's own, once a run (lookUp), and
-// writes what it took, or why not, to the run log. Only a test build's
-// DEVVM_BASE_URL sets BaseURL,
-// and nothing downloads a published base yet, so base is built as it
-// was either way: what's recorded (published.json) is all that changes.
-func (b Builds) tryPublished(ctx context.Context) {
-	if b.BaseURL == "" || b.From != "" || b.ImageLayout() != state.SlimLayout {
-		return
-	}
-	p, err := PublishedBases(b).Newest(ctx)
-	if err != nil {
-		_, _ = fmt.Fprintf(b.LogWriter(), "the published base: not taken: %v\n", err)
-		return
-	}
-	_, _ = fmt.Fprintf(b.LogWriter(), "the published base: %s has this devvm's root %s on %s and its kernel %s\n",
-		baseindex.Tag(p.Index.Serial), p.Root.Key, p.Root.Arch, p.Kernel.Key)
 }
 
 // rootKeyAt is the key of the root this devvm builds at the snapshot of

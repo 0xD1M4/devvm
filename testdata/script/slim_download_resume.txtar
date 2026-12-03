@@ -1,0 +1,37 @@
+# A download of devvm's published base that stalls once some of it came
+# keeps what came and fails, saying the next run goes on from there, and
+# builds nothing; the next run asks only for the rest, and makes base
+# from it. Two devvms at once download it once.
+[!darwin] [!linux] skip 'the slim layout on macOS and Linux only'
+env IMAGES=$XDG_DATA_HOME/devvm/images
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=
+cp features.json $XDG_DATA_HOME/devvm/settings.json
+
+base_server -cut
+! exec devvm build base
+stderr '^devvm: base_download_stalled why='
+! stdout 'building_image'
+exec sh -c 'ls -l "$1"/.downloads/*.part' sh $IMAGES
+stdout -count=1 '\.part$'
+stub_calls
+! stdout 'limactl create'
+
+exec devvm build base
+stdout '^==> base_downloaded tag=base-\d{14}$'
+! stdout 'building_image'
+exec sh -c 'ls -A "$1"/.downloads | grep -v "^\." || true' sh $IMAGES
+! stdout .
+
+# Two devvms at once: one downloads, and the other waits, then finds base
+# made.
+exec devvm images rm --force base
+rm $IMAGES/published.json
+base_server
+exec sh -c 'devvm build base > one.out 2>&1 & devvm build base > two.out 2>&1; wait'
+exec cat one.out two.out
+stdout -count=1 '^==> base_downloaded '
+! stdout 'building_image|base_download_'
+
+-- features.json --
+{"features": ["cli-tools", "fzf", "omb"]}

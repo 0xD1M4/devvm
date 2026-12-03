@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -475,6 +476,133 @@ func (t *taken) fromSnapshot() ([]ubuntu.Release, error) {
 		}
 	}
 	return releases, nil
+}
+
+// A published base's record (Root's Record, a download's) is what its
+// build's recording gave back, without the package files: the
+// snapshot's InRelease files and package lists, and packages.json, what
+// its root and bundle were made of. checkRecord runs a recording's checks
+// on it, so the published base's claim to be of a snapshot rests on
+// Ubuntu's signatures, not its builders'.
+
+// maxRecordSet is the most a record's packages.json may be.
+const maxRecordSet = 64 << 20
+
+// checkRecord checks a published base's record of the snapshot of time
+// at, unpacked in dir as its names (n.InRelease, n.Packages,
+// packages.json): an InRelease of each of the snapshot's suites, once,
+// each signed with Ubuntu's archive key and dated as the snapshot's
+// (InSnapshot), whose SHA-256s it returns as the snapshot's pin; then,
+// as for a recording, each list one of them gives, each package of the
+// set in them with its entry there, and the newest version the release
+// pocket's, -updates' and -security's lists have of it. Anything else is
+// packages_refused, or packages_lists_missing for a suite it lacks.
+func (b cache) checkRecord(dir, at string, now time.Time) (state.SnapshotPin, state.PackageSet, error) {
+	when, err := ubuntu.ParseSnapshotTime(at)
+	if err != nil {
+		return state.SnapshotPin{}, state.PackageSet{}, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return state.SnapshotPin{}, state.PackageSet{}, err
+	}
+	t := &taken{dirs: b, dir: dir}
+	var set state.PackageSet
+	pin := state.SnapshotPin{Time: at, InRelease: map[string]string{}, Pinned: now.UTC().Truncate(time.Second)}
+	for _, e := range entries {
+		name := e.Name()
+		switch {
+		case name == "packages.json":
+			if set, err = readRecordSet(filepath.Join(dir, name)); err != nil {
+				return state.SnapshotPin{}, state.PackageSet{}, err
+			}
+		case listName.MatchString(name) && strings.HasSuffix(name, ".InRelease"):
+			if err := t.recordRelease(filepath.Join(dir, name), when, now, pin); err != nil {
+				return state.SnapshotPin{}, state.PackageSet{}, err
+			}
+		case listName.MatchString(name):
+			t.lists = append(t.lists, name)
+		default:
+			return state.SnapshotPin{}, state.PackageSet{}, refused("not a record's file: " + strconv.Quote(name))
+		}
+	}
+	if len(set.Packages) == 0 {
+		return state.SnapshotPin{}, state.PackageSet{}, refused("the record names no package")
+	}
+	for _, suite := range ubuntu.SnapshotSuites() {
+		if pin.InRelease[suite] == "" {
+			return state.SnapshotPin{}, state.PackageSet{}, msg.PackagesListsMissing(suite)
+		}
+	}
+	t.snapshot = &pin
+	want := map[string]int64{}
+	for _, p := range set.Packages {
+		want[p.SHA256] = p.Size
+	}
+	signed, err := t.signedEntries(want)
+	if err != nil {
+		return state.SnapshotPin{}, state.PackageSet{}, err
+	}
+	for i, p := range set.Packages {
+		if set.Packages[i], err = archiveEntry(p, signed.entryMap()); err != nil {
+			return state.SnapshotPin{}, state.PackageSet{}, err
+		}
+	}
+	return pin, set, signed.checkNewest(set)
+}
+
+// recordRelease reads the InRelease at name for checkRecord: one of the
+// snapshot's suites, given once, signed and dated as the snapshot of
+// time when's, its signature checked at now; it's kept in t and its
+// SHA-256 in pin.
+func (t *taken) recordRelease(name string, when, now time.Time, pin state.SnapshotPin) error {
+	f, err := os.Open(name) //nolint:gosec // the record's own folder, a checked name
+	if err != nil {
+		return err
+	}
+	data, err := fetch.ReadCapped(f, maxInRelease)
+	_ = f.Close()
+	if err != nil {
+		return refused(filepath.Base(name) + ": " + err.Error())
+	}
+	r, err := ubuntu.VerifyRelease(t.dirs.Assets, data, now)
+	switch {
+	case err != nil:
+		return msg.PackagesRefused("an InRelease that Ubuntu's archive key didn't sign").Because(err)
+	case !slices.Contains(ubuntu.SnapshotSuites(), r.Suite) || !r.InSnapshot(when):
+		return refused(r.Suite + "'s InRelease isn't the snapshot " + pin.Time + "'s")
+	case pin.InRelease[r.Suite] != "":
+		return refused("twice: " + r.Suite + "'s InRelease")
+	}
+	sum := sha256.Sum256(data)
+	pin.InRelease[r.Suite] = hex.EncodeToString(sum[:])
+	t.names = append(t.names, filepath.Base(name))
+	t.releases = append(t.releases, data)
+	return nil
+}
+
+// readRecordSet reads a record's packages.json: a set whose every
+// package has its name, version, architecture, SHA-256 and size.
+func readRecordSet(name string) (state.PackageSet, error) {
+	f, err := os.Open(name) //nolint:gosec // the record's own folder
+	if err != nil {
+		return state.PackageSet{}, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := fetch.ReadCapped(f, maxRecordSet)
+	if err != nil {
+		return state.PackageSet{}, refused("packages.json: " + err.Error())
+	}
+	var set state.PackageSet
+	if err := json.Unmarshal(data, &set); err != nil {
+		return state.PackageSet{}, refused("packages.json: " + err.Error())
+	}
+	for _, p := range set.Packages {
+		if !p.Valid() {
+			return state.PackageSet{}, refused("packages.json has a package without its name, version, architecture, SHA-256 or size")
+		}
+	}
+	return set, nil
 }
 
 // signed is what the archive's signed lists say of a recording's

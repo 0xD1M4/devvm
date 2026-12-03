@@ -3,6 +3,8 @@ package build
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -15,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/devvmhq/devvm/internal/backend"
+	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
@@ -44,8 +47,11 @@ const (
 // it builds a bundle alone, its bundle's files, and the full set's image
 // when it asks for one.
 func (s *slimTake) caps() map[string]int64 {
-	c := map[string]int64{
-		slimKernel: 256 << 20, slimInitrd: 64 << 20, slimModules: 512 << 20, slimConfig: 4 << 20, slimModMap: 4 << 20, slimBundle: 1 << 20,
+	c := map[string]int64{}
+	if !s.rootOnly {
+		c = map[string]int64{
+			slimKernel: 256 << 20, slimInitrd: 64 << 20, slimModules: 512 << 20, slimConfig: 4 << 20, slimModMap: 4 << 20, slimBundle: 1 << 20,
+		}
 	}
 	if !s.bundleOnly {
 		c[slimRootFile], c[slimTemplateFile] = 2<<30, 0
@@ -71,6 +77,14 @@ func bundleFiles(full bool) []string {
 // kept in the image's folder and the bundle in its own, whose key
 // (bundle) it sets. A kernel bundle's build alone (bundleOnly) gives back
 // the bundle, which the full set's image joins when full is set.
+//
+// A published base's download is taken the same way, from its files'
+// tars, a file at a time: its bundle alone (bundleOnly), then its root
+// and template alone (rootOnly), on the bundle kept, whose key bundle
+// holds then. Each of its files must be one contents lists, with its
+// SHA-256 and size, and its file systems' UUIDs those of their keys
+// (image.RootUUID and the rest), so a file that two signatures put under
+// one key can't be another key's.
 type slimTake struct {
 	dirs     paths.Dirs
 	assets   fs.FS
@@ -83,10 +97,14 @@ type slimTake struct {
 	packages func() state.PackageSet
 	// templateSize is the template's size, in bytes
 	// (backend.SlimTemplateGiB's).
-	templateSize     int64
-	bundleOnly, full bool
-	bundle           string // the bundle's key, once kept
-	rootSHA          string // root.erofs's SHA-256, once kept
+	templateSize               int64
+	bundleOnly, rootOnly, full bool
+	bundle                     string // the bundle's key, once kept; a root alone's, kept already
+	rootSHA                    string // root.erofs's SHA-256, once kept
+	// contents is a download's files by name, as its signed index lists
+	// them; nil for a build's. wantBundle is the key its bundle must have.
+	contents   map[string]baseindex.Inner
+	wantBundle string
 }
 
 // take reads the build's tar stream of out/ and keeps what it gives back,
@@ -146,18 +164,44 @@ func (s *slimTake) read(r io.Reader, dir string) error {
 			return slimRefused(name + " is over " + strconv.FormatInt(limit>>20, 10) + " MiB")
 		}
 		seen[name] = true
-		if err := writeSparse(filepath.Join(dir, name), tr, limit); err != nil {
+		if err := s.write(filepath.Join(dir, name), tr, h.Size, limit); err != nil {
 			return err
-		}
-		// An entry cut short is refused here, not only at the next one.
-		if fi, err := os.Stat(filepath.Join(dir, name)); err != nil || fi.Size() != h.Size {
-			return slimRefused(name + " is cut short")
 		}
 	}
 	for name := range caps {
 		if !seen[name] {
 			return slimRefused("no " + name)
 		}
+	}
+	for name := range s.contents {
+		if !seen[name] {
+			return slimRefused("no " + name)
+		}
+	}
+	return nil
+}
+
+// write writes one file of the stream, of size bytes, at most limit, into
+// its place at to: a download's hashed as it's written, and refused
+// unless it's the file contents lists.
+func (s *slimTake) write(to string, r io.Reader, size, limit int64) error {
+	name, sum := filepath.Base(to), sha256.New()
+	want, listed := s.contents[name]
+	if s.contents != nil {
+		if !listed || want.Size != size {
+			return slimRefused(name + " isn't a file the published base's index lists, of its size")
+		}
+		r = io.TeeReader(r, sum)
+	}
+	if err := writeSparse(to, r, limit); err != nil {
+		return err
+	}
+	// An entry cut short is refused here, not only at the next one.
+	if fi, err := os.Stat(to); err != nil || fi.Size() != size {
+		return slimRefused(name + " is cut short")
+	}
+	if s.contents != nil && hex.EncodeToString(sum.Sum(nil)) != want.SHA256 {
+		return slimRefused(name + " isn't the file the published base's index lists: its SHA-256 differs")
 	}
 	return nil
 }
@@ -209,25 +253,59 @@ func writeSparse(name string, r io.Reader, limit int64) error {
 func (s *slimTake) check(dir string) (kernel.Record, error) {
 	at := func(name string) string { return filepath.Join(dir, name) }
 	checks := map[string]func() error{
-		slimRootFile:     func() error { return checkErofs(at(slimRootFile), "devvm-root") },
-		slimModules:      func() error { return checkErofs(at(slimModules), "devvm-mods") },
-		slimFull:         func() error { return checkErofs(at(slimFull), "devvm-mods") },
-		slimTemplateFile: func() error { return checkExt4(at(slimTemplateFile), "devvm-disk", s.templateSize) },
+		slimRootFile:     func() error { return checkErofs(at(slimRootFile), "devvm-root", nil) },
+		slimModules:      func() error { return checkErofs(at(slimModules), "devvm-mods", nil) },
+		slimFull:         func() error { return checkErofs(at(slimFull), "devvm-mods", nil) },
+		slimTemplateFile: func() error { return checkExt4(at(slimTemplateFile), "devvm-disk", s.templateSize, nil) },
 		slimKernel:       func() error { return backend.CheckKernel(at(slimKernel), s.arch) },
 		slimInitrd:       func() error { return backend.CheckInitrd(at(slimInitrd)) },
 	}
-	for _, name := range slices.Sorted(maps.Keys(s.caps())) {
-		if check, ok := checks[name]; ok {
-			if err := check(); err != nil {
-				return kernel.Record{}, slimRefused(name + ": " + err.Error())
-			}
-		}
+	if err := runChecks(checks, s.caps()); err != nil {
+		return kernel.Record{}, err
+	}
+	if s.rootOnly {
+		return kernel.Record{}, s.bound(dir, "")
 	}
 	data, err := os.ReadFile(at(slimBundle))
 	if err != nil {
 		return kernel.Record{}, err
 	}
-	return s.checkBundle(data)
+	rec, err := s.checkBundle(data)
+	if err != nil {
+		return kernel.Record{}, err
+	}
+	return rec, s.bound(dir, rec.Key)
+}
+
+// runChecks runs the check of each file of caps that has one, in name
+// order: the first that fails is slim_refused, naming its file.
+func runChecks(checks map[string]func() error, caps map[string]int64) error {
+	for _, name := range slices.Sorted(maps.Keys(caps)) {
+		if check, ok := checks[name]; ok {
+			if err := check(); err != nil {
+				return slimRefused(name + ": " + err.Error())
+			}
+		}
+	}
+	return nil
+}
+
+// bound checks, for a download, that each file system in dir has the
+// UUID of its key: the root's and the template's of the root's, the
+// modules images' of bundle, the bundle's. Nothing for a build's.
+func (s *slimTake) bound(dir, bundle string) error {
+	if s.contents == nil {
+		return nil
+	}
+	at := func(name string) string { return filepath.Join(dir, name) }
+	root, disk := image.RootUUID(s.root), image.DiskUUID(s.root)
+	subset, full := image.ModulesUUID(bundle, "subset"), image.ModulesUUID(bundle, "full")
+	return runChecks(map[string]func() error{
+		slimRootFile:     func() error { return checkErofs(at(slimRootFile), "devvm-root", root[:]) },
+		slimTemplateFile: func() error { return checkExt4(at(slimTemplateFile), "devvm-disk", s.templateSize, disk[:]) },
+		slimModules:      func() error { return checkErofs(at(slimModules), "devvm-mods", subset[:]) },
+		slimFull:         func() error { return checkErofs(at(slimFull), "devvm-mods", full[:]) },
+	}, s.caps())
 }
 
 // checkBundle reads a bundle's record (kernel.ParseRecord) and checks it:
@@ -255,6 +333,9 @@ func (s *slimTake) checkBundle(data []byte) (kernel.Record, error) {
 	}
 	if b.Key() != rec.Key {
 		return kernel.Record{}, slimRefused("the bundle's key is " + rec.Key + ", not " + b.Key())
+	}
+	if s.wantBundle != "" && rec.Key != s.wantBundle {
+		return kernel.Record{}, slimRefused("the bundle is " + rec.Key + ", not the published base's " + s.wantBundle)
 	}
 	rec.Bundle = b
 	return rec, s.checkDebs(rec)
@@ -289,16 +370,20 @@ func (s *slimTake) checkDebs(rec kernel.Record) error {
 // root and the template into the image's folder, and the bundle, unless
 // it's kept already, into its own (keepBundle).
 func (s *slimTake) keep(dir string, rec kernel.Record) (backend.SlimFiles, error) {
-	kept, err := s.keepBundle(dir, rec)
-	if err != nil {
-		return backend.SlimFiles{}, err
+	kept := s.dirs.Kernel(s.bundle)
+	if !s.rootOnly {
+		var err error
+		if kept, err = s.keepBundle(dir, rec); err != nil {
+			return backend.SlimFiles{}, err
+		}
+		s.bundle = rec.Key
 	}
-	s.bundle = rec.Key
 	files := backend.SlimFiles{Kernel: filepath.Join(kept, slimKernel), Initrd: filepath.Join(kept, slimInitrd)}
 	if s.bundleOnly {
 		return files, nil
 	}
 	files.Template, files.Key, files.Root = s.dirs.SlimTemplate(s.key), s.key, s.root
+	var err error
 	if s.rootSHA, _, err = hashFile(filepath.Join(dir, slimRootFile)); err != nil {
 		return backend.SlimFiles{}, err
 	}

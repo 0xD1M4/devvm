@@ -34,7 +34,7 @@ func devvm() rules {
 		// fake's own types each implement.
 		maxMethods: 24,
 		largeTypes: map[string]large{
-			"internal/paths.Dirs": {80, "one method per folder or file devvm uses: a list (a VM's own files are paths.VM's)"},
+			"internal/paths.Dirs": {83, "one method per folder or file devvm uses: a list (a VM's own files are paths.VM's)"},
 			"internal/ui.UI":      {48, "the one terminal: messages and where they go, as text or names, the logo, errors with the caller's exit code, prompts and their refusals, whether the picker shows, status line and a phase's numbered steps, tables, run log and how many are kept, cleanups, signals and what waits for them"},
 		},
 		allowedVars: devvmVars(),
@@ -397,6 +397,8 @@ func devvmGoroutineSites() map[string]string {
 		"internal/desktop/relay.go: Relay.dialVM":           detached + "the VM's handshake, which ends once dialVM closes the VM's connection at a timeout or ctx's end, its result in a buffered channel",
 		"internal/desktop/relay.go: Relay.carry":            detached + "the closer, which carry's deferred cancel ends, and the copy to the viewer, which ends once the closer closes both connections",
 		"internal/gitprotect/repos.go: scanAll":             "scanAll's wg.Wait",
+		"internal/build/download.go: fetched.fetchAll":      "fetchAll's wg.Wait, each file's download ending with its context, which fetchAll cancels once one fails",
+		"internal/build/download.go: fetched.logProgress":   "fetchAll, on done, once it has cancelled the context the log's ticker ends with",
 		"internal/memnet/memnet.go: Conn.wake":              detached + "a deadline's AfterFunc, which only wakes the connection's waiting ends, and which a later deadline or its close stops",
 		"internal/memnet/memnet.go: Listener.SetDeadline":   detached + "a deadline's AfterFunc, which only wakes a waiting Accept, and which a later deadline or the listener's close stops",
 		"internal/platform/pin_linux.go: WaitExit":          "the process's end, or WaitExit's stop, which closes the pidfd its wait in Go's poller is on",
