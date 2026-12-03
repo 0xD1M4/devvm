@@ -733,7 +733,7 @@ func BaseDownloadRefused(why string) M {
 	return M{id: "base_download_refused", vals: []val{{"why", why}}}
 }
 
-// BaseDownloadStalled is [base_download_stalled]: "Downloading base stalled, and devvm kept what came ({{.why}}). Run the command again to go on from there, or devvm rebuild base --local to build base on this machine."
+// BaseDownloadStalled is [base_download_stalled]: "Downloading base stalled ({{.why}}), and devvm kept what came. Run the command again to go on from there, or devvm rebuild base --local to build base on this machine."
 func BaseDownloadStalled(why string) M {
 	return M{id: "base_download_stalled", vals: []val{{"why", why}}}
 }
@@ -2863,7 +2863,7 @@ func KernelDownloadFallback(why string) M {
 	return M{id: "kernel_download_fallback", vals: []val{{"why", why}}}
 }
 
-// KernelDownloadStalled is [kernel_download_stalled]: "Downloading the kernel from devvm's published base stalled, and devvm kept what came ({{.why}}). Run devvm update again to go on from there, or set base-download = false in config.toml to build it on this machine."
+// KernelDownloadStalled is [kernel_download_stalled]: "Downloading the kernel from devvm's published base stalled ({{.why}}), and devvm kept what came. Run devvm update again to go on from there, or set base-download = false in config.toml to build it on this machine."
 func KernelDownloadStalled(why string) M {
 	return M{id: "kernel_download_stalled", vals: []val{{"why", why}}}
 }

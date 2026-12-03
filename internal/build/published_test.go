@@ -1,8 +1,10 @@
 package build
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -405,6 +407,70 @@ func (s *pubSetup) accept(serial uint64, snapshot string) {
 	s.t.Helper()
 	if err := state.WritePublished(s.env.Dirs, state.Published{Serial: serial, Snapshot: snapshot, Index: strings.Repeat("e", 64), Read: pubNow()}); err != nil {
 		s.t.Fatal(err)
+	}
+}
+
+// Latest is the newest published index as its signatures and its form
+// check out, its dates unchecked and nothing recorded, with its tag, its
+// bytes and its signatures, as devvm-basebuild's plan reads it; with no
+// release at all it's ErrUnpublished, and one that doesn't check out is
+// refused.
+func TestLatestPublished(t *testing.T) {
+	s := newPubSetup(t)
+	pubs := PublishedBases{s.env}
+	if _, err := pubs.Latest(t.Context()); !errors.Is(err, ErrUnpublished) {
+		t.Errorf("nothing published: %v", err)
+	}
+	old := s.index(pubSerial)
+	old.Snapshot, old.Expires = "20261001T000000Z", "2026-11-01" // past its dates
+	data := s.publish(old)
+	f, err := pubs.Latest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Tag != baseindex.Tag(pubSerial) || !bytes.Equal(f.Data, data) || f.Index.Snapshot != old.Snapshot ||
+		len(f.Sigs) != 2 || f.Sigs[minisign.CI] == nil || f.Sigs[minisign.Cosign] == nil {
+		t.Errorf("Latest: %+v", f)
+	}
+	if _, err := s.accepted(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("published.json: %v", err)
+	}
+	s.publish(old, minisign.CI)
+	var pe *PublishedError
+	if _, err := pubs.Latest(t.Context()); !errors.As(err, &pe) || pe.Reason != PublishedRefused || errors.Is(err, ErrUnpublished) {
+		t.Errorf("one signature: %v", err)
+	}
+}
+
+// CheckPublished checks an index Latest fetched, again, offline: two of
+// three base keys over its bytes and a tag that's its serial's; one
+// signature, other bytes, another tag and no keys are refused.
+func TestCheckPublished(t *testing.T) {
+	s := newPubSetup(t)
+	i := s.index(pubSerial)
+	data := s.encode(i)
+	sigs := map[minisign.Role][]byte{}
+	for name, sig := range s.keys.Sign(data, i.Subject(), minisign.CI, minisign.Cosign) {
+		for _, r := range minisign.Roles() {
+			if name == minisign.SigName(baseindex.Name, r) {
+				sigs[r] = sig
+			}
+		}
+	}
+	tag := baseindex.Tag(pubSerial)
+	if got, err := CheckPublished(s.keys.Public(), tag, data, sigs); err != nil || got.Serial != pubSerial {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	one := map[minisign.Role][]byte{minisign.CI: sigs[minisign.CI]}
+	for name, err := range map[string]error{
+		"one signature": func() error { _, err := CheckPublished(s.keys.Public(), tag, data, one); return err }(),
+		"other bytes":   func() error { _, err := CheckPublished(s.keys.Public(), tag, append(data, ' '), sigs); return err }(),
+		"another tag":   func() error { _, err := CheckPublished(s.keys.Public(), "base-20261209031701", data, sigs); return err }(),
+		"no keys":       func() error { _, err := CheckPublished(nil, tag, data, sigs); return err }(),
+	} {
+		if err == nil {
+			t.Errorf("%s: taken", name)
+		}
 	}
 }
 

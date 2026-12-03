@@ -2,6 +2,7 @@ package basebuild
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
+	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
 
@@ -53,7 +55,10 @@ type Container struct {
 	Logs    io.Writer // where each command's output goes
 }
 
-// Start starts the container, idle until Stop, and readies it (prepare).
+// Start starts the container, idle until Stop, and readies it (prepare):
+// a readying that exits with a failure, its run not ended, is
+// unreachable, as its downloads from Ubuntu's archive are what most often
+// fail it, and another try costs only time.
 func (c *Container) Start(ctx context.Context) error {
 	if !imageRef.MatchString(c.Image) {
 		return fmt.Errorf("the build's image isn't named by its digest: %q", c.Image)
@@ -63,7 +68,61 @@ func (c *Container) Start(ctx context.Context) error {
 		"--label", "devvm-basebuild=1", "--hostname", "devvm-build", c.Image, "sleep", "infinity"); err != nil {
 		return fmt.Errorf("starting the build's container: %w", err)
 	}
-	return c.Exec(ctx, []string{"sh", "-c", prepare}, backend.ExecOpts{})
+	err := c.Exec(ctx, []string{"sh", "-c", prepare}, backend.ExecOpts{})
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &exit) && ctx.Err() == nil:
+		return &unreachableError{code: backend.ExitUnreachable, err: fmt.Errorf("readying the build's container: %w", err)}
+	}
+	return fmt.Errorf("readying the build's container: %w", err)
+}
+
+// An unreachableError is a build that failed as Ubuntu's archive, or its
+// snapshot service, didn't answer, which another try may get through:
+// code is the exit code that says which (backend.ExitUnreachable,
+// backend.ExitSnapshotUnreachable), and devvm-basebuild's own.
+type unreachableError struct {
+	code int
+	err  error
+}
+
+func (e *unreachableError) Error() string { return e.err.Error() }
+func (e *unreachableError) Unwrap() error { return e.err }
+
+// exitCode is devvm-basebuild's exit code for err: 0 for none, an
+// unreachableError's code, backend.ExitSnapshotUnreachable for a
+// snapshot that couldn't be pinned, as the service didn't answer
+// (snapshot_unreachable), and 1 for any other.
+func exitCode(err error) int {
+	var u *unreachableError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &u):
+		return u.code
+	case msg.IDOf(err) == "snapshot_unreachable":
+		return backend.ExitSnapshotUnreachable
+	}
+	return 1
+}
+
+// unreachable is err, a step's failure, as an unreachableError when the
+// step exited saying it reached none of what it downloads from, or, for
+// slim/build.sh's own steps outside the root, not Ubuntu's snapshot
+// service, as Lima's build reads those exits; err otherwise.
+func unreachable(s image.Step, err error) error {
+	var e *exec.ExitError
+	if !errors.As(err, &e) {
+		return err
+	}
+	switch {
+	case e.ExitCode() == backend.ExitUnreachable,
+		e.ExitCode() == backend.ExitSnapshotUnreachable && s.Name == backend.SlimBuildScript && s.Chroot == "":
+		return &unreachableError{code: e.ExitCode(), err: err}
+	}
+	return err
 }
 
 // Stop deletes the container, whatever it holds, killing it at once:
@@ -91,7 +150,7 @@ func (c *Container) Step(ctx context.Context, s image.Step, env []byte) error {
 		argv = slices.Concat(argv, []string{"--"}, s.Args)
 	}
 	if err := c.exec(ctx, argv, strings.NewReader(string(env)+string(s.Data)), nil); err != nil {
-		return fmt.Errorf("%s %s: %w", s.Name, strings.Join(s.Args, " "), err)
+		return unreachable(s, fmt.Errorf("%s %s: %w", s.Name, strings.Join(s.Args, " "), err))
 	}
 	return nil
 }

@@ -9,10 +9,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/minisign/minisigntest"
 )
+
+// Key is the public half of the key in keys/name, placeholder or not, or
+// "" when there's none.
+func Key(name string) string { return publicKey("keys/" + name) }
 
 // The old release key is minisign.pub's, a minisign public key, once the
 // file is there, and none before.
@@ -202,8 +207,27 @@ func TestBaseKeys(t *testing.T) {
 	if len(names) != len(pub) {
 		t.Errorf("keys/ has %d base key files, %v, but %d keys read from them", len(names), names, len(pub))
 	}
-	if Placeholder("nope.pub") || Placeholder("../minisign.pub") {
-		t.Error("Placeholder read a key that isn't in keys/")
+	if Trusted("nope.pub") != "" || Trusted("../minisign.pub") != "" {
+		t.Error("Trusted read a key that isn't in keys/")
+	}
+}
+
+// Trusted is a key in keys/ that devvm and devvm-basebuild trust: Key's,
+// but none for a placeholder or a file that isn't there.
+func TestTrusted(t *testing.T) {
+	k := minisigntest.NewKey().Public()
+	fsys := fstest.MapFS{
+		"keys/base-ci.pub":     {Data: []byte("untrusted comment: minisign public key\n" + k + "\n")},
+		"keys/base-cosign.pub": {Data: []byte("untrusted comment: PLACEHOLDER base-cosign key\n" + k + "\n")},
+		"keys/base-broken.pub": {Data: []byte(k + "\n")},
+	}
+	for name, want := range map[string]string{"base-ci.pub": k, "base-cosign.pub": "", "base-broken.pub": "", "nope.pub": ""} {
+		if got := trusted(fsys, name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+	if got := Trusted("nope.pub"); got != "" {
+		t.Errorf("a key that isn't there: %q", got)
 	}
 }
 

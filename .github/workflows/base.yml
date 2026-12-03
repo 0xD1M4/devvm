@@ -1,0 +1,269 @@
+name: Base
+
+# CI's half of devvm's published base (docs/content/docs/contributing/maintaining.md's CI's base
+# workflow). Every six hours, and when a release's build is handed over, devvm-basebuild plan decides
+# whether a base is due: a build for a release in the window that has no root, a newer kernel, or an
+# archive that changed under a base about two days old; a re-sign of the published index, with a new
+# serial and expiry, when it expires within 21 days and no build is due, or within 7 days; or
+# nothing. A build runs devvm-basebuild in a pinned ubuntu:26.04 container on GitHub's native
+# runners for each architecture, twice, and the two copies must give the same bytes. The sign job, in the base environment, which only main may use,
+# writes the index, signs it with CI's base key, the environment's secret BASE_CI_KEY, adds an
+# attestation of every file, and hands it over as the artifact base. It publishes nothing: every job's
+# token can only read the repo, but for the sign job's attestation, and the co-signer
+# (docs/content/docs/contributing/cosigner.md) rebuilds every new file itself, signs and publishes to
+# devvmhq/base. The decision and the index are Go, in devvm-basebuild, and git's and Go's own steps
+# are scripts/base-ci.sh, so this file only calls them.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      waiting:
+        description: "A release tag whose build was handed over and waits for its base (release.yml dispatches it)"
+        required: false
+        default: ""
+      force:
+        description: "Build, whatever's due"
+        type: boolean
+        default: false
+      resign:
+        description: "Re-sign the published index, building nothing"
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One run at a time on each branch, so a run started on another branch, which the environments
+# stop, never holds up main's. A run that waits behind one in progress takes the place of any other
+# that waits, which loses no release's base: every run builds for each release tag newer than every
+# published release, whether or not its dispatch named it.
+concurrency:
+  group: base-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Each job installs the Go its checkout's mise.lock pins (scripts/base-ci.sh go) and never another.
+  GOTOOLCHAIN: local
+  CGO_ENABLED: "0"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The base-plan environment, for the tag signers in its variable RELEASE_TAG_SIGNERS, which only
+    # main may use, and which holds no secret: this job runs each release's own code.
+    environment: base-plan
+    permissions:
+      contents: read
+    outputs:
+      decision: ${{ steps.plan.outputs.decision }}
+      snapshot: ${{ steps.plan.outputs.snapshot }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      # The plan artifact's SHA-256, which compare and sign check it against: a later job can replace
+      # the artifact, but not this job's outputs.
+      plan-sha256: ${{ steps.plan.outputs.plan-sha256 }}
+    steps:
+      # The whole history and every release tag, for each tag's checks and its own devvm-basebuild.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # With none of the base keys, no devvm can check a published base, so there's nothing to build
+      # one for: the run stops here, before anything is installed or built.
+      - name: Check the base keys
+        run: |
+          for r in ci cosign recovery; do
+            [[ -f packaging/keys/base-$r.pub ]] || {
+              echo "::error::main has no base keys in packaging/keys, so no devvm could check a published base: make them first (docs/content/docs/contributing/github-setup.md, step 1)"
+              exit 1
+            }
+          done
+      # The tags as they are on GitHub, their tag objects and signatures, whatever the checkout made of
+      # them.
+      - name: Fetch the release tags
+        run: git fetch --no-tags --force origin '+refs/tags/v*:refs/tags/v*'
+      - name: Install Go
+        run: scripts/base-ci.sh go "$PWD/mise.lock" "$RUNNER_TEMP/go" >> "$GITHUB_PATH"
+      - name: Build devvm-basebuild
+        run: go build -trimpath -o "$RUNNER_TEMP/devvm-basebuild" ./cmd/devvm-basebuild
+      # The window: the newest published releases, and the releases that wait for their base, each
+      # release tag newer than every published release and the one a dispatch names.
+      - name: Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAITING: ${{ inputs.waiting }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          git tag -l 'v*' > "$RUNNER_TEMP/tags"
+          "$RUNNER_TEMP/devvm-basebuild" window --releases "$RUNNER_TEMP/releases.json" --tags "$RUNNER_TEMP/tags" --waiting "$WAITING" > "$RUNNER_TEMP/window"
+      # Each tag in the window checked against the environment's signers, never a list from a tagged
+      # commit, and each one's own devvm-basebuild built, which works out its root's key.
+      - name: Recipes
+        env:
+          SIGNERS: ${{ vars.RELEASE_TAG_SIGNERS }}
+        run: |
+          set -euo pipefail
+          export DEVVM_RELEASE_SIGNERS=$RUNNER_TEMP/allowed_signers
+          printf '%s\n' "$SIGNERS" > "$DEVVM_RELEASE_SIGNERS"
+          mapfile -t tags < "$RUNNER_TEMP/window"
+          scripts/base-ci.sh recipes "$RUNNER_TEMP/recipes" ${tags[@]+"${tags[@]}"} > "$RUNNER_TEMP/recipes.txt"
+      - name: Plan
+        id: plan
+        env:
+          FORCE: ${{ inputs.force && '--force' || '' }}
+          RESIGN: ${{ inputs.resign && '--resign' || '' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # each flag is one word, or none
+          out=$("$RUNNER_TEMP/devvm-basebuild" plan --recipes "$RUNNER_TEMP/recipes.txt" --out "$RUNNER_TEMP/plan" $FORCE $RESIGN)
+          printf '%s\n' "$out" | tee -a "$GITHUB_OUTPUT"
+          printf '## Base: %s\n\n%s\n' "$(sed -n 's/^decision=//p' <<<"$out")" "$(sed -n 's/^why=//p' <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Each recipe on each architecture, natively, twice: copies a and b, on separate runners.
+  build:
+    name: Build ${{ matrix.tag }} on ${{ matrix.arch }} (${{ matrix.copy }})
+    needs: plan
+    if: needs.plan.outputs.decision == 'build'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # This workflow's scripts, main's, and the recipe's release, at the commit the plan checked.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: ci
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.commit }}
+          path: src
+      # The release's own Go, from its mise.lock.
+      - name: Install Go
+        run: ci/scripts/base-ci.sh go "$PWD/src/mise.lock" "$RUNNER_TEMP/go" >> "$GITHUB_PATH"
+      # The release's devvm-basebuild, which builds its own recipe in the container its
+      # scripts/base-builder.digest names, under the runner's Docker, whose --privileged
+      # mmdebstrap's root mode needs. A build that Ubuntu's archive or its snapshot service didn't
+      # answer is tried again.
+      - name: Build
+        working-directory: src
+        env:
+          SNAPSHOT: ${{ needs.plan.outputs.snapshot }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          go build -trimpath -o "$RUNNER_TEMP/devvm-basebuild" ./cmd/devvm-basebuild
+          "$RUNNER_TEMP/devvm-basebuild" build --snapshot "$SNAPSHOT" --arch "$ARCH" --out "$RUNNER_TEMP/out" --runtime docker --tries 3
+      # Both copies' fragments, which compare reads, and copy a's files, which the sign job publishes.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fragment-${{ matrix.arch }}-${{ matrix.tag }}-${{ matrix.copy }}
+          path: ${{ runner.temp }}/out/index-${{ matrix.arch }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.copy == 'a'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.arch }}-${{ matrix.tag }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  # A recipe that doesn't build the same bytes twice stops here, before anything is signed, with each
+  # copy's SHA-256s in the log.
+  compare:
+    name: Compare
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Go
+        run: scripts/base-ci.sh go "$PWD/mise.lock" "$RUNNER_TEMP/go" >> "$GITHUB_PATH"
+      - name: Build devvm-basebuild
+        run: go build -trimpath -o "$RUNNER_TEMP/devvm-basebuild" ./cmd/devvm-basebuild
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fragment-*
+          path: ${{ runner.temp }}/fragments
+      - name: Compare
+        env:
+          PLAN_SHA256: ${{ needs.plan.outputs.plan-sha256 }}
+        run: '"$RUNNER_TEMP/devvm-basebuild" compare --plan "$RUNNER_TEMP/plan" --plan-sha256 "$PLAN_SHA256" --builds "$RUNNER_TEMP/fragments"'
+
+  # The index, from copy a's builds or the published index re-signed, signed with CI's base key and
+  # handed over. Only main may use the base environment, and administrators can't bypass it.
+  sign:
+    name: Sign
+    needs: [plan, compare]
+    if: >-
+      !cancelled() && (needs.plan.outputs.decision == 'resign' ||
+      needs.plan.outputs.decision == 'build' && needs.compare.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: base
+    permissions:
+      contents: read
+      id-token: write # the attestation's Sigstore certificate for this run
+      attestations: write # the attestation's record
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Go
+        run: scripts/base-ci.sh go "$PWD/mise.lock" "$RUNNER_TEMP/go" >> "$GITHUB_PATH"
+      - name: Build devvm-basebuild
+        run: go build -trimpath -o "$RUNNER_TEMP/devvm-basebuild" ./cmd/devvm-basebuild
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - if: needs.plan.outputs.decision == 'build'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: ${{ runner.temp }}/builds
+      - name: Write the index
+        env:
+          PLAN_SHA256: ${{ needs.plan.outputs.plan-sha256 }}
+        run: '"$RUNNER_TEMP/devvm-basebuild" index --plan "$RUNNER_TEMP/plan" --plan-sha256 "$PLAN_SHA256" --builds "$RUNNER_TEMP/builds" --out "$RUNNER_TEMP/base"'
+      # CI's base key goes to devvm-basebuild through a pipe, never a file or its environment, and the
+      # signature has to check out with main's packaging/keys/base-ci.pub, which devvm-basebuild was
+      # built with.
+      - name: Sign the index
+        env:
+          BASE_CI_KEY: ${{ secrets.BASE_CI_KEY }}
+        run: printf '%s\n' "$BASE_CI_KEY" | env -u BASE_CI_KEY "$RUNNER_TEMP/devvm-basebuild" sign --index "$RUNNER_TEMP/base/base-index.json"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/base/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: base
+          path: ${{ runner.temp }}/base/
+          if-no-files-found: error
+          # Until the co-signer has rebuilt and published it, which takes hours for a build: a re-sign
+          # or a build that waits longer is replaced by the next run's.
+          retention-days: 30
+          compression-level: 0

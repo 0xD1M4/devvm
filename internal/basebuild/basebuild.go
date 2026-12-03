@@ -12,11 +12,13 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,8 +29,10 @@ import (
 	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build"
+	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/paths"
 	"github.com/devvmhq/devvm/internal/safefile"
+	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/ubuntu"
 	"github.com/devvmhq/devvm/internal/vmname"
 )
@@ -37,16 +41,38 @@ import (
 const usage = `usage:
   devvm-basebuild key --snapshot TIME [--arch ARCH]
       prints the key of the root built at the snapshot of Ubuntu's archive of TIME (20261128T000000Z)
-  devvm-basebuild build --snapshot TIME --out DIR [--arch ARCH] [--runtime docker|podman] [--image REF] [--work DIR]
+  devvm-basebuild build --snapshot TIME --out DIR [--arch ARCH] [--runtime docker|podman] [--image REF] [--work DIR] [--tries N]
       builds the published base of ARCH (this machine's by default; the other under emulation) at TIME
       in a container of REF (scripts/base-builder.digest's), and writes its files and its index's
-      entries (index-ARCH.json) to DIR
+      entries (index-ARCH.json) to DIR; a build that Ubuntu's archive or its snapshot service didn't
+      answer is tried again, up to N tries (1 by default), and it exits 75 or 76 when the last try
+      wasn't answered either
+  devvm-basebuild window --releases FILE [--tags FILE] [--waiting TAG]
+      prints the release tags CI builds a base for, newest first, from --releases, GitHub's list of
+      devvm's releases: the newest two that aren't prereleases, a newer prerelease, and the releases
+      that wait for their base: each tag in --tags (one a word) newer than every published release,
+      and TAG
+  devvm-basebuild plan --recipes FILE --out DIR [--snapshot TIME] [--force | --resign]
+      decides whether CI builds a base, re-signs the published one or does nothing, for the release
+      tags FILE names (scripts/base-ci.sh recipes' lines), at TIME (the hour before now by default);
+      writes the plan and the published index into DIR, a folder that doesn't exist yet, and prints
+      the workflow's outputs, plan-sha256 among them, plan.json's SHA-256
+  devvm-basebuild compare --plan DIR --plan-sha256 SUM --builds DIR
+      checks that the two copies of each planned build gave the same files, once DIR's plan.json is
+      SUM, the plan's printed plan-sha256
+  devvm-basebuild index --plan DIR --plan-sha256 SUM --out DIR [--builds DIR]
+      writes the index the plan's build or re-sign publishes into DIR, a folder that doesn't exist
+      yet, with copies of the build's files that no published base holds yet, once the plan's
+      plan.json is SUM and its published index checks out again with the base keys
+  devvm-basebuild sign --index FILE
+      signs FILE, an index, with CI's base key read from stdin, as CI's signature beside it
 `
 
 // Main runs devvm-basebuild with args, its progress and errors on
 // stderr, and returns its exit code: 0, 1 for a failure, 2 for a usage
-// error.
-func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+// error, and 75 or 76 for a build Ubuntu's archive or its snapshot
+// service didn't answer (exitCode).
+func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		_, _ = io.WriteString(stderr, usage)
 		return 2
@@ -59,70 +85,197 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	o.log = stderr
 	o.reporter = newLogReporter(ctx, stderr)
 	defer o.reporter.cleanUp(ctx)
-	switch args[0] {
+	if err := o.run(ctx, args[0], stdin, stdout); err != nil {
+		_, _ = fmt.Fprintf(stderr, "devvm-basebuild: %v\n", err)
+		return exitCode(err)
+	}
+	return 0
+}
+
+// run runs cmd, its flags parsed.
+func (o *opts) run(ctx context.Context, cmd string, stdin io.Reader, stdout io.Writer) error {
+	switch cmd {
 	case "key":
 		key, err := o.env(paths.Dirs{}).RootKey(o.snapshot)
+		if err == nil {
+			_, err = fmt.Fprintln(stdout, key)
+		}
+		return err
+	case "window":
+		return o.printWindow(stdout)
+	case "plan":
+		return o.plan(ctx, stdout)
+	case "compare":
+		p, err := readPlanFile(o.planDir, o.planSum)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "devvm-basebuild: %v\n", err)
-			return 1
+			return err
 		}
-		_, _ = fmt.Fprintln(stdout, key)
-		return 0
+		return compare(p, o.builds, o.log)
+	case "index":
+		return o.makeIndex()
+	case "sign":
+		o.ciKey = baseKeys()[minisign.CI]
+		return o.sign(stdin)
 	default:
-		if err := o.build(ctx); err != nil {
-			_, _ = fmt.Fprintf(stderr, "devvm-basebuild: %v\n", err)
-			return 1
-		}
-		return 0
+		o.wait = retryWait
+		return o.withTries(ctx, o.build)
 	}
 }
 
 // opts is a run's flags, and where it reports.
 type opts struct {
 	snapshot, arch, out, runtime, image, work string
-	log                                       io.Writer
-	reporter                                  *logReporter // the run's, on log
+	tries                                     int
+	// window's, plan's, compare's, index's and sign's.
+	releases, tags, waiting, recipes, planDir, builds, index string
+	planSum                                                  string // plan.json's SHA-256, as the plan job gave it
+	force, resign                                            bool
+	log                                                      io.Writer
+	reporter                                                 *logReporter // the run's, on log
+
+	// wait is how long a build waits before it's tried again: retryWait,
+	// or none where a test leaves it unset.
+	wait time.Duration
+	// ciKey is the CI base key that sign's signature must check out with,
+	// and keys the base keys index checks the plan's copy of the
+	// published index with: devvm-basebuild's own, built in from
+	// packaging/keys (baseKeys), when nil.
+	ciKey string
+	keys  map[minisign.Role]string
+	// now, latest, pin and kernelAt are the plan's and the index's clock,
+	// and how they read the published base and Ubuntu's snapshots: nil
+	// for this machine's and the network's (planDefaults).
+	now      func() time.Time
+	latest   func(context.Context) (build.Fetched, error)
+	pin      func(ctx context.Context, at string) (state.SnapshotPin, error)
+	kernelAt func(ctx context.Context, at, arch string) (string, error)
 }
 
-// parse reads cmd's flags, checking each.
+// retryWait is how long a build that Ubuntu's archive or its snapshot
+// service didn't answer waits before it's tried again.
+const retryWait = time.Minute
+
+// maxTries is the most tries a build's --tries asks for.
+const maxTries = 5
+
+// parse reads cmd's flags, each command's own, and checks them.
 func parse(cmd string, args []string) (opts, error) {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var o opts
-	fs.StringVar(&o.snapshot, "snapshot", "", "")
-	fs.StringVar(&o.arch, "arch", runtime.GOARCH, "")
-	if cmd == "build" {
+	o := opts{tries: 1}
+	switch cmd {
+	case "key", "build":
+		fs.StringVar(&o.snapshot, "snapshot", "", "")
+		fs.StringVar(&o.arch, "arch", runtime.GOARCH, "")
+		if cmd == "build" {
+			fs.StringVar(&o.out, "out", "", "")
+			fs.StringVar(&o.runtime, "runtime", "", "")
+			fs.StringVar(&o.image, "image", "", "")
+			fs.StringVar(&o.work, "work", "", "")
+			fs.IntVar(&o.tries, "tries", 1, "")
+		}
+	case "window":
+		fs.StringVar(&o.releases, "releases", "", "")
+		fs.StringVar(&o.waiting, "waiting", "", "")
+		fs.StringVar(&o.tags, "tags", "", "")
+	case "plan":
+		fs.StringVar(&o.recipes, "recipes", "", "")
 		fs.StringVar(&o.out, "out", "", "")
-		fs.StringVar(&o.runtime, "runtime", "", "")
-		fs.StringVar(&o.image, "image", "", "")
-		fs.StringVar(&o.work, "work", "", "")
-	} else if cmd != "key" {
+		fs.StringVar(&o.snapshot, "snapshot", "", "")
+		fs.BoolVar(&o.force, "force", false, "")
+		fs.BoolVar(&o.resign, "resign", false, "")
+	case "compare", "index":
+		fs.StringVar(&o.planDir, "plan", "", "")
+		fs.StringVar(&o.planSum, "plan-sha256", "", "")
+		fs.StringVar(&o.builds, "builds", "", "")
+		if cmd == "index" {
+			fs.StringVar(&o.out, "out", "", "")
+		}
+	case "sign":
+		fs.StringVar(&o.index, "index", "", "")
+	default:
 		return opts{}, fmt.Errorf("no command %q", cmd)
 	}
 	if err := fs.Parse(args); err != nil {
 		return opts{}, err
 	}
-	switch {
-	case fs.NArg() > 0:
+	if fs.NArg() > 0 {
 		return opts{}, fmt.Errorf("%s takes no arguments: %q", cmd, fs.Args())
-	case o.arch != "arm64" && o.arch != "amd64":
-		return opts{}, fmt.Errorf("--arch is arm64 or amd64, not %q", o.arch)
 	}
-	if _, err := ubuntu.ParseSnapshotTime(o.snapshot); err != nil {
-		return opts{}, fmt.Errorf("--snapshot is a snapshot's time, such as 20261128T000000Z: %q", o.snapshot)
+	return o, o.check(cmd)
+}
+
+// check checks cmd's flags, as parse read them.
+func (o opts) check(cmd string) error {
+	switch cmd {
+	case "key", "build":
+		return o.checkBuild(cmd)
+	case "window":
+		if o.releases == "" {
+			return errors.New("window needs --releases")
+		}
+	case "plan":
+		switch {
+		case o.recipes == "" || o.out == "":
+			return errors.New("plan needs --recipes and --out")
+		case o.force && o.resign:
+			return errors.New("plan takes --force or --resign, not both")
+		case o.snapshot != "":
+			return checkSnapshot(o.snapshot)
+		}
+	case "compare":
+		if o.planDir == "" || o.planSum == "" || o.builds == "" {
+			return errors.New("compare needs --plan, --plan-sha256 and --builds")
+		}
+		return checkSum(o.planSum)
+	case "index":
+		if o.planDir == "" || o.planSum == "" || o.out == "" {
+			return errors.New("index needs --plan, --plan-sha256 and --out")
+		}
+		return checkSum(o.planSum)
+	case "sign":
+		if o.index == "" {
+			return errors.New("sign needs --index")
+		}
 	}
-	if cmd == "build" {
-		if o.out == "" {
-			return opts{}, errors.New("build needs --out")
-		}
-		if o.runtime != "" && o.runtime != "docker" && o.runtime != "podman" {
-			return opts{}, fmt.Errorf("--runtime is docker or podman, not %q", o.runtime)
-		}
-		if o.image != "" && !imageRef.MatchString(o.image) {
-			return opts{}, fmt.Errorf("--image names an image by its digest (name@sha256:…), not %q", o.image)
-		}
+	return nil
+}
+
+// checkBuild checks key's and build's flags.
+func (o opts) checkBuild(cmd string) error {
+	if o.arch != "arm64" && o.arch != "amd64" {
+		return fmt.Errorf("--arch is arm64 or amd64, not %q", o.arch)
 	}
-	return o, nil
+	if err := checkSnapshot(o.snapshot); err != nil || cmd == "key" {
+		return err
+	}
+	switch {
+	case o.out == "":
+		return errors.New("build needs --out")
+	case o.runtime != "" && o.runtime != "docker" && o.runtime != "podman":
+		return fmt.Errorf("--runtime is docker or podman, not %q", o.runtime)
+	case o.image != "" && !imageRef.MatchString(o.image):
+		return fmt.Errorf("--image names an image by its digest (name@sha256:…), not %q", o.image)
+	case o.tries < 1 || o.tries > maxTries:
+		return fmt.Errorf("--tries is 1 to %d, not %d", maxTries, o.tries)
+	}
+	return nil
+}
+
+// checkSum checks a --plan-sha256, a SHA-256 in hex.
+func checkSum(sum string) error {
+	if len(sum) != sha256.Size*2 || strings.Trim(sum, "0123456789abcdef") != "" {
+		return fmt.Errorf("--plan-sha256 is a SHA-256, in hex, not %q", sum)
+	}
+	return nil
+}
+
+// checkSnapshot checks a --snapshot, a snapshot's time.
+func checkSnapshot(at string) error {
+	if _, err := ubuntu.ParseSnapshotTime(at); err != nil {
+		return fmt.Errorf("--snapshot is a snapshot's time, such as 20261128T000000Z: %q", at)
+	}
+	return nil
 }
 
 // env is the build's Env: devvm's own files, its folders d (a work
@@ -184,6 +337,48 @@ func (o opts) build(ctx context.Context) error {
 	}
 	o.logf("the bundle's full set: %s", time.Since(start).Round(time.Second))
 	return publish{dirs: b.Dirs, out: o.out, arch: o.arch, snapshot: o.snapshot}.write(root)
+}
+
+// withTries runs build, a build into o.out, up to o.tries times while it
+// fails as unreachable (exitCode 75 or 76), emptying o.out and waiting
+// o.wait before each try after the first: Ubuntu's archive and its
+// snapshot service reset connections now and then, and a build that
+// reached neither failed for no fault of its recipe's. Any other failure
+// ends it at once.
+func (o opts) withTries(ctx context.Context, build func(context.Context) error) error {
+	for try := 1; ; try++ {
+		err := build(ctx)
+		if err == nil || exitCode(err) == 1 || try >= o.tries {
+			return err
+		}
+		o.logf("try %d of %d failed, as Ubuntu's archive or its snapshot service didn't answer: %v; trying again in %s", try, o.tries, err, o.wait)
+		if err := emptied(o.out); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(o.wait):
+		}
+	}
+}
+
+// emptied deletes everything in the folder dir, which stays; nothing
+// when there's no dir.
+func emptied(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // defaults fills in the runtime (docker, else podman) and the image

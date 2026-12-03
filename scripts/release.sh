@@ -58,6 +58,9 @@
 #                               never written to a file, as DIR/SHA256SUMS.ci.minisig, with the trusted
 #                               comment devvm-release <version>, checked with TAG's
 #                               packaging/keys/release-ci.pub, which mustn't be a placeholder
+#   scripts/release.sh --ci-tag TAG
+#                               only --ci's checks of the tag TAG, then prints its commit
+#                               (scripts/base-ci.sh recipes runs it for each tag a base is built from)
 # Needs podman or Docker (DEVVM_RELEASE_RUNTIME names one, else podman is tried first), git, curl, and
 # minisign to sign, pinned in mise.toml: mise exec -- scripts/release.sh. The downloads are kept in
 # ${XDG_CACHE_HOME:-~/.cache}/devvm-release, by their SHA-256, and checked again before each build.
@@ -242,15 +245,16 @@ tag_version() {
 # placeholder PUB: whether PUB, a .pub file's text, is marked PLACEHOLDER in its comment.
 placeholder() { [[ $(sed -n 1p <<<"$1") == *PLACEHOLDER* ]]; }
 
-# ci TAG DIR: CI's build of TAG for the co-signer, in DIR (--ci). The tag is checked against
-# DEVVM_RELEASE_SIGNERS, never the tag's own packaging/release-signer, as CI runs the tag's workflow
-# and this script from the tag's commit: the signers are the environment's, which no tag can change.
-ci() {
-  local tag=$1 dir=$2 signers=${DEVVM_RELEASE_SIGNERS:-} main=${DEVVM_RELEASE_MAIN:-refs/remotes/origin/main}
-  local named commit sum name n=0
-  tag_version "$tag" --ci
-  [[ -n $signers && -s $signers ]] || die "--ci needs DEVVM_RELEASE_SIGNERS, an allowed signers file of the keys that sign release tags"
-  [[ $dir == /* && ! -e $dir && ! -L $dir ]] || die "--ci's folder isn't an absolute path that doesn't exist yet: '$dir'"
+# ci_tag TAG WHAT: CI's checks of TAG for WHAT (--ci, --ci-tag), which set commit to its commit. The
+# tag is checked against DEVVM_RELEASE_SIGNERS, never the tag's own packaging/release-signer, as CI
+# runs the tag's workflow and this script from the tag's commit: the signers are the environment's,
+# which no tag can change. It has to be an annotated tag of a release's version, signed by one of
+# them, whose tag object names the tag itself, at a commit on main (DEVVM_RELEASE_MAIN,
+# refs/remotes/origin/main by default).
+ci_tag() {
+  local tag=$1 what=$2 signers=${DEVVM_RELEASE_SIGNERS:-} main=${DEVVM_RELEASE_MAIN:-refs/remotes/origin/main} named
+  tag_version "$tag" "$what"
+  [[ -n $signers && -s $signers ]] || die "$what needs DEVVM_RELEASE_SIGNERS, an allowed signers file of the keys that sign release tags"
   [[ $(git cat-file -t "refs/tags/$tag" 2>/dev/null) == tag ]] || die "no annotated tag $tag (git tag -s $tag)"
   # The tag object names the tag it was made as, which its signature covers: one pushed under
   # another name is another release's.
@@ -260,6 +264,13 @@ ci() {
     die "tag $tag isn't signed by a key in DEVVM_RELEASE_SIGNERS"
   commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}") || die "no commit for $tag"
   git merge-base --is-ancestor "$commit" "$main" 2>/dev/null || die "tag $tag's commit ${commit:0:12} isn't on main ($main)"
+}
+
+# ci TAG DIR: CI's build of TAG for the co-signer, in DIR (--ci), once the tag checks out (ci_tag).
+ci() {
+  local tag=$1 dir=$2 signers=${DEVVM_RELEASE_SIGNERS:-} sum name n=0
+  ci_tag "$tag" --ci
+  [[ $dir == /* && ! -e $dir && ! -L $dir ]] || die "--ci's folder isn't an absolute path that doesn't exist yet: '$dir'"
   # --tag refuses one or two keys, or a placeholder; CI's build needs all three.
   git cat-file -e "$commit:packaging/keys/release-ci.pub" 2>/dev/null ||
     die "$tag has no release keys in packaging/keys, so its devvm can't check CI's and the co-signer's signatures: make them first (docs/content/docs/contributing/github-setup.md, step 1), or publish it with scripts/publish.sh --local"
@@ -377,13 +388,18 @@ case ${1:-} in
     [[ $# == 3 ]] || die "--ci-sign needs a tag and a folder: --ci-sign v<version> DIR"
     ci_sign "$2" "$3"
     exit 0 ;;
+  --ci-tag)
+    [[ $# == 2 ]] || die "--ci-tag needs one tag, v<version>"
+    ci_tag "$2" --ci-tag
+    echo "$commit"
+    exit 0 ;;
   --check-tag) check=true tagonly=true unsigned=true ;;
   --sign-legacy)
     [[ $# == 2 ]] || die "--sign-legacy needs one folder"
     sign_legacy "$2"
     exit 0 ;;
   "") ;;
-  *) die "unknown argument '$1' (--head, --commit COMMIT, --tag TAG, --check, --check-tag, --formula-from DIR, --ci TAG DIR, --ci-sign TAG DIR, --sign-legacy DIR)" ;;
+  *) die "unknown argument '$1' (--head, --commit COMMIT, --tag TAG, --check, --check-tag, --formula-from DIR, --ci TAG DIR, --ci-sign TAG DIR, --ci-tag TAG, --sign-legacy DIR)" ;;
 esac
 if [[ -z ${ref:-} ]]; then version_file; ref=v$v; fi
 

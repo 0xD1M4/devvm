@@ -4,9 +4,9 @@ explainer: The GitHub settings that releases through CI and the co-signer need, 
 weight: 3
 ---
 
-Releases go through CI and the co-signer only once GitHub is set up for them, and until then `scripts/publish.sh --local` publishes them from the maintainer's machine, as [Releasing](maintaining.md#releasing) says. This page is the setup, in the order to do it. Each step gives the clicks in GitHub's settings and, where GitHub's API can do it, the `gh api` command that does the same. Read each command before you run it, check it against GitHub's documentation, and replace each `<…>` with its value. The commands assume the repos are `devvmhq/devvm` and `devvmhq/homebrew-tap`, under the organization `devvmhq`.
+Releases go through CI and the co-signer only once GitHub is set up for them, and until then `scripts/publish.sh --local` publishes them from the maintainer's machine, as [Releasing](maintaining.md#releasing) says. This page is the setup, in the order to do it: steps 1 to 9 for releases, and steps 10 to 12 for the published base, which devvm downloads in place of building base. Each step gives the clicks in GitHub's settings and, where GitHub's API can do it, the `gh api` command that does the same. Read each command before you run it, check it against GitHub's documentation, and replace each `<…>` with its value. The commands assume the repos are `devvmhq/devvm`, `devvmhq/homebrew-tap` and `devvmhq/base`, under the organization `devvmhq`.
 
-Step 4 needs your user ID, which `gh api user --jq .id` prints, and step 7 the App ID from step 2.
+Step 4 needs your user ID, which `gh api user --jq .id` prints, and steps 7 and 10 the App ID from step 2.
 
 ## 1. The release keys
 
@@ -20,7 +20,15 @@ minisign -G -p release-recovery.pub -s /path/on/an/offline/drive/recovery.key  #
 
 Commit the three `.pub` files to `packaging/keys/` as `release-ci.pub`, `release-cosign.pub` and `release-recovery.pub`, and copy each key into `install.sh`'s `release_ci_key`, `release_cosign_key` and `release_recovery_key` lines, all in one commit, because a devvm with one or two of the keys can't upgrade. `TestReleaseKeys` checks that the keys are all three, each a different minisign key and none of them the old release key, and `TestInstallScriptKeys` checks that `install.sh`'s lines match them. `scripts/release.sh --check-tag` refuses a tag with one or two of the keys, a key marked `PLACEHOLDER` in its comment, or lines in `install.sh` that differ. The first release built with the keys still carries the old key's signature, so every devvm before it, which has no release keys, upgrades to it. Keep `ci.key` only until step 4, then delete it, because a lost CI key is replaced by a release that the other two keys sign.
 
-The base keys, which check a published base, are three more keys made the same way, as `packaging/keys/base-ci.pub`, `base-cosign.pub` and `base-recovery.pub`. None is committed yet, so devvm builds base on each machine rather than downloading it, and releases build without them. Make them, and commit all three in one commit, before the release that's to download base, as [Release keys](maintaining.md#release-keys) describes.
+The base keys, which check a published base, are three more keys made the same way, as `packaging/keys/base-ci.pub`, `base-cosign.pub` and `base-recovery.pub`. None is committed yet, so devvm builds base on each machine rather than downloading it, and releases build without them. Make them, and commit all three in one commit, before the release that's to download base, as [Release keys](maintaining.md#release-keys) describes:
+
+```sh
+minisign -G -W -p packaging/keys/base-ci.pub -s base-ci.key                         # CI's, with no password: step 11 puts it in GitHub
+sudo minisign -G -W -p base-cosign.pub -s /etc/devvm-cosign/base.key                # on the co-signer's machine (step 3)
+minisign -G -p base-recovery.pub -s /path/on/an/offline/drive/base-recovery.key     # with a password, offline with the release recovery key
+```
+
+Each base key is a key of its own, never a release key. Keep `base-ci.key` only until step 11, then delete it. CI's base workflow stops before it installs or builds anything while `main` has no base keys, as [step 12](#12-the-first-base) describes.
 
 ## 2. The GitHub App
 
@@ -161,3 +169,87 @@ gh release view v<version> --repo devvmhq/devvm      # published, with SHA256SUM
 The three signatures are CI's, the co-signer's and the old key's, `SHA256SUMS.ci.minisig`, `SHA256SUMS.cosign.minisig` and `SHA256SUMS.minisig`.
 
 Then `scripts/publish.sh --local` isn't needed any more, and a release it published would be one the co-signer alerts on.
+
+## 10. The base repository
+
+Each published base is a release of a repository of its own, `devvmhq/base`, so nightly bases stay out of `devvmhq/devvm`'s releases, which devvm upgrade reads, and devvm finds the newest base through that repository's latest release ([Bases](cosigner.md#bases)). Only the co-signer's app makes its releases and their `base-<serial>` tags, and once they're published nobody can change them or move their tags.
+
+1. Create the repository, public, with a README and nothing else, as `base` under `devvmhq`.
+2. In its **Settings**, under **General**, then **Releases**, tick **Enable release immutability**.
+3. Under **Rules**, then **Rulesets**, then **New ruleset**, then **New tag ruleset**: name it `Base tags`, set **Enforcement status** to Active, add the app from step 2 under **Bypass list** with **Always allow**, and nothing else, add the pattern `base-*` under **Target tags**, and tick **Restrict creations**, **Restrict updates**, **Restrict deletions** and **Block force pushes**.
+4. Under **Rules**, then **Rulesets**, then **New ruleset**, then **New branch ruleset**: name it `main`, set **Enforcement status** to Active, add **Repository admin** under **Bypass list** with **Always allow**, so you can edit the README, choose **Include default branch** under **Target branches**, and tick **Restrict updates**, **Restrict deletions** and **Block force pushes**.
+5. Add the repository to the app's installation: in the organization's **Settings**, open **GitHub Apps**, then **Configure** beside the app, and under **Repository access** select `base` too, so the installation covers `devvm`, `homebrew-tap` and `base`.
+
+The same with `gh`, with the App ID from step 2 and the installation ID from step 2's last item:
+
+```sh
+gh repo create devvmhq/base --public --add-readme --description "devvm's published base, built by CI and the co-signer"
+gh api --method PUT repos/devvmhq/base/immutable-releases
+gh api --method POST repos/devvmhq/base/rulesets --input - <<'EOF'
+{
+  "name": "Base tags",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/base-*"], "exclude": [] } },
+  "rules": [{ "type": "creation" }, { "type": "update" }, { "type": "deletion" }, { "type": "non_fast_forward" }],
+  "bypass_actors": [{ "actor_id": <App ID>, "actor_type": "Integration", "bypass_mode": "always" }]
+}
+EOF
+gh api --method POST repos/devvmhq/base/rulesets --input - <<'EOF'
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [{ "type": "update" }, { "type": "deletion" }, { "type": "non_fast_forward" }],
+  "bypass_actors": [{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }]
+}
+EOF
+gh api --method PUT "user/installations/<installation ID>/repositories/$(gh api repos/devvmhq/base --jq .id)"
+```
+
+Check it with `gh api repos/devvmhq/base/immutable-releases`, `gh api repos/devvmhq/base/rulesets` and `gh api orgs/devvmhq/installations/<installation ID>/repositories --jq '.repositories[].full_name'`, which lists the three repositories. GitHub's documentation leaves two things open, which the first base the co-signer publishes there will show: whether the app, as the tag ruleset's only bypass, can still make the tag that publishing a release makes, and whether a release whose tag the ruleset keeps from being deleted can still be deleted, which pruning old bases needs.
+
+## 11. The base environments
+
+CI's Base workflow signs in the environment `base`, which holds CI's base key, and plans in the environment `base-plan`, which holds only the tag signers, because the plan runs each release's own code ([CI's base workflow](maintaining.md#cis-base-workflow)). Only runs on `main` may use either. Neither has a required reviewer, because the workflow runs unattended every six hours, so `main`'s workflow file is what they trust, and their branch rule is what keeps another branch's workflow from them.
+
+1. In `devvm`'s **Settings**, open **Environments**, then **New environment**, and name it `base`.
+2. Leave **Required reviewers** clear, and clear **Allow administrators to bypass configured protection rules**.
+3. Under **Deployment branches and tags**, choose **Selected branches and tags**, then **Add deployment branch or tag rule**, choose **Branch**, and enter `main`.
+4. Under **Environment secrets**, add `BASE_CI_KEY`, the whole of `base-ci.key` from step 1, both lines, then delete `base-ci.key`.
+5. Make the environment `base-plan` the same way, items 1 to 3, with no secret, and under **Environment variables** add `RELEASE_TAG_SIGNERS`, the same as the `release` environment's from step 4.
+
+The same with `gh`:
+
+```sh
+for env in base base-plan; do
+  gh api --method PUT "repos/devvmhq/devvm/environments/$env" --input - <<'EOF'
+{
+  "wait_timer": 0,
+  "prevent_self_review": false,
+  "can_admins_bypass": false,
+  "reviewers": [],
+  "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true }
+}
+EOF
+  gh api --method POST "repos/devvmhq/devvm/environments/$env/deployment-branch-policies" -f name=main -f type=branch
+done
+gh secret set BASE_CI_KEY --env base --repo devvmhq/devvm < base-ci.key
+gh variable get RELEASE_TAG_SIGNERS --env release --repo devvmhq/devvm | gh variable set RELEASE_TAG_SIGNERS --env base-plan --repo devvmhq/devvm
+```
+
+Check each with `gh api repos/devvmhq/devvm/environments/<environment>`, where `can_admins_bypass` is false, and `gh api repos/devvmhq/devvm/environments/<environment>/deployment-branch-policies`, which lists `main` as a branch. GitHub's documentation doesn't say whether clearing the administrators' bypass covers the branch rule as well as reviewers, so check it once: start the workflow on another branch, `gh workflow run base.yml --repo devvmhq/devvm --ref <a branch>`, and its plan job must fail on the environment, before any step runs.
+
+## 12. The first base
+
+The Base workflow runs every six hours from the commit that adds it, and while `main` has no base keys each run stops before it installs or builds anything, pointing at step 1. Turn it off until the keys are on `main`, and on again with them:
+
+```sh
+gh workflow disable base.yml --repo devvmhq/devvm     # until the base keys are committed
+gh workflow enable base.yml --repo devvmhq/devvm      # once they're on main
+gh workflow run base.yml --repo devvmhq/devvm --ref main -f waiting=v<version>   # a base for a release candidate's tag
+gh run watch --repo devvmhq/devvm
+```
+
+A run that builds hands its base over as the artifact `base`, which the co-signer takes ([Bases](cosigner.md#bases)). GitHub turns off a public repository's scheduled workflows after 60 days with no activity in it, so after a quiet spell, check that the workflow is on with `gh workflow list --repo devvmhq/devvm`.

@@ -390,6 +390,7 @@ Every VM on the slim layout boots Ubuntu's own kernel, which devvm keeps on this
 When `devvm update` can't move the VMs on, it says why, every VM keeps the kernel it has, and the command goes on with the folder's VM:
 
 - When the kernel's download or build fails, run `devvm update` again once its cause is fixed.
+- When the kernel's download stalls, devvm builds nothing and keeps what came, so run `devvm update` again to go on from there.
 - When Ubuntu has a newer kernel that devvm's published base doesn't have yet, run `devvm update` again in a day or two.
 - When the newer kernel isn't in Ubuntu's snapshot of the archive yet, run `devvm update` again in an hour.
 - When this machine's clock would have it build from an older snapshot than the current kernel's, check the clock.

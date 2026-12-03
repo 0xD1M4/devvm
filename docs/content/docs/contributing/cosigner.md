@@ -10,7 +10,7 @@ Releases go through CI and the co-signer once GitHub is set up for them, as [Set
 
 ## What CI hands over
 
-CI's release workflow, `.github/workflows/release.yml` by default (`release_workflow` in the config), runs for each pushed release tag, and uploads one artifact named `release`. The artifact holds `SHA256SUMS`, CI's signature of it, `SHA256SUMS.ci.minisig`, and every file `SHA256SUMS` lists, and nothing else, side by side, with no folders. The base workflow, `.github/workflows/base.yml` by default, uploads one artifact named `base` in the same way, with `base-index.json`, `base-index.json.ci.minisig` and the files the index lists.
+CI's release workflow, `.github/workflows/release.yml` by default (`release_workflow` in the config), runs for each pushed release tag, and uploads one artifact named `release`. The artifact holds `SHA256SUMS`, CI's signature of it, `SHA256SUMS.ci.minisig`, and every file `SHA256SUMS` lists, and nothing else, side by side, with no folders. The base workflow, `.github/workflows/base.yml` by default, uploads one artifact named `base` in the same way, with `base-index.json`, `base-index.json.ci.minisig` and the files the index lists in its own release, `base-<serial>`, but not those it lists in an earlier one, which are published already ([CI's base workflow](maintaining.md#cis-base-workflow)).
 
 The co-signer reads the workflow's successful runs of this repo's own, never a fork's, through the Actions API. For a release, it takes each tag's newest run that the tag's push started, and for a base, the newest run on `main`. What a run hands over isn't trusted for being CI's: CI's key has to have signed the manifest, and the co-signer's own build has to match it.
 
@@ -72,7 +72,7 @@ An index is at most 1 MiB and lists at most 128 files. `devvm-basebuild` writes 
 - **An unchanged base is signed without a rebuild.** The co-signer records the SHA-256 of every base file that a rebuild of its own matched, and the last index it signed. A base that's that index again, with a new serial and expiry, and whose files are all ones it has checked, is re-signed at once, which keeps the published base inside its 30 days while nothing changes. Any other index is rebuilt, so an older base's files can't come back with a new serial.
 - **Its release** is made at the commit of `main` that CI's run wrote the index on, titled `devvm's base <serial>`, with notes the co-signer writes from the index, and it's never GitHub's latest release, which stays devvm's newest release.
 - **No rebuild yet.** Bases are built from the signing design's fifth phase on, and until then a base with a file the co-signer hasn't checked isn't signed, and its log says why. `BaseBuilder` is the seam for that build.
-- **No file's `tag` read yet.** The co-signer still wants every file an index lists in CI's artifact, and uploads each into the new release, whatever its `tag` names. Checking an earlier release's files, by their tags, comes with the base builds.
+- **No file's `tag` read yet.** The co-signer still wants every file an index lists in CI's artifact, and uploads each into the new release, whatever its `tag` names. CI's base workflow hands over only the files in the index's own release, so until the co-signer checks an earlier release's files by their tags, which comes with the base builds, it refuses an index that lists a file from an earlier release, such as a re-sign's.
 
 Without base keys in the config, the co-signer leaves bases alone.
 

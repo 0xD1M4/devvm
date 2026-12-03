@@ -1005,7 +1005,7 @@ other = "devvm can't download the kernel or its modules from its published base 
 
 [kernel_download_stalled]
 description = "why is the network's error, in Go's words"
-other = "Downloading the kernel from devvm's published base stalled, and devvm kept what came ({{.why}}). Run devvm update again to go on from there, or set base-download = false in config.toml to build it on this machine."
+other = "Downloading the kernel from devvm's published base stalled ({{.why}}), and devvm kept what came. Run devvm update again to go on from there, or set base-download = false in config.toml to build it on this machine."
 
 [kernel_published_behind]
 description = "version is the kernel's package version, Ubuntu's newest; date is the day devvm's daily check first found the published base behind Ubuntu's archive, as 2026-12-01"
@@ -2139,7 +2139,7 @@ other = "devvm refused its published base ({{.why}}), so it builds base on this 
 
 [base_download_stalled]
 description = "why is the network's error, in Go's words"
-other = "Downloading base stalled, and devvm kept what came ({{.why}}). Run the command again to go on from there, or devvm rebuild base --local to build base on this machine."
+other = "Downloading base stalled ({{.why}}), and devvm kept what came. Run the command again to go on from there, or devvm rebuild base --local to build base on this machine."
 
 [ubuntu_image_waiting]
 description = "a status step: devvm waits while another devvm downloads Ubuntu's cloud image"

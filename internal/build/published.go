@@ -32,13 +32,16 @@ import (
 type PublishedBases struct{ *Env }
 
 // The published base's bounds: each request's time, each signature's
-// size, this machine's clock's tolerance, and the oldest snapshot taken.
+// size, and this machine's clock's tolerance.
 const (
 	publishedTimeout = 2 * time.Minute
 	maxPublishedSig  = 4 << 10
 	clockSkew        = time.Hour
-	maxSnapshotAge   = 60 * 24 * time.Hour
 )
+
+// MaxSnapshotAge is the oldest snapshot devvm takes a published base of,
+// which devvm-basebuild holds the index it writes to as well.
+const MaxSnapshotAge = 60 * 24 * time.Hour
 
 // Published is the newest published base, checked, and this devvm's
 // entry in it: the root it builds and the kernel bundle that root boots.
@@ -118,32 +121,57 @@ func (b PublishedBases) Newest(ctx context.Context) (Published, error) {
 // recording its serial: its entries aren't looked for, which a kernel
 // alone needs none of (Kernel).
 func (b PublishedBases) Index(ctx context.Context) (Published, error) {
-	if len(b.BaseKeys) == 0 {
-		return Published{}, pubNone(errors.New("this devvm has no base keys to check one with"))
-	}
-	keys, err := minisign.NewKeys(minisign.Base, b.BaseKeys)
+	f, err := b.Latest(ctx)
 	if err != nil {
-		return Published{}, pubNone(fmt.Errorf("this devvm has no base keys: %w", err))
+		return Published{}, err
+	}
+	if err := f.Index.Check(b.now(), MaxSnapshotAge, clockSkew); err != nil {
+		return Published{}, pubRefused(err)
+	}
+	sum := sha256.Sum256(f.Data)
+	p := Published{Index: f.Index, SHA256: hex.EncodeToString(sum[:])}
+	if err := b.accept(ctx, p); err != nil {
+		return Published{}, typed(err)
+	}
+	return p, nil
+}
+
+// ErrUnpublished is a BaseURL with no release at all, so no base is
+// published there yet.
+var ErrUnpublished = errors.New("no base is published")
+
+// Fetched is the newest published base's index as fetched: its release's
+// tag, its bytes, each role's signature that's there, and the index they
+// vouch for.
+type Fetched struct {
+	Tag   string
+	Data  []byte
+	Sigs  map[minisign.Role][]byte
+	Index baseindex.Index
+}
+
+// Latest is the newest published base's index, under a status line, once
+// two of three base keys vouch for its bytes and its form checks out, as
+// Index has it first, but no more: its dates aren't checked, and nothing
+// is recorded, as devvm-basebuild's plan reads it, which builds when it's
+// out of date. A failure is a PublishedError, and with no release at all
+// errors.Is finds ErrUnpublished.
+func (b PublishedBases) Latest(ctx context.Context) (Fetched, error) {
+	keys, err := baseKeys(b.BaseKeys)
+	if err != nil {
+		return Fetched{}, err
 	}
 	stop := b.Status(msg.BasePublishedFinding())
 	tag, data, sigs, err := b.fetch(ctx)
 	stop()
 	if err != nil {
-		return Published{}, err
+		return Fetched{}, err
 	}
 	i, err := checkIndex(keys, tag, data, sigs)
 	if err != nil {
-		return Published{}, err
+		return Fetched{}, err
 	}
-	if err := i.Check(b.now(), maxSnapshotAge, clockSkew); err != nil {
-		return Published{}, pubRefused(err)
-	}
-	sum := sha256.Sum256(data)
-	p := Published{Index: i, SHA256: hex.EncodeToString(sum[:])}
-	if err := b.accept(ctx, p); err != nil {
-		return Published{}, typed(err)
-	}
-	return p, nil
+	return Fetched{Tag: tag, Data: data, Sigs: sigs, Index: i}, nil
 }
 
 // Kernel is p's newest kernel bundle for this devvm's architecture whose
@@ -202,7 +230,7 @@ func (b PublishedBases) fetch(ctx context.Context) (string, []byte, map[minisign
 	end, err := fetch.Resolve(ctx, c, url+"/releases/latest")
 	switch {
 	case fetch.Gone(err):
-		return "", nil, nil, pubNone(fmt.Errorf("no base is published at %s: %w", url, err))
+		return "", nil, nil, pubNone(fmt.Errorf("%w at %s: %w", ErrUnpublished, url, err))
 	case err != nil:
 		return "", nil, nil, pubUnreachable(err)
 	}
@@ -248,6 +276,32 @@ func (b PublishedBases) client(timeout time.Duration) (*fetch.Client, error) {
 	}
 	c := fetch.NewClient(timeout, fetch.HTTPSOnly)
 	return c, onHost(b.Env, c)
+}
+
+// baseKeys are pub, the base keys by role, to check an index with: none,
+// or ones that aren't three of their own, are PublishedNone.
+func baseKeys(pub map[minisign.Role]string) (minisign.Keys, error) {
+	if len(pub) == 0 {
+		return minisign.Keys{}, pubNone(errors.New("this devvm has no base keys to check one with"))
+	}
+	keys, err := minisign.NewKeys(minisign.Base, pub)
+	if err != nil {
+		return minisign.Keys{}, pubNone(fmt.Errorf("this devvm has no base keys: %w", err))
+	}
+	return keys, nil
+}
+
+// CheckPublished checks data, the index of the base release tag, with
+// sigs, each role's signature, and pub, the base keys, as Latest checks
+// the newest base's once it's fetched (checkIndex), for a copy of one
+// that Latest took: devvm-basebuild's index checks the plan's copy again.
+// A failure is a PublishedError.
+func CheckPublished(pub map[minisign.Role]string, tag string, data []byte, sigs map[minisign.Role][]byte) (baseindex.Index, error) {
+	keys, err := baseKeys(pub)
+	if err != nil {
+		return baseindex.Index{}, err
+	}
+	return checkIndex(keys, tag, data, sigs)
 }
 
 // checkIndex checks data, tag's index, with sigs: two of three of keys

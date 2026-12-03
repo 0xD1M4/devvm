@@ -1,0 +1,178 @@
+# scripts/base-ci.sh, CI's base workflow's steps that are git's and Go's:
+# go installs the Go a mise.lock pins, from Go's own downloads, checked
+# against its SHA-256; recipes checks each release tag as release.sh
+# --ci-tag does, passes over one that can't build a base or whose devvm
+# couldn't check one, and builds each other one's own devvm-basebuild.
+# A throwaway repo whose origin is a local bare repo, SSH-signed tags, and
+# a go that writes a devvm-basebuild printing its tag's VERSION.
+# The system's commands, not the stubs (ssh-keygen's): git signs with
+# ssh-keygen.
+[!exec:git] skip
+[!exec:curl] skip
+env GIT_CONFIG_NOSYSTEM=1
+env PATH=$WORK/bin:/usr/bin:/bin
+env DEVVM_RELEASE_TEST_FILE_URLS=$WORK/tools
+chmod 755 bin/go
+exec bash repo.sh
+env DEVVM_RELEASE_SIGNERS=$WORK/keys/signers
+cd repo
+
+# go: the Go mise.lock pins for this machine, unpacked into a folder that
+# doesn't exist yet, its bin folder printed.
+exec scripts/base-ci.sh go mise.lock $WORK/go
+stdout '^\S+/go/go/bin$'
+exists $WORK/go/go/bin/go
+! exists $WORK/go/go.tar.gz
+! exec scripts/base-ci.sh go mise.lock $WORK/go
+stderr '^base-ci: go''s folder isn''t an absolute path that doesn''t exist yet: ''\S+/go''$'
+! exec scripts/base-ci.sh go mise.lock go2
+stderr 'doesn''t exist yet: ''go2''$'
+
+# A download whose SHA-256 isn't the lock's, a URL that isn't one of
+# Go's downloads, and a lock with no Go for this machine: refused.
+exec bash ../lock.sh bad
+! exec scripts/base-ci.sh go $WORK/bad.lock $WORK/bad
+stderr '^base-ci: file://\S+/go\.tar\.gz isn''t the go \S+/bad\.lock pins: its SHA-256 is [0-9a-f]{64}, not 0{64}$'
+exec bash ../lock.sh http
+! exec scripts/base-ci.sh go $WORK/http.lock $WORK/http
+stderr '^base-ci: \S+/http\.lock''s go for [a-z]+-[a-z0-9]+ isn''t one of Go''s downloads: ''http://dl\.google\.com/go/go1\.30\.0\.tar\.gz''$'
+exec bash ../lock.sh other
+! exec scripts/base-ci.sh go $WORK/other.lock $WORK/other
+stderr '^base-ci: \S+/other\.lock''s go for [a-z]+-[a-z0-9]+ isn''t one of Go''s downloads: ''file:///elsewhere/go\.tar\.gz''$'
+exec bash ../lock.sh none
+! exec scripts/base-ci.sh go $WORK/none.lock $WORK/none
+stderr '^base-ci: \S+/none\.lock has no SHA-256 for go on [a-z]+-[a-z0-9]+$'
+
+# recipes: v1.0.0 has no devvm-basebuild and v1.1.0 no base keys, so both
+# are passed over, saying why; v1.2.0 and v1.2.1 build their own, each
+# printing its tag's VERSION, as each tag's key is its own code's.
+exec scripts/base-ci.sh recipes $WORK/bin2 v1.2.1 v1.2.0 v1.1.0 v1.0.0
+stdout -count=2 '(?m)^v'
+stdout '^v1\.2\.1 [0-9a-f]{40} \S+/bin2/devvm-basebuild-v1\.2\.1$'
+stdout '^v1\.2\.0 [0-9a-f]{40} \S+/bin2/devvm-basebuild-v1\.2\.0$'
+stderr '^base-ci: v1\.1\.0 has no base-ci\.pub base-cosign\.pub base-recovery\.pub in packaging/keys, so its devvm couldn''t check a base: passed over$'
+stderr '^base-ci: v1\.0\.0 has no devvm-basebuild, so it can''t build a base: passed over$'
+exec $WORK/bin2/devvm-basebuild-v1.2.0
+stdout '^1\.2\.0$'
+exec $WORK/bin2/devvm-basebuild-v1.2.1
+stdout '^1\.2\.1$'
+exec git worktree list
+stdout -count=1 '(?m)^\S'
+
+# A tag whose devvm-basebuild doesn't build is passed over, saying so,
+# and the others are built.
+env FAIL_BUILD=1.2.1
+exec scripts/base-ci.sh recipes $WORK/bin6 v1.2.1 v1.2.0
+stderr '^base-ci: v1\.2\.1''s devvm-basebuild doesn''t build \(above\): passed over$'
+stdout -count=1 '(?m)^v'
+stdout '^v1\.2\.0 '
+exec git worktree list
+stdout -count=1 '(?m)^\S'
+env FAIL_BUILD=
+
+# A tag release.sh --ci-tag refuses is passed over, saying why, and
+# nothing of it is built: one signed by a key that isn't in
+# DEVVM_RELEASE_SIGNERS, one whose commit isn't on main, and every tag
+# with no signers at all.
+exec bash ../tag.sh other v1.2.1
+exec scripts/base-ci.sh recipes $WORK/bin3 v1.2.1 v1.2.0
+stderr '^release: tag v1\.2\.1 isn''t signed by a key in DEVVM_RELEASE_SIGNERS$'
+stderr '^base-ci: v1\.2\.1 doesn''t pass release\.sh --ci-tag''s checks \(above\), so nothing of it is used: passed over$'
+stdout -count=1 '(?m)^v'
+stdout '^v1\.2\.0 '
+! exists $WORK/bin3/devvm-basebuild-v1.2.1
+exec git checkout -q -b side
+exec git commit -q --allow-empty -m side
+exec bash ../tag.sh good v1.2.1
+exec scripts/base-ci.sh recipes $WORK/bin4 v1.2.1
+stderr '^release: tag v1\.2\.1''s commit [0-9a-f]{12} isn''t on main \(refs/remotes/origin/main\)$'
+! stdout .
+env DEVVM_RELEASE_SIGNERS=
+exec scripts/base-ci.sh recipes $WORK/bin5 v1.2.0
+stderr '^release: --ci-tag needs DEVVM_RELEASE_SIGNERS, an allowed signers file of the keys that sign release tags$'
+! stdout .
+! exec scripts/base-ci.sh recipes bin3 v1.2.0
+stderr '^base-ci: recipes'' folder isn''t an absolute path: ''bin3''$'
+! exec scripts/base-ci.sh nope
+stderr '^base-ci: unknown command ''nope'''
+
+-- repo.sh --
+# The repo (release.sh and base-ci.sh, a mise.lock pinning a go), its
+# origin, two SSH keys git trusts (good, which keys/signers holds, and
+# other), and four commits on main, each tagged with good: v1.0.0, with no
+# devvm-basebuild; v1.1.0, with one but no base keys; v1.2.0 and v1.2.1,
+# with both.
+set -eu
+mkdir -p repo/scripts keys tools/go/bin
+cp "$DEVVM_REPO/scripts/release.sh" "$DEVVM_REPO/scripts/base-ci.sh" repo/scripts/
+printf '#!/bin/sh\necho go1.30.0\n' > tools/go/bin/go
+chmod 755 tools/go/bin/go
+tar -czf tools/go.tar.gz -C tools go
+bash lock.sh good
+cp good.lock repo/mise.lock
+for n in good other; do ssh-keygen -q -t ed25519 -N '' -C "$n" -f "keys/$n"; done
+{ printf 'e@e %s\n' "$(cat keys/good.pub)"; printf 'e@e %s\n' "$(cat keys/other.pub)"; } > keys/allowed
+printf 'e@e %s\n' "$(cat keys/good.pub)" > keys/signers
+git config --global user.email e@e
+git config --global user.name e
+git config --global gpg.format ssh
+git config --global gpg.ssh.allowedSignersFile "$PWD/keys/allowed"
+git config --global init.defaultBranch main
+git init -q --bare origin.git
+git init -q repo
+cd repo
+release() {
+  echo "$1" > VERSION
+  git add -A
+  git commit -qm "$1"
+  bash ../tag.sh good "v$1"
+}
+release 1.0.0
+mkdir -p cmd/devvm-basebuild packaging/keys
+echo 'package main' > cmd/devvm-basebuild/main.go
+release 1.1.0
+for r in ci cosign recovery; do printf 'untrusted comment: %s\nRW\n' "$r" > "packaging/keys/base-$r.pub"; done
+release 1.2.0
+release 1.2.1
+git remote add origin ../origin.git
+git push -q origin main
+git fetch -q origin
+-- tag.sh --
+# Tag $2 at HEAD (again), signed with key $1.
+set -eu
+git tag -d "$2" >/dev/null 2>&1 || true
+git -c user.signingkey="$WORK/keys/$1" tag -s "$2" -m "$2"
+-- lock.sh --
+# A mise.lock pinning go 1.30.0 for every platform base-ci.sh knows, as
+# $1.lock: good, by file URL and its SHA-256; bad, with another SHA-256;
+# http, by an http URL; other, by a file URL outside the tests' folder;
+# none, with no platforms.
+set -eu
+cd "$WORK"
+sum=$({ sha256sum tools/go.tar.gz 2>/dev/null || shasum -a 256 tools/go.tar.gz; } | cut -c1-64)
+url=file://$PWD/tools/go.tar.gz
+case $1 in
+  bad) sum=$(printf '0%.0s' $(seq 64)) ;;
+  http) url=http://dl.google.com/go/go1.30.0.tar.gz ;;
+  other) url=file:///elsewhere/go.tar.gz ;;
+esac
+{
+  printf '[[tools.go]]\nversion = "1.30.0"\n\n'
+  if [ "$1" != none ]; then
+    for p in linux-arm64 linux-x64 macos-arm64 macos-x64; do
+      printf '[tools.go."platforms.%s"]\nchecksum = "sha256:%s"\nurl = "%s"\n\n' "$p" "$sum" "$url"
+    done
+  fi
+  printf '[[tools.other]]\nversion = "1"\n'
+} > "$1.lock"
+-- bin/go --
+#!/bin/bash
+# go build -trimpath -o OUT ./cmd/devvm-basebuild, here: OUT prints the
+# VERSION of the folder it's built in. It fails for the VERSION that
+# FAIL_BUILD names.
+set -eu
+[[ $1 == build && $2 == -trimpath && $3 == -o && $5 == ./cmd/devvm-basebuild && $CGO_ENABLED == 0 ]] ||
+  { echo "go: no fake for $*" >&2; exit 1; }
+[[ $(cat VERSION) != "${FAIL_BUILD:-}" ]] || { echo "go: a build that fails" >&2; exit 1; }
+printf '#!/bin/sh\necho %s\n' "$(cat VERSION)" > "$4"
+chmod 755 "$4"

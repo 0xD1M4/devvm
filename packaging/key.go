@@ -10,6 +10,7 @@ package packaging
 
 import (
 	"embed"
+	"io/fs"
 	"strings"
 )
 
@@ -22,23 +23,27 @@ var files embed.FS
 // it (minisign.pub's second line), or "" when this build has none.
 func MinisignKey() string { return publicKey("minisign.pub") }
 
-// Key is the public half of the key in keys/name, such as release-ci.pub
-// (minisign.KeyFile), as minisign -P takes it, or "" when this build has
-// none.
-func Key(name string) string { return publicKey("keys/" + name) }
+// Trusted is the public half of the key in keys/name that devvm trusts,
+// such as release-ci.pub (minisign.KeyFile), as minisign -P takes it, or
+// "" when this build has none or it's a placeholder, which nobody holds
+// the secret half of. devvm's key checks and devvm-basebuild's read the
+// keys through it.
+func Trusted(name string) string { return trusted(files, name) }
 
-// Placeholder is whether the key in keys/name is a placeholder: a key
-// marked PLACEHOLDER in its comment, a stand-in whose secret half nobody
-// holds, which scripts/release.sh refuses to build a release with, and
-// which no devvm trusts. None is committed: keys/ has no key until the
-// real ones are made.
-func Placeholder(name string) bool {
-	b, err := files.ReadFile("keys/" + name)
-	return err == nil && placeholder(b)
+// trusted is Trusted for the files of fsys.
+func trusted(fsys fs.FS, name string) string {
+	b, err := fs.ReadFile(fsys, "keys/"+name)
+	if err != nil || placeholder(b) {
+		return ""
+	}
+	return keyLine(b)
 }
 
 // placeholder is whether a key file, as minisign writes one, is marked
-// PLACEHOLDER in its comment, its first line.
+// PLACEHOLDER in its comment, its first line: a stand-in whose secret half
+// nobody holds, which scripts/release.sh refuses to build a release with,
+// and which no devvm trusts (Trusted). None is committed: keys/ has no key
+// until the real ones are made.
 func placeholder(file []byte) bool {
 	first, _, _ := strings.Cut(string(file), "\n")
 	return strings.Contains(first, "PLACEHOLDER")
@@ -51,6 +56,12 @@ func publicKey(path string) string {
 	if err != nil {
 		return ""
 	}
+	return keyLine(b)
+}
+
+// keyLine is the second line of b, a minisign public key file, or "" when
+// it isn't two lines.
+func keyLine(b []byte) string {
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	if len(lines) != 2 {
 		return ""

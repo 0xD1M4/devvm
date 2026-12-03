@@ -166,7 +166,7 @@ func (p publish) write(root build.Root) error {
 		}},
 	}
 	data, _ := json.MarshalIndent(fr, "", "  ") // strings, numbers and slices of them: it can't fail
-	return writeNew(filepath.Join(p.out, "index-"+p.arch+".json"), append(data, '\n'))
+	return writeNew(filepath.Join(p.out, fragmentName(p.arch)), append(data, '\n'))
 }
 
 // writeNew writes data to a new file at name, readable by all as what's

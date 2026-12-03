@@ -43,6 +43,16 @@ func (k Key) Public() string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
+// SecretFile is k's secret key file, as minisign -G -W writes one with no
+// password: an untrusted comment, then base64 of the algorithm, no KDF,
+// BLAKE2b's name, a zero salt and limits, the key ID, the secret key and
+// a zero checksum, which minisign leaves for a key it doesn't encrypt.
+func (k Key) SecretFile() []byte {
+	raw := append([]byte("Ed\x00\x00B2"), make([]byte, 32+8+8)...)
+	raw = append(append(append(raw, k.id[:]...), k.priv...), make([]byte, blake2b.Size256)...)
+	return []byte("untrusted comment: minisign secret key\n" + base64.StdEncoding.EncodeToString(raw) + "\n")
+}
+
 // Sign returns a minisign signature file for data, prehashed (ED), with
 // trusted as its trusted comment, as minisign -S -t writes it.
 func (k Key) Sign(data []byte, trusted string) []byte {

@@ -114,8 +114,7 @@ func keysOf(kind minisign.Kind, override string) map[minisign.Role]string {
 		return keys
 	}
 	for _, r := range minisign.Roles() {
-		name := minisign.KeyFile(kind, r)
-		if k := packaging.Key(name); k != "" && !packaging.Placeholder(name) {
+		if k := packaging.Trusted(minisign.KeyFile(kind, r)); k != "" {
 			keys[r] = k
 		}
 	}

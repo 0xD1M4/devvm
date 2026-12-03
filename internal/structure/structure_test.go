@@ -353,6 +353,7 @@ func devvmExecSites() map[string]string {
 		"internal/cosign/build.go":               "devvm-cosign's git and release.sh, its own program's, logged to the journal and the build's log",
 		"internal/cosign/notify.go":              "devvm-cosign's notify command, the maintainer's own, with a fixed environment, logged to the journal",
 		"internal/basebuild/container.go":        "devvm-basebuild's docker or podman, its own program's, the build's container, logged to its stderr",
+		"internal/basebuild/plan.go":             "CI's plan: each release's own devvm-basebuild, whose root's key is read, its errors in the plan's",
 		"internal/backend/lima/limactl.go":       "limactl's command, which Lima's Runner runs into the run log",
 		"internal/backend/lima/lima.go":          "qemu-img's command, which Lima's Runner runs",
 		"internal/backend/lima/oci.go":           "docker save's command, which Lima's Runner runs",

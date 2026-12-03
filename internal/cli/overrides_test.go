@@ -78,7 +78,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	// The release keys are keys/'s: none until they're made, or all three.
 	have := 0
 	for _, r := range minisign.Roles() {
-		want := packaging.Key(minisign.KeyFile(minisign.Release, r))
+		want := packaging.Trusted(minisign.KeyFile(minisign.Release, r))
 		if want != "" {
 			have++
 		}
@@ -95,11 +95,7 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 		t.Errorf("the published base's URL %q", env.BaseURL)
 	}
 	for _, r := range minisign.Roles() {
-		name := minisign.KeyFile(minisign.Base, r)
-		want := packaging.Key(name)
-		if packaging.Placeholder(name) {
-			want = ""
-		}
+		want := packaging.Trusted(minisign.KeyFile(minisign.Base, r))
 		if k, ok := env.BaseKeys[r]; k != want || ok != (want != "") {
 			t.Errorf("the base %s key %q, want %q", r, k, want)
 		}
@@ -117,11 +113,7 @@ func TestKeysOf(t *testing.T) {
 	for _, kind := range []minisign.Kind{minisign.Base, minisign.Release} {
 		got := keysOf(kind, "")
 		for _, r := range minisign.Roles() {
-			name := minisign.KeyFile(kind, r)
-			want := packaging.Key(name)
-			if packaging.Placeholder(name) {
-				want = ""
-			}
+			want := packaging.Trusted(minisign.KeyFile(kind, r))
 			if k, ok := got[r]; k != want || ok != (want != "") {
 				t.Errorf("%s's %s key %q, want %q", kind, r, k, want)
 			}

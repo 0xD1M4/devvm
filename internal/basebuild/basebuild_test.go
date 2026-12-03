@@ -9,12 +9,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/baseindex"
@@ -28,6 +31,7 @@ import (
 // time, an architecture of the two, a runtime of the two, build's --out,
 // and nothing else.
 func TestParse(t *testing.T) {
+	sum := strings.Repeat("a", 64)
 	for _, c := range []struct {
 		cmd  string
 		args []string
@@ -43,6 +47,29 @@ func TestParse(t *testing.T) {
 		{"key", []string{"--snapshot", "20261128T000000Z", "extra"}, "no arguments"},
 		{"build", []string{"--snapshot", "20261128T000000Z"}, "needs --out"},
 		{"build", []string{"--snapshot", "20261128T000000Z", "--out", "o", "--runtime", "lima"}, "docker or podman"},
+		{"build", []string{"--snapshot", "20261128T000000Z", "--out", "o", "--tries", "3"}, ""},
+		{"build", []string{"--snapshot", "20261128T000000Z", "--out", "o", "--tries", "0"}, "1 to 5"},
+		{"build", []string{"--snapshot", "20261128T000000Z", "--out", "o", "--tries", "9"}, "1 to 5"},
+		{"window", []string{"--releases", "r.json"}, ""},
+		{"window", []string{"--releases", "r.json", "--waiting", "v0.2.1"}, ""},
+		{"window", []string{"--releases", "r.json", "--tags", "t"}, ""},
+		{"window", nil, "needs --releases"},
+		{"window", []string{"--releases", "r.json", "--snapshot", "20261128T000000Z"}, "not defined"},
+		{"plan", []string{"--recipes", "r", "--out", "o"}, ""},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--force"}, ""},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--resign", "--snapshot", "20261128T000000Z"}, ""},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--resign", "--force"}, "not both"},
+		{"plan", []string{"--out", "o"}, "needs --recipes and --out"},
+		{"plan", []string{"--recipes", "r", "--out", "o", "--snapshot", "x"}, "snapshot's time"},
+		{"compare", []string{"--plan", "p", "--plan-sha256", sum, "--builds", "b"}, ""},
+		{"compare", []string{"--plan", "p", "--plan-sha256", sum}, "needs --plan, --plan-sha256 and --builds"},
+		{"compare", []string{"--plan", "p", "--builds", "b"}, "needs --plan, --plan-sha256 and --builds"},
+		{"index", []string{"--plan", "p", "--plan-sha256", sum, "--builds", "b", "--out", "o"}, ""},
+		{"index", []string{"--plan", "p", "--plan-sha256", sum, "--out", "o"}, ""},
+		{"index", []string{"--plan", "p", "--plan-sha256", sum, "--builds", "b"}, "needs --plan, --plan-sha256 and --out"},
+		{"index", []string{"--plan", "p", "--plan-sha256", "abc", "--out", "o"}, "a SHA-256"},
+		{"sign", []string{"--index", "i"}, ""},
+		{"sign", nil, "needs --index"},
 		{"publish", nil, "no command"},
 	} {
 		_, err := parse(c.cmd, c.args)
@@ -56,7 +83,7 @@ func TestParse(t *testing.T) {
 // own files works out alike; a usage error exits 2.
 func TestMainKey(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := Main(t.Context(), []string{"key", "--snapshot", "20261128T000000Z", "--arch", "arm64"}, &out, &errs); code != 0 {
+	if code := Main(t.Context(), []string{"key", "--snapshot", "20261128T000000Z", "--arch", "arm64"}, nil, &out, &errs); code != 0 {
 		t.Fatalf("exit %d: %s", code, errs.String())
 	}
 	o := opts{arch: "arm64", log: &errs, reporter: newLogReporter(t.Context(), &errs)}
@@ -69,7 +96,7 @@ func TestMainKey(t *testing.T) {
 		t.Errorf("amd64's key %q, arm64's %q, %v", other, want, err)
 	}
 	for _, args := range [][]string{nil, {"key"}, {"nope"}} {
-		if code := Main(t.Context(), args, &out, &errs); code != 2 {
+		if code := Main(t.Context(), args, nil, &out, &errs); code != 2 {
 			t.Errorf("%q: exit %d", args, code)
 		}
 	}
@@ -90,7 +117,7 @@ func TestBuildRefusesFullOut(t *testing.T) {
 		"build", "--snapshot", "20261128T000000Z", "--out", out, "--runtime", "docker", "--work", t.TempDir(),
 		"--image", "docker.io/library/ubuntu@sha256:" + strings.Repeat("a", 64),
 	}
-	if code := Main(t.Context(), args, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "isn't empty") {
+	if code := Main(t.Context(), args, nil, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "isn't empty") {
 		t.Errorf("exit %d: %s", code, stderr.String())
 	}
 	if _, err := os.Stat(calls); !os.IsNotExist(err) {
@@ -309,6 +336,116 @@ func TestContainer(t *testing.T) {
 	if data, err := os.ReadFile(log); err != nil || string(data) != "rm -f -t 0 devvm-img-0123456789ab\n" { //nolint:gosec // the test's own file
 		t.Errorf("podman's stop: %q, %v", data, err)
 	}
+}
+
+// exitingRuntime is a docker of the test's own that exits with code for
+// each command it runs in a container, but the readying, which exits
+// with ready.
+func exitingRuntime(t *testing.T, ready, code int) string {
+	t.Helper()
+	rt := filepath.Join(t.TempDir(), "docker")
+	script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\ncase $* in exec*' sh -c '*) exit %d ;; exec*) exit %d ;; esac\n", ready, code)
+	if err := os.WriteFile(rt, []byte(script), 0o700); err != nil { //nolint:gosec // G306: a fake command, which must run
+		t.Fatal(err)
+	}
+	return rt
+}
+
+// A step that reached none of what it downloads from (75), and
+// slim/build.sh's own that reached Ubuntu's archive but not its snapshot
+// service (76), are unreachable, with their codes, as a readying that
+// failed is (75): another try may get through. A step's other codes, and
+// a 76 of a step in the root, any tool's, aren't.
+func TestContainerUnreachable(t *testing.T) {
+	img := "ubuntu@sha256:" + strings.Repeat("a", 64)
+	build := image.Step{Name: backend.SlimBuildScript, Data: []byte("x\n"), Root: true}
+	inRoot := image.Step{Name: "base.sh", Data: []byte("x\n"), Chroot: backend.SlimRoot}
+	for _, c := range []struct {
+		name        string
+		ready, code int
+		step        *image.Step // nil for the readying
+		want        int
+	}{
+		{"75", 0, 75, &build, 75},
+		{"76", 0, 76, &build, 76},
+		{"76 in the root", 0, 76, &inRoot, 1},
+		{"1", 0, 1, &build, 1},
+		{"the readying", 100, 0, nil, 75},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctr := &Container{Runtime: exitingRuntime(t, c.ready, c.code), Image: img, Arch: "arm64", Name: "devvm-img-0123456789ab", Logs: &bytes.Buffer{}}
+			err := ctr.Start(t.Context())
+			if c.step != nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = ctr.Step(t.Context(), *c.step, nil)
+			}
+			if err == nil || exitCode(err) != c.want {
+				t.Errorf("%v: exit %d, want %d", err, exitCode(err), c.want)
+			}
+		})
+	}
+}
+
+// A build is tried again, out emptied first, after a failure another try
+// may mend, up to its tries, and gives up with that failure's code; any
+// other failure ends it at once.
+func TestTries(t *testing.T) {
+	unreachable := &unreachableError{code: 76, err: errors.New("no snapshot")}
+	for _, c := range []struct {
+		name  string
+		fails []error // each try's, nil once it builds
+		tries int
+		want  int // tries made
+		code  int
+	}{
+		{"built", []error{nil}, 3, 1, 0},
+		{"built at the second", []error{unreachable, nil}, 3, 2, 0},
+		{"a snapshot not pinned", []error{fmt.Errorf("pinning: %w", msg.SnapshotUnreachable("u")), nil}, 3, 2, 0},
+		{"a snapshot never pinned", []error{msg.SnapshotUnreachable("u"), msg.SnapshotUnreachable("u")}, 2, 2, 76},
+		{"unreachable", []error{unreachable, unreachable, unreachable}, 3, 3, 76},
+		{"failed", []error{errors.New("a script failed"), nil}, 3, 1, 1},
+		{"one try", []error{unreachable, nil}, 1, 1, 76},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				var log bytes.Buffer
+				o := opts{out: out, tries: c.tries, log: &log, wait: retryWait}
+				n, start := 0, time.Now()
+				err := o.withTries(t.Context(), func(context.Context) error {
+					if entries, _ := os.ReadDir(out); len(entries) > 0 {
+						t.Errorf("try %d: out holds %d files", n+1, len(entries))
+					}
+					if waited := time.Since(start); waited != time.Duration(n)*retryWait {
+						t.Errorf("try %d after %s", n+1, waited)
+					}
+					err := c.fails[n]
+					n++
+					if err != nil {
+						_ = os.WriteFile(filepath.Join(out, "part"), nil, 0o600)
+					}
+					return err
+				})
+				if n != c.want || exitCode(err) != c.code {
+					t.Errorf("%d tries, %v (%d); want %d, %d\n%s", n, err, exitCode(err), c.want, c.code, log.String())
+				}
+			})
+		})
+	}
+	// A run that ends while a build waits to be tried again ends at once,
+	// with no try more.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		o := opts{out: t.TempDir(), tries: 3, log: &bytes.Buffer{}, wait: retryWait}
+		n := 0
+		time.AfterFunc(retryWait/2, cancel)
+		err := o.withTries(ctx, func(context.Context) error { n++; return unreachable })
+		if n != 1 || !errors.Is(err, context.Canceled) {
+			t.Errorf("%d tries, %v", n, err)
+		}
+	})
 }
 
 // tarGz is a tar in gzip of files, in order, each name then its data.

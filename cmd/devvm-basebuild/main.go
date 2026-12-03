@@ -18,7 +18,7 @@ func main() {
 	// The run's own context, ended by Ctrl+C or TERM, which ends the
 	// build and deletes its container.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := basebuild.Main(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	code := basebuild.Main(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }

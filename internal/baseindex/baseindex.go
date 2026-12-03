@@ -160,8 +160,9 @@ var (
 	innerName = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}$`)
 )
 
-// arches are the architectures a base is published for.
-func arches() []string { return []string{"arm64", "amd64"} }
+// Arches are the architectures a base is published for, in the order an
+// index lists them.
+func Arches() []string { return []string{"arm64", "amd64"} }
 
 // The layouts of the index's times.
 const (
@@ -313,7 +314,7 @@ func (i Index) entries() error {
 // commit, and its files, a base and a record.
 func (i Index) root(r Root, names map[string]bool) error {
 	switch {
-	case !entryKey.MatchString(r.Key) || !slices.Contains(arches(), r.Arch) || !entryKey.MatchString(r.Kernel):
+	case !entryKey.MatchString(r.Key) || !slices.Contains(Arches(), r.Arch) || !entryKey.MatchString(r.Kernel):
 		return fmt.Errorf("not a root's key, architecture and kernel: %q %q %q", r.Key, r.Arch, r.Kernel)
 	case !releaseTag.MatchString(r.Tag) || !commitSum.MatchString(r.Commit):
 		return fmt.Errorf("not a release's tag and commit: %q %q", r.Tag, r.Commit)
@@ -325,7 +326,7 @@ func (i Index) root(r Root, names map[string]bool) error {
 // kernel and perhaps a full set of modules.
 func (i Index) kernel(k Kernel, names map[string]bool) error {
 	switch {
-	case !entryKey.MatchString(k.Key) || !slices.Contains(arches(), k.Arch):
+	case !entryKey.MatchString(k.Key) || !slices.Contains(Arches(), k.Arch):
 		return fmt.Errorf("not a kernel's key and architecture: %q %q", k.Key, k.Arch)
 	case !version.MatchString(k.PackageVersion) || !version.MatchString(k.Release) || !version.MatchString(k.Busybox):
 		return fmt.Errorf("not a kernel's versions: %q %q %q", k.PackageVersion, k.Release, k.Busybox)

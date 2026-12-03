@@ -12,9 +12,9 @@ name: Release
 # approval for each run, and only v* tags may use it (docs/content/docs/contributing/maintaining.md's
 # CI's release workflow).
 #
-# The published base's workflow, base.yml, isn't here yet: it comes with the published base, as a
-# workflow of its own beside this one, with its own environment, key and artifact, base, which the
-# co-signer already reads (cosigner.md's Bases).
+# Once a release is handed over, its last job starts the published base's workflow, base.yml, on
+# main, naming the release, so its base is built without waiting for the schedule
+# (maintaining.md's CI's base workflow).
 on:
   push:
     tags: ["v*"]
@@ -95,3 +95,20 @@ jobs:
           # Until the co-signer has published it, and a release waits for the maintainer while it
           # bridges from the old key: the most a public repo keeps an artifact.
           retention-days: 90
+
+  # The release's base: base.yml on main, never the tag's, with this release as the one that waits
+  # for its base. Its token can start a workflow on any ref, cancel runs and delete artifacts; what
+  # keeps the base key safe is the base environment, which only main may use.
+  base:
+    name: Build its base
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write # starts base.yml
+    steps:
+      - name: Start base.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh workflow run base.yml --repo "$GITHUB_REPOSITORY" --ref main -f waiting="$TAG"

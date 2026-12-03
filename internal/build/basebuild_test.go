@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -163,6 +164,33 @@ func TestBaseBuildBundle(t *testing.T) {
 	}
 	if _, err := os.Stat(st.b.Dirs.KernelFile(key, "modules-full.erofs")); err != nil {
 		t.Errorf("the full set: %v", err)
+	}
+}
+
+// CI's plan reads a snapshot as a build would: Pin pins it as devvm does,
+// and Kernel is the newest kernel its updates and security pockets have
+// for the build's architecture, dated against the snapshot's own time,
+// not this machine's; an archive the snapshot doesn't have fails.
+func TestBaseBuildSnapshot(t *testing.T) {
+	st, bb, _ := baseBuild(t)
+	const at = "20251210T230000Z"
+	pin, err := bb.Pin(t.Context(), at)
+	if err != nil || pin.Time != at || !slices.Equal(st.snaps.pins, []string{at}) {
+		t.Errorf("Pin: %+v, %v, pinned %q", pin, err, st.snaps.pins)
+	}
+	dir := t.TempDir()
+	st.b.SnapshotURL = "file://" + dir
+	// A year before this test was written, so any clock that runs it would
+	// find these pockets over a week stale; dated against the snapshot's
+	// own time, they're a day old.
+	if err := st.s.Live(filepath.Join(dir, at), "7.0.0-45", "7.0.0-45.45", time.Date(2025, 12, 9, 23, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := bb.Kernel(t.Context(), at); err != nil || v != "7.0.0-45.45" {
+		t.Errorf("Kernel: %q, %v", v, err)
+	}
+	if v, err := bb.Kernel(t.Context(), "20251209T230000Z"); err == nil {
+		t.Errorf("a snapshot that isn't there: %q", v)
 	}
 }
 

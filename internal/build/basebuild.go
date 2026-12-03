@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/devvmhq/devvm/internal/backend"
 	"github.com/devvmhq/devvm/internal/image"
@@ -61,9 +62,9 @@ func (b BaseBuild) RootKey(at string) (string, error) {
 	return p.Root, err
 }
 
-// pin is the snapshot of time at, its InRelease files fetched and
+// Pin is the snapshot of time at, its InRelease files fetched and
 // checked, as devvm pins one.
-func (b BaseBuild) pin(ctx context.Context, at string) (state.SnapshotPin, error) {
+func (b BaseBuild) Pin(ctx context.Context, at string) (state.SnapshotPin, error) {
 	snaps, err := Builds(b).snapshots()
 	if err != nil {
 		return state.SnapshotPin{}, err
@@ -71,11 +72,32 @@ func (b BaseBuild) pin(ctx context.Context, at string) (state.SnapshotPin, error
 	return snaps.Snapshot(ctx, at)
 }
 
+// Kernel is the newest kernel the snapshot of time at has for Env's Arch,
+// as the daily check reads the live archive (ubuntu.Finder.Kernel), at
+// the snapshot service (SnapshotURL's) instead, and dated against the
+// snapshot's own time: "" when its pockets with updates name none.
+func (b BaseBuild) Kernel(ctx context.Context, at string) (string, error) {
+	when, err := ubuntu.ParseSnapshotTime(at)
+	if err != nil {
+		return "", err
+	}
+	f, err := Archive(b).finder()
+	if err != nil {
+		return "", err
+	}
+	f.Arch, f.Now = archOf(b.Arch), func() time.Time { return when }
+	v, err := f.Kernel(ctx, cmp.Or(b.SnapshotURL, ubuntu.SnapshotURL)+"/"+at, time.Time{})
+	if errors.Is(err, ubuntu.ErrNoKernel) {
+		return "", nil
+	}
+	return v, err
+}
+
 // Root builds the root at the snapshot of time at with r, in which it
 // runs every step of the recipe, and keeps what the build gives back
 // once it checks out, as devvm's own build does.
 func (b BaseBuild) Root(ctx context.Context, r backend.Steps, at string) (Root, error) {
-	pin, err := b.pin(ctx, at)
+	pin, err := b.Pin(ctx, at)
 	if err != nil {
 		return Root{}, err
 	}
@@ -124,7 +146,7 @@ func (b BaseBuild) Root(ctx context.Context, r backend.Steps, at string) (Root, 
 // set of modules, as devvm update's build of one does, with r, and keeps it
 // once it checks out; it returns its key.
 func (b BaseBuild) Bundle(ctx context.Context, r backend.Steps, at string) (string, error) {
-	pin, err := b.pin(ctx, at)
+	pin, err := b.Pin(ctx, at)
 	if err != nil {
 		return "", err
 	}
