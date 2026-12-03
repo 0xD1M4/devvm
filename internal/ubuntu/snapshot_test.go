@@ -1,8 +1,10 @@
 package ubuntu
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/devvmhq/devvm/internal/msg"
@@ -130,6 +133,97 @@ func TestSnapshot(t *testing.T) {
 		}
 		if !p.Pinned.Equal(then()) {
 			t.Errorf("pinned at %s", p.Pinned)
+		}
+	}
+}
+
+// roundTrip is an http.RoundTripper of a function.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// failing is a snapshot service at fake://snap that answers 503 to the
+// first fails requests for each file, then serves dir's, counting the
+// requests for each path.
+func failing(dir string, fails int, tries map[string]int) roundTrip {
+	return func(r *http.Request) (*http.Response, error) {
+		tries[r.URL.Path]++
+		if tries[r.URL.Path] <= fails {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable", Body: http.NoBody, Request: r}, nil
+		}
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(r.URL.Path))) //nolint:gosec // the test's own folder
+		if err != nil {
+			return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found", Body: http.NoBody, Request: r}, nil //nolint:nilerr // a file the server doesn't have is its 404
+		}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
+	}
+}
+
+// The snapshot service is tried again for over a minute, waiting longer
+// each time, as it has answered 502 and 503 for minutes at a time: six
+// failures in a row still pin, a seventh doesn't, and a file it doesn't
+// have (404) isn't asked for again.
+func TestSnapshotTriedAgain(t *testing.T) {
+	t.Parallel()
+	k := ubuntutest.NewKey()
+	dir := snapshotDir(t, k, nil)
+	// 1, 2, 4, 8, 16 and 32 s before each try after a file's first: for
+	// each of the three files, or for the first alone, which fails.
+	for _, c := range []struct {
+		fails  int
+		want   string
+		waited time.Duration
+	}{{6, "", 3 * 63 * time.Second}, {7, "snapshot_unreachable", 63 * time.Second}} {
+		synctest.Test(t, func(t *testing.T) {
+			tries := map[string]int{}
+			f := snapshotFinder("fake://snap", k)
+			f.RetryDelay = time.Second
+			f.Client.Transport().RegisterProtocol("fake", failing(dir, c.fails, tries))
+			start := time.Now()
+			_, err := f.Snapshot(t.Context(), snapshotAt)
+			first := "/" + snapshotAt + "/dists/" + Series + "/InRelease"
+			switch {
+			case c.want == "" && err != nil:
+				t.Fatalf("%d failures: %v", c.fails, err)
+			case c.want != "":
+				wantMsg(t, err, c.want)
+				if tries[first] != 7 {
+					t.Errorf("%d failures: asked %d times, want 7", c.fails, tries[first])
+				}
+			}
+			if waited := time.Since(start); waited < c.waited || waited > c.waited+time.Second {
+				t.Errorf("%d failures: waited %s, want %s", c.fails, waited, c.waited)
+			}
+		})
+	}
+	tries := map[string]int{}
+	f := snapshotFinder("fake://snap", k)
+	f.Client.Transport().RegisterProtocol("fake", failing(t.TempDir(), 0, tries))
+	_, err := f.Snapshot(t.Context(), snapshotAt)
+	wantMsg(t, err, "snapshot_unreachable")
+	if n := tries["/"+snapshotAt+"/dists/"+Series+"/InRelease"]; n != 1 {
+		t.Errorf("a missing file was asked for %d times", n)
+	}
+}
+
+// Every fetch from the snapshot service, Ubuntu's or the one a test build
+// names, gets its longer retries, the kernel check's lists at a snapshot
+// among them; any other server gets the usual three.
+func TestRetriesFor(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		snapshot, u string
+		want        int
+	}{
+		{"", SnapshotURL + "/" + snapshotAt + "/dists/resolute/InRelease", snapshotRetries},
+		{"", SnapshotURL + "/" + snapshotAt + "/dists/resolute-updates/main/binary-arm64/Packages.gz", snapshotRetries},
+		{"file:///tmp/snap", "file:///tmp/snap/" + snapshotAt + "/dists/resolute/InRelease", snapshotRetries},
+		{"file:///tmp/snap", SnapshotURL + "/x", retries},
+		{"", "http://ports.ubuntu.com/ubuntu-ports/dists/resolute-updates/InRelease", retries},
+		{"", SnapshotURL + "x/y", retries},
+	} {
+		if got := (&Finder{SnapshotURL: c.snapshot}).retriesFor(c.u); got != c.want {
+			t.Errorf("%s with %q: %d, want %d", c.u, c.snapshot, got, c.want)
 		}
 	}
 }

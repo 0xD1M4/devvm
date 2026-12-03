@@ -58,6 +58,11 @@ const (
 	timeout = 60 * time.Second // per request, body included
 	maxBody = 4 << 20          // the listing and SHA256SUMS are a few KB
 	retries = 3
+	// snapshotRetries is how many times a fetch from the snapshot service
+	// is tried again, waiting RetryDelay and then twice as long each time:
+	// from a second, over a minute in all, as the service has stalled and
+	// answered 502 and 503 for minutes at a time.
+	snapshotRetries = 6
 )
 
 // Image is Ubuntu's cloud image for the host.
@@ -309,19 +314,35 @@ func (f *Finder) verify(ctx context.Context, rel string, sums []byte) error {
 	return nil
 }
 
-// fetch returns what's at u, trying again after failures that may pass
-// (fetch.Transient: no answer, 408, 429, 5xx).
+// fetch returns what's at u, at most maxBody of it, trying again after
+// failures that may pass (fetch.Transient: no answer, 408, 429, 5xx), as
+// often as retriesFor says.
 func (f *Finder) fetch(ctx context.Context, u string) ([]byte, error) {
+	return f.get(ctx, f.Client, u, maxBody)
+}
+
+// get returns what's at u through c, at most limit of it, trying again
+// after failures that may pass, as often as retriesFor says.
+func (f *Finder) get(ctx context.Context, c *fetch.Client, u string, limit int64) ([]byte, error) {
 	var body []byte
-	err := fetch.Retry(ctx, retries, f.RetryDelay, func() (bool, error) {
+	err := fetch.Retry(ctx, f.retriesFor(u), f.RetryDelay, func() (bool, error) {
 		var err error
-		body, err = fetch.Get(ctx, f.Client, u, maxBody)
+		body, err = fetch.Get(ctx, c, u, limit)
 		return fetch.Transient(err), err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return body, nil
+}
+
+// retriesFor is how many times a fetch of u is tried again: snapshotRetries
+// for the snapshot service's, retries for any other server's.
+func (f *Finder) retriesFor(u string) int {
+	if strings.HasPrefix(u, cmp.Or(f.SnapshotURL, SnapshotURL)+"/") {
+		return snapshotRetries
+	}
+	return retries
 }
 
 // failed is the error for fetching u that failed with err: the context's

@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/devvmhq/devvm/internal/fetch"
 )
 
 // The daily check for a newer kernel for slim VMs reads Ubuntu's live
@@ -122,12 +120,7 @@ func (f *Finder) suiteKernel(ctx context.Context, base, suite string, notBefore 
 	if list.Size > listGzMax {
 		return "", errors.New(lu + " is over its cap")
 	}
-	var gz []byte
-	err = fetch.Retry(ctx, retries, f.RetryDelay, func() (bool, error) {
-		var err error
-		gz, err = fetch.Get(ctx, f.Client, lu, listGzMax)
-		return fetch.Transient(err), err
-	})
+	gz, err := f.get(ctx, f.Client, lu, listGzMax)
 	if err != nil {
 		return "", err
 	}
