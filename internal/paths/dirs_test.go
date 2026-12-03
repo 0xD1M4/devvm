@@ -109,6 +109,7 @@ func TestFiles(t *testing.T) {
 		{d.PublishedLock(), "/d/images/locks/published"},
 		{d.Downloads(), "/d/images/.downloads"},
 		{d.Download("ab"), "/d/images/.downloads/ab"},
+		{d.DownloadLock("ab"), "/d/images/locks/download-ab"},
 		{d.ImagePackages("k"), "/d/images/k/packages"},
 		{d.Packages(), "/d/packages"},
 		{d.PackageFile("ab12"), "/d/packages/ab12.deb"},

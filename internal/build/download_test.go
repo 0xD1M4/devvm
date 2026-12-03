@@ -26,6 +26,7 @@ import (
 	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
+	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/ubuntu"
 )
@@ -229,6 +230,11 @@ func TestDownloadBase(t *testing.T) {
 	if left, _ := os.ReadDir(d.b.Dirs.Downloads()); len(left) != 0 {
 		t.Errorf("downloads left: %v", left)
 	}
+	// The snapshot this machine accepted rises once a download has taken
+	// it, its record's dates checked.
+	if acc, err := state.ReadPublished(d.b.Dirs); err != nil || acc.Snapshot != d.s.At || acc.Serial != dlSerial {
+		t.Errorf("published.json %+v, %v", acc, err)
+	}
 	if !slices.Contains(d.said.Names(), "base_downloaded tag="+baseindex.Tag(dlSerial)) {
 		t.Errorf("said %q", d.said.Names())
 	}
@@ -411,8 +417,12 @@ func TestDownloadFallsBack(t *testing.T) {
 			if !slices.ContainsFunc(d.said.Names(), func(s string) bool { return strings.HasPrefix(s, tc.want) }) {
 				t.Errorf("said %q, want %s", d.said.Names(), tc.want)
 			}
-			if left, _ := os.ReadDir(d.b.Dirs.Downloads()); slices.ContainsFunc(left, func(e os.DirEntry) bool { return !strings.HasPrefix(e.Name(), ".") }) {
+			if left, _ := os.ReadDir(d.b.Dirs.Downloads()); len(left) != 0 {
 				t.Errorf("downloads left: %v", left)
+			}
+			// No download took a snapshot, so none is accepted.
+			if acc, err := state.ReadPublished(d.b.Dirs); err == nil && acc.Snapshot != "" {
+				t.Errorf("published.json %+v", acc)
 			}
 		})
 	}
@@ -541,6 +551,67 @@ func (d *dlTest) fileOf(p buildtest.Publication, role string) baseindex.File {
 		}
 	}
 	return baseindex.File{}
+}
+
+// Base is made from a download holding its bundle's lock, though the
+// bundle is kept already, so devvm gc can't delete the bundle base boots
+// meanwhile, and each downloaded file's own lock, so two devvms whose
+// images share a file never write it at once. A failure of this
+// machine's, such as the backend's, keeps what came for the next run,
+// which downloads nothing again.
+func TestDownloadLocks(t *testing.T) {
+	d := newDLTest(t)
+	p := d.publish(t, d.root, nil)
+	if err := d.build(t); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := d.imported()
+	if err := (Images{d.b}).DeleteKey(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	base := d.fileOf(p, baseindex.RoleBase)
+	var held []bool
+	d.f.OnCall = func(method string) {
+		if method != "ImportBase" {
+			return
+		}
+		for _, path := range []string{mustLock(t, d.b.Dirs, p.Kernel.Key), d.b.Dirs.DownloadLock(base.SHA256)} {
+			h, err := platform.LockHeld(path)
+			held = append(held, h && err == nil)
+		}
+	}
+	d.f.Errs = map[string]error{"ImportBase": errors.New("the backend failed")}
+	d.b.looked = false
+	if err := d.build(t); err == nil || !strings.Contains(err.Error(), "the backend failed") {
+		t.Fatalf("got %v", err)
+	}
+	if !slices.Equal(held, []bool{true, true}) {
+		t.Errorf("locks held as base was made: %v", held)
+	}
+	if _, err := os.Stat(d.b.Dirs.Download(base.SHA256)); err != nil {
+		t.Errorf("the download went: %v", err)
+	}
+	asked := len(d.srv.Ranges(base.Name))
+	d.f.Errs, d.b.looked = nil, false
+	if err := d.build(t); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(d.srv.Ranges(base.Name)); got != asked {
+		t.Errorf("the base's file asked for again: %d, then %d", asked, got)
+	}
+	if left, _ := os.ReadDir(d.b.Dirs.Downloads()); len(left) != 0 {
+		t.Errorf("downloads left: %v", left)
+	}
+}
+
+// mustLock is the path of the image lock of key.
+func mustLock(t *testing.T, d paths.Dirs, key string) string {
+	t.Helper()
+	path, err := state.ImageLock(d, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // Two devvms that make base at once download it once: the second waits

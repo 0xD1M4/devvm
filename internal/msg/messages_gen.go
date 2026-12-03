@@ -713,7 +713,7 @@ func BaseDownloadBackend(backend string) M {
 	return M{id: "base_download_backend", vals: []val{{"backend", backend}}}
 }
 
-// BaseDownloadNone is [base_download_none]: "devvm has no published base to download, so it builds base on this machine: {{.why}}."
+// BaseDownloadNone is [base_download_none]: "devvm has no published base to download ({{.why}}), so it builds base on this machine."
 func BaseDownloadNone(why string) M {
 	return M{id: "base_download_none", vals: []val{{"why", why}}}
 }
@@ -728,7 +728,7 @@ func BaseDownloadOlder(pinned string, published string) M {
 	return M{id: "base_download_older", vals: []val{{"pinned", pinned}, {"published", published}}}
 }
 
-// BaseDownloadRefused is [base_download_refused]: "devvm refused its published base, so it builds base on this machine: {{.why}}."
+// BaseDownloadRefused is [base_download_refused]: "devvm refused its published base ({{.why}}), so it builds base on this machine."
 func BaseDownloadRefused(why string) M {
 	return M{id: "base_download_refused", vals: []val{{"why", why}}}
 }
@@ -738,9 +738,14 @@ func BaseDownloadStalled(why string) M {
 	return M{id: "base_download_stalled", vals: []val{{"why", why}}}
 }
 
-// BaseDownloadUnreachable is [base_download_unreachable]: "devvm couldn't reach its published base, so it builds base on this machine: {{.why}}."
+// BaseDownloadUnreachable is [base_download_unreachable]: "devvm couldn't reach its published base ({{.why}}), so it builds base on this machine."
 func BaseDownloadUnreachable(why string) M {
 	return M{id: "base_download_unreachable", vals: []val{{"why", why}}}
+}
+
+// BaseDownloadWaiting is [base_download_waiting]: "waiting for another devvm to finish downloading devvm's published base"
+func BaseDownloadWaiting() M {
+	return M{id: "base_download_waiting"}
 }
 
 // BaseDownloaded is [base_downloaded]: "base comes from devvm's published base {{.tag}}, which two of devvm's base keys signed"
@@ -6437,6 +6442,7 @@ var specs = map[string]spec{
 	"base_download_refused":           {fields: []string{"why"}},
 	"base_download_stalled":           {fields: []string{"why"}},
 	"base_download_unreachable":       {fields: []string{"why"}},
+	"base_download_waiting":           {},
 	"base_downloaded":                 {fields: []string{"tag"}},
 	"base_downloading":                {fields: []string{"size", "tag"}},
 	"base_features":                   {fields: []string{"features"}},

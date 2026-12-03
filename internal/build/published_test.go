@@ -139,8 +139,9 @@ func (s *pubSetup) accepted() (state.Published, error) { return state.ReadPublis
 
 // The newest published base, signed by two of three base keys, in date
 // and naming the root and kernel this devvm works out, is taken: its
-// entry is this devvm's, and its serial, snapshot and index are recorded,
-// under a status line. The same index again is taken again.
+// entry is this devvm's, and its serial and index are recorded, under a
+// status line, but not its snapshot, which only a download whose record
+// checked out raises (accepted). The same index again is taken again.
 func TestNewestPublished(t *testing.T) {
 	s := newPubSetup(t)
 	data := s.publish(s.index(pubSerial))
@@ -155,7 +156,7 @@ func TestNewestPublished(t *testing.T) {
 			t.Errorf("NewestPublished: %+v", p)
 		}
 		got, err := s.accepted()
-		if err != nil || got.Serial != pubSerial || got.Snapshot != pubSnapshot || got.Index != sumOf(string(data)) || !got.Read.Equal(pubNow()) {
+		if err != nil || got.Serial != pubSerial || got.Snapshot != "" || got.Index != sumOf(string(data)) || !got.Read.Equal(pubNow()) {
 			t.Errorf("published.json: %+v, %v", got, err)
 		}
 	}
@@ -195,8 +196,8 @@ func TestNewestPublishedRefuses(t *testing.T) {
 			}
 			after, afterErr := s.accepted()
 			switch {
-			case tc.recorded && (afterErr != nil || after.Serial != pubSerial || after.Snapshot != pubSnapshot):
-				t.Errorf("published.json: %+v, %v, want the index's serial and snapshot", after, afterErr)
+			case tc.recorded && (afterErr != nil || after.Serial != pubSerial || after.Snapshot != before.Snapshot):
+				t.Errorf("published.json: %+v, %v, want the index's serial and the snapshot as it was", after, afterErr)
 			case !tc.recorded && (after != before || (beforeErr == nil) != (afterErr == nil)):
 				t.Errorf("published.json went from %+v (%v) to %+v (%v)", before, beforeErr, after, afterErr)
 			}

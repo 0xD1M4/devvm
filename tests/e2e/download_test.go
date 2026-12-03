@@ -17,8 +17,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devvmhq/devvm/assets"
 	"github.com/devvmhq/devvm/internal/baseindex"
 	"github.com/devvmhq/devvm/internal/build/buildtest"
+	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/minisign"
 	"github.com/devvmhq/devvm/internal/ubuntu"
 )
@@ -103,8 +105,9 @@ func (d *pubBase) publish() error {
 	return d.serve(*fr)
 }
 
-// cached is the cache's fragment, when it's of this recipe's root and of
-// a snapshot under 40 days old; nil otherwise.
+// cached is the cache's fragment, when it's of this recipe's root and
+// kernel bundle, by their keys, and of a snapshot under 40 days old; nil
+// otherwise.
 func (d *pubBase) cached(bin string) (*baseindex.Fragment, error) {
 	fr, err := d.fragment()
 	if err != nil {
@@ -120,6 +123,16 @@ func (d *pubBase) cached(bin string) (*baseindex.Fragment, error) {
 	}
 	if strings.TrimSpace(res.Stdout) != fr.Roots[0].Key {
 		return nil, nil // another recipe's
+	}
+	// The bundle's key hashes its own files, which a recipe can change
+	// without changing the root's.
+	if len(fr.Kernels) != 1 || fr.Kernels[0].Key != fr.Roots[0].Kernel {
+		return nil, nil
+	}
+	k := fr.Kernels[0]
+	b, err := image.NewBundle(assets.FS, k.PackageVersion, k.Arch, fr.Snapshot, k.Busybox)
+	if err != nil || b.Key() != k.Key {
+		return nil, nil //nolint:nilerr // another recipe's bundle: build again
 	}
 	d.s.Note("devvm-basebuild's base of " + fr.Snapshot + " from the cache")
 	return fr, nil

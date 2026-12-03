@@ -234,14 +234,14 @@ func checkIndex(keys minisign.Keys, tag string, data []byte, sigs map[minisign.R
 
 // accept records p's index as accepted, under PublishedLock, unless its
 // serial or snapshot is lower than what this machine accepted, or it's
-// another index of the serial it accepted. A record that can't be read
-// refuses every index, naming it, as reading it as none would let an
+// another index of the serial it accepted. It records the serial and the
+// index, not the snapshot, which only a download whose record's dates
+// checked out against Ubuntu's signatures raises (took): an index's claim
+// of a snapshot is only the index's until then. A record that can't be
+// read refuses every index, naming it, as reading it as none would let an
 // older base back in.
 func (b PublishedBases) accept(ctx context.Context, p Published) error {
-	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
-		return err
-	}
-	unlock, err := platform.LockFile(ctx, b.Dirs.PublishedLock(), msg.Waiting(b.Status, msg.BasePublishedWaiting()))
+	unlock, err := b.lock(ctx)
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,35 @@ func (b PublishedBases) accept(ctx context.Context, p Published) error {
 	case p.Index.Snapshot < was.Snapshot:
 		return pubRefused(fmt.Errorf("%s's snapshot %s is older than %s, the newest this machine accepted", baseindex.Tag(p.Index.Serial), p.Index.Snapshot, was.Snapshot))
 	}
-	return state.WritePublished(b.Dirs, state.Published{Serial: p.Index.Serial, Snapshot: p.Index.Snapshot, Index: p.SHA256, Read: b.now()})
+	return state.WritePublished(b.Dirs, state.Published{Serial: p.Index.Serial, Snapshot: was.Snapshot, Index: p.SHA256, Read: b.now()})
+}
+
+// took raises the snapshot this machine accepted to snapshot, a
+// download's, once its record checked out, under PublishedLock; never
+// lower, and nothing when no index is recorded.
+func (b PublishedBases) took(ctx context.Context, snapshot string) error {
+	unlock, err := b.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	was, err := state.ReadPublished(b.Dirs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil || was.Snapshot >= snapshot:
+		return err
+	}
+	was.Snapshot = snapshot
+	return state.WritePublished(b.Dirs, was)
+}
+
+// lock holds PublishedLock, showing the wait.
+func (b PublishedBases) lock(ctx context.Context) (unlock func(), err error) {
+	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
+		return nil, err
+	}
+	return platform.LockFile(ctx, b.Dirs.PublishedLock(), msg.Waiting(b.Status, msg.BasePublishedWaiting()))
 }
 
 // notOlder refuses an index whose snapshot is older than this machine's

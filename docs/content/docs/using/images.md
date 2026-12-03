@@ -172,15 +172,13 @@ The first time devvm needs base on this machine, it downloads devvm's published 
 
 A download that starts and then stalls is the one case that doesn't build: devvm keeps what came and stops, and the next command that needs base goes on from where it stopped, because a network too slow for the download would be slower still for a build. `devvm rebuild base --local` builds base on this machine instead.
 
-To build base, devvm uses a VM of the newest release of Ubuntu's cloud image, which it downloads first, 943 MB, and it pins base's packages, about 300 of them, to Ubuntu's archive as it was an hour before, through Ubuntu's snapshot service. The packages download from Ubuntu's archive, or first from a [mirror you set](settings.md#an-ubuntu-mirror), so a build takes a few minutes on a fast link. A package that the archive no longer lists, such as an older kernel's, comes from the snapshot service itself, which can be much slower.
-
 ```sh
 devvm images rm base         # base again later: the newest published base, or, when devvm can't download it, the same base built from devvm's copies of its packages
 devvm rebuild base           # start again from the newest cloud image and packages
 devvm rebuild base --local   # build base on this machine, never downloading it
 ```
 
-devvm keeps a copy of each package a build installed, so building the same base again installs exactly those packages from the copies ([rebuilding](#rebuilding)).
+To build base, devvm uses a VM of the newest release of Ubuntu's cloud image, which it downloads first, 943 MB, and it pins base's packages, about 300 of them, to Ubuntu's archive as it was an hour before, through Ubuntu's snapshot service. The packages download from Ubuntu's archive, or first from a [mirror you set](settings.md#an-ubuntu-mirror), so a build takes a few minutes on a fast link. A package that the archive no longer lists, such as an older kernel's, comes from the snapshot service itself, which can be much slower. devvm keeps a copy of each package a build installed, so building the same base again installs exactly those packages from the copies ([rebuilding](#rebuilding)).
 
 ### VMs on the legacy layout
 

@@ -20,8 +20,8 @@ stub_calls
 exec devvm build base
 stdout '^==> base_downloaded tag=base-\d{14}$'
 ! stdout 'building_image'
-exec sh -c 'ls -A "$1"/.downloads | grep -v "^\." || true' sh $IMAGES
-! stdout .
+exec sh -c 'ls -A "$1"/.downloads "$1"/locks' sh $IMAGES
+! stdout '^\.record-|^download-|[0-9a-f]{64}'
 
 # Two devvms at once: one downloads, and the other waits, then finds base
 # made.

@@ -61,8 +61,8 @@ base_server -alter qcow2
 exec devvm build base
 stdout '^==> base_download_refused why=root\.erofs: its first 1024 bytes'
 stdout '^==> building_image image=base key='
-exec sh -c 'ls -A "$1"/.downloads | grep -v "^\." || true' sh $IMAGES
-! stdout .
+exec sh -c 'ls -A "$1"/.downloads "$1"/locks' sh $IMAGES
+! stdout '^\.record-|^download-|[0-9a-f]{64}'
 exec devvm images rm --force base
 
 # A root of another key, by its UUID.

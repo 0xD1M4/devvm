@@ -30,10 +30,18 @@ func TestPublished(t *testing.T) {
 	if got, err := ReadPublished(d); err != nil || got.Serial != want.Serial || got.Snapshot != want.Snapshot || got.Index != want.Index || !got.Read.Equal(want.Read) {
 		t.Errorf("got %+v, %v; want %+v", got, err, want)
 	}
+	// No snapshot yet: an index accepted, but none downloaded.
+	none := want
+	none.Snapshot = ""
+	if err := WritePublished(d, none); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadPublished(d); err != nil || got.Snapshot != "" || got.Serial != want.Serial {
+		t.Errorf("no snapshot: %+v, %v", got, err)
+	}
 	for name, change := range map[string]func(*Published){
 		"no serial":             func(p *Published) { p.Serial = 0 },
 		"a snapshot that isn't": func(p *Published) { p.Snapshot = "latest" },
-		"no snapshot":           func(p *Published) { p.Snapshot = "" },
 		"an index that isn't":   func(p *Published) { p.Index = "x" },
 	} {
 		p := want

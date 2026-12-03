@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/kernel"
 	"github.com/devvmhq/devvm/internal/msg"
+	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/settings"
 	"github.com/devvmhq/devvm/internal/state"
 )
@@ -52,6 +54,11 @@ const (
 	downloadTimeout = 6 * time.Hour
 	downloadEvery   = 2 * time.Second
 )
+
+// recordDirPrefix starts the name of the folder in Downloads that a
+// downloaded record is unpacked into, then the record's SHA-256, while
+// it's checked.
+const recordDirPrefix = ".record-"
 
 // PublishedURL is devvmhq/base's address, whose latest release is
 // devvm's newest published base, unless a test build's DEVVM_BASE_URL
@@ -189,29 +196,32 @@ type fetched struct {
 	recipe image.Recipe
 }
 
-// make downloads the record, the root and the bundle (unless it's kept
-// already, whose lock it holds meanwhile), checks and takes them, makes
-// the image, then records it as a build's: the record's packages in its
-// folder, the snapshot pinned (never moved back), its record, and its
-// bundle the current kernel when none is. What it downloaded goes once
-// it's taken, and once it's refused.
+// make downloads the record, the root and the bundle, unless it's kept
+// already, holding the bundle's lock either way, so devvm gc never
+// deletes the bundle base is made on meanwhile, and each file's own lock
+// (lockFiles). It checks and takes them, makes the image, then records it
+// as a build's: the record's packages in its folder, the snapshot pinned
+// (never moved back), its record, the snapshot this machine accepted
+// raised, and its bundle the current kernel when none is. What it
+// downloaded goes once it's taken, and once it's refused; any other
+// failure, such as the backend's, keeps it for the next run.
 func (f fetched) make(ctx context.Context) error {
+	unlock, err := f.lockBuild(ctx, bundleImage, f.p.Kernel.Key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	files := []baseindex.File{baseindex.FileOf(f.p.Root.Files, baseindex.RoleRecord), baseindex.FileOf(f.p.Root.Files, baseindex.RoleBase)}
-	_, err := kernel.ReadRecord(f.Dirs, f.p.Kernel.Key)
+	_, err = kernel.ReadRecord(f.Dirs, f.p.Kernel.Key)
 	kept := err == nil
 	if !kept {
-		unlock, err := f.lockBuild(ctx, bundleImage, f.p.Kernel.Key)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		// Another devvm may have kept it while this one waited.
-		if _, err := kernel.ReadRecord(f.Dirs, f.p.Kernel.Key); err == nil {
-			kept = true
-		} else {
-			files = append(files, baseindex.FileOf(f.p.Kernel.Files, baseindex.RoleKernel))
-		}
+		files = append(files, baseindex.FileOf(f.p.Kernel.Files, baseindex.RoleKernel))
 	}
+	unlockFiles, err := lockFiles(ctx, f.Builds, files)
+	if err != nil {
+		return err
+	}
+	defer unlockFiles()
 	if err := f.space(files); err != nil {
 		return err
 	}
@@ -219,7 +229,17 @@ func (f fetched) make(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer removeAll(at)
+	err = f.takeAll(ctx, at, files, kept)
+	if pe, ok := errors.AsType[*PublishedError](err); err == nil || ok && pe.Reason == PublishedRefused {
+		removeAll(at)
+	}
+	return err
+}
+
+// takeAll takes the downloaded files at at, files' in order (make's): the
+// record, the bundle unless kept, then the root and the template, and
+// makes and records the image.
+func (f fetched) takeAll(ctx context.Context, at []string, files []baseindex.File, kept bool) error {
 	recDir, pin, set, err := f.record(at[0], files[0])
 	if recDir != "" {
 		defer func() { _ = os.RemoveAll(recDir) }()
@@ -285,6 +305,9 @@ func (f fetched) keep(ctx context.Context, pin state.SnapshotPin, rootSHA string
 		Built:  time.Now().UTC().Truncate(time.Second), MadeBy: f.Version,
 	}
 	if err := state.WriteImage(f.Dirs, f.key, rec); err != nil {
+		return err
+	}
+	if err := PublishedBases(f.Builds).took(ctx, f.p.Index.Snapshot); err != nil {
 		return err
 	}
 	if err := f.firstKernel(ctx, f.p.Kernel.Key, pin.Time); err != nil {
@@ -481,6 +504,39 @@ func (f fetched) logProgress(ctx context.Context, paths []string, total int64) (
 	return ch
 }
 
+// lockFiles holds the lock of each of files (paths.Dirs' DownloadLock), in
+// the order of their SHA-256s, so two devvms whose images share a file,
+// as two releases' bases of one root may, never write or read it at once;
+// one that waited then finds it whole. unlock deletes each lock's file
+// before it lets go, which is safe while it's held (platform.LockFile).
+func lockFiles(ctx context.Context, b Builds, files []baseindex.File) (unlock func(), err error) {
+	if err := os.MkdirAll(b.Dirs.ImageLocks(), 0o700); err != nil {
+		return nil, err
+	}
+	sums := make([]string, 0, len(files))
+	for _, f := range files {
+		sums = append(sums, f.SHA256)
+	}
+	slices.Sort(sums)
+	sums = slices.Compact(sums)
+	var held []func()
+	unlock = func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			_ = os.Remove(b.Dirs.DownloadLock(sums[i]))
+			held[i]()
+		}
+	}
+	for _, sum := range sums {
+		u, err := platform.LockFile(ctx, b.Dirs.DownloadLock(sum), msg.Waiting(b.Status, msg.BaseDownloadWaiting()))
+		if err != nil {
+			unlock()
+			return nil, err
+		}
+		held = append(held, u)
+	}
+	return unlock, nil
+}
+
 // removeAll removes the downloaded files at paths, and their parts.
 func removeAll(paths []string) {
 	for _, p := range paths {
@@ -534,7 +590,9 @@ func tarSize(contents []baseindex.Inner) int64 {
 // and the packages its root and bundle were made of. The folder (dir),
 // which the caller deletes, holds its files.
 func (f fetched) record(name string, file baseindex.File) (dir string, pin state.SnapshotPin, set state.PackageSet, err error) {
-	if dir, err = os.MkdirTemp(f.Dirs.Downloads(), ".record-"); err != nil {
+	// Named for the file, whose lock devvm gc takes before it deletes one
+	// a killed run left (StaleDownloads).
+	if dir, err = os.MkdirTemp(f.Dirs.Downloads(), recordDirPrefix+file.SHA256+"-"); err != nil {
 		return "", pin, set, err
 	}
 	take := &slimTake{contents: contentsOf(file)}

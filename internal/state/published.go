@@ -10,21 +10,23 @@ import (
 // images/published.json: the highest serial of an index it accepted, one
 // sequence for every format (an index of a format this devvm doesn't read
 // is never accepted, and a devvm that reads it records its serial here),
-// the newest snapshot of one, the SHA-256 of the
-// index of that serial, and when an index was last read. An index below
-// either is refused from then on, so a mirror, a network or an account
-// that replays an older base can't bring it back. It's written whole
-// under PublishedLock, never lowered, and nothing deletes it.
+// the SHA-256 of the index of that serial, when an index was last read,
+// and the newest snapshot that a download from one took, once its
+// record's dates checked out against Ubuntu's signatures ("" before any
+// did). An index below either is refused from then on, so a mirror, a
+// network or an account that replays an older base can't bring it back.
+// It's written whole under PublishedLock, never lowered, and nothing
+// deletes it.
 type Published struct {
 	Serial   uint64    `json:"serial"`
-	Snapshot string    `json:"snapshot"` // 20261209T000000Z
+	Snapshot string    `json:"snapshot"` // 20261209T000000Z, or ""
 	Index    string    `json:"index"`    // the SHA-256 of Serial's index
 	Read     time.Time `json:"read"`
 }
 
 // valid reports whether p's fields have their shapes.
 func (p Published) valid() bool {
-	return p.Serial > 0 && snapshotTime.MatchString(p.Snapshot) && sha256Hex.MatchString(p.Index)
+	return p.Serial > 0 && (p.Snapshot == "" || snapshotTime.MatchString(p.Snapshot)) && sha256Hex.MatchString(p.Index)
 }
 
 // ReadPublished reads what this machine accepted of the published bases.

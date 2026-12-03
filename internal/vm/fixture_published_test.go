@@ -21,9 +21,9 @@ import (
 
 // Every release's frozen state has no published.json, which reads as no
 // published base accepted, so the first index it checks is held to its
-// signatures and dates alone, then recorded there: whatever it says of
-// this devvm (here, no root for it), an older index is refused from then
-// on.
+// signatures and dates alone, then its serial recorded there: whatever it
+// says of this devvm (here, no root for it), an older index is refused
+// from then on.
 func TestFixturesPublished(t *testing.T) {
 	for _, c := range fixtureCopies(t) {
 		t.Run(c.name(), func(t *testing.T) {
@@ -51,7 +51,8 @@ func TestFixturesPublished(t *testing.T) {
 			if pe, ok := errors.AsType[*build.PublishedError](err); !ok || pe.Reason != build.PublishedNone {
 				t.Fatalf("Newest = %v, want no root for this devvm", err)
 			}
-			if got, err := state.ReadPublished(c.dirs); err != nil || got.Serial != i.Serial || got.Snapshot != i.Snapshot {
+			// Its serial: its snapshot waits for a download that took it.
+			if got, err := state.ReadPublished(c.dirs); err != nil || got.Serial != i.Serial || got.Snapshot != "" {
 				t.Errorf("published.json: %+v, %v", got, err)
 			}
 		})

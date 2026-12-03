@@ -34,8 +34,8 @@ exists $IMAGES/snapshot.json
 exists $IMAGES/published.json
 exec sh -c 'ls "$1"/????????????/packages' sh $IMAGES
 stdout 'packages\.json'
-exec sh -c 'ls -A "$1"/.downloads | grep -v "^\." || true' sh $IMAGES
-! stdout .
+exec sh -c 'ls -A "$1"/.downloads "$1"/locks' sh $IMAGES
+! stdout '^\.record-|^download-|[0-9a-f]{64}'
 exec sh -c 'for f in "$1"/????????????/root.erofs "$1"/????????????/template.raw "$1"/kernels/*/kernel; do ls -ln "$f"; done' sh $IMAGES
 stdout -count=3 '^-r--r--r--[@.+]? '
 

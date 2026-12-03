@@ -2078,6 +2078,10 @@ other = "waiting for another devvm to finish reading the published base"
 description = "a status step: devvm downloads its published base; tag is its release (base-20261209031700), size its files' in MB"
 other = "downloading base from {{.tag}} ({{.size}} MB)"
 
+[base_download_waiting]
+description = "a status step: devvm waits while another devvm downloads or reads one of the published base's files"
+other = "waiting for another devvm to finish downloading devvm's published base"
+
 [base_downloaded]
 description = "tag is the published base's release (base-20261209031700): base's image is made from it"
 other = "base comes from devvm's published base {{.tag}}, which two of devvm's base keys signed"
@@ -2091,7 +2095,7 @@ other = "The {{.backend}} backend can't use devvm's published base, so devvm bui
 
 [base_download_none]
 description = "why is what devvm found: no base keys, none published, or none for this devvm's version and features"
-other = "devvm has no published base to download, so it builds base on this machine: {{.why}}."
+other = "devvm has no published base to download ({{.why}}), so it builds base on this machine."
 
 [base_download_older]
 description = "published and pinned are times of Ubuntu's archive (20261128T000000Z): the published base's, and the one pinned on this machine"
@@ -2099,11 +2103,11 @@ other = "devvm's newest published base is from Ubuntu's archive at {{.published}
 
 [base_download_unreachable]
 description = "why is the network's error, in Go's words"
-other = "devvm couldn't reach its published base, so it builds base on this machine: {{.why}}."
+other = "devvm couldn't reach its published base ({{.why}}), so it builds base on this machine."
 
 [base_download_refused]
 description = "why is what failed devvm's checks of its published base"
-other = "devvm refused its published base, so it builds base on this machine: {{.why}}."
+other = "devvm refused its published base ({{.why}}), so it builds base on this machine."
 
 [base_download_stalled]
 description = "why is the network's error, in Go's words"

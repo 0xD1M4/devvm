@@ -160,6 +160,13 @@ func (d Dirs) Downloads() string { return filepath.Join(d.Images(), ".downloads"
 // Download is the published file with this SHA-256 (hex), in Downloads.
 func (d Dirs) Download(sha256 string) string { return filepath.Join(d.Downloads(), sha256) }
 
+// DownloadLock is held by the devvm downloading or reading the published
+// file with this SHA-256 (hex), with its part and its record's folder,
+// which devvm gc deletes only while it can take it.
+func (d Dirs) DownloadLock(sha256 string) string {
+	return filepath.Join(d.ImageLocks(), "download-"+sha256)
+}
+
 // ImagePackages holds what a downloaded slim base with this key was built
 // from, in its image's folder: its record's InRelease files, the
 // snapshot's pin they make (snapshot.json) and its packages
