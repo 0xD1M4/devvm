@@ -379,15 +379,7 @@ func runners() map[string]string {
 // keys/), by role, as devvm trusts its own: each one that's there and
 // isn't a placeholder. CI's devvm-basebuild is main's, so they're the
 // keys devvm's newest code checks a base with.
-func baseKeys() map[minisign.Role]string {
-	keys := map[minisign.Role]string{}
-	for _, r := range minisign.Roles() {
-		if k := packaging.Trusted(minisign.KeyFile(minisign.Base, r)); k != "" {
-			keys[r] = k
-		}
-	}
-	return keys
-}
+func baseKeys() map[minisign.Role]string { return minisign.KeysIn(minisign.Base, packaging.Trusted) }
 
 // planDefaults fills in the plan's clock and its reads of the published
 // base (at build.PublishedURL, checked with the base keys built into

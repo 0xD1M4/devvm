@@ -99,7 +99,8 @@ func readOptions(fs *flag.FlagSet, secs []section) (options, error) {
 
 // choose is the sections a run's flags choose, in secs' order: --only's,
 // every one with --from, images, project and tools with --newest-base,
-// else every one but desktop and from.
+// else every one but desktop and from. reproduce, the weekly job's check
+// of the published base, runs only when --only names it.
 func choose(only string, from, newest bool, secs []section) ([]string, bool, error) {
 	var names []string
 	for _, s := range secs {
@@ -116,12 +117,12 @@ func choose(only string, from, newest bool, secs []section) ([]string, bool, err
 			}
 		}
 	case from:
-		want = names
+		want = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == "reproduce" })
 	case newest:
 		want = []string{"images", "project", "tools"}
 		chosen = false
 	default:
-		want = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == "desktop" || n == "from" })
+		want = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == "desktop" || n == "from" || n == "reproduce" })
 		chosen = false
 	}
 	var sel []string

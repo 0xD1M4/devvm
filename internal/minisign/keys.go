@@ -63,6 +63,20 @@ func SigName(manifest string, r Role) string { return manifest + "." + string(r)
 // r, <kind>-<role>.pub, such as release-ci.pub.
 func KeyFile(k Kind, r Role) string { return string(k) + "-" + string(r) + ".pub" }
 
+// KeysIn is kind k's public keys that file gives, by role, as NewKeys
+// takes them: file is asked for each role's KeyFile and gives its key, or
+// "" for none, which leaves that role out. devvm's own keys are
+// KeysIn(k, packaging.Trusted).
+func KeysIn(k Kind, file func(name string) string) map[Role]string {
+	keys := map[Role]string{}
+	for _, r := range Roles() {
+		if key := file(KeyFile(k, r)); key != "" {
+			keys[r] = key
+		}
+	}
+	return keys
+}
+
 // Keys are one kind's three public keys, by role, each a key of its own.
 // The zero Keys checks nothing out.
 type Keys struct {

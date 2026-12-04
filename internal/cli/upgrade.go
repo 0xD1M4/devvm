@@ -105,18 +105,13 @@ func (a *app) upgrader() (upgrade.Upgrader, error) {
 // without a key has none, which minisign.NewKeys refuses unless every
 // role has none.
 func keysOf(kind minisign.Kind, override string) map[minisign.Role]string {
-	keys := map[minisign.Role]string{}
-	if override != "" {
-		for _, w := range strings.Fields(override) {
-			r, k, _ := strings.Cut(w, "=")
-			keys[minisign.Role(r)] = k
-		}
-		return keys
+	if override == "" {
+		return minisign.KeysIn(kind, packaging.Trusted)
 	}
-	for _, r := range minisign.Roles() {
-		if k := packaging.Trusted(minisign.KeyFile(kind, r)); k != "" {
-			keys[r] = k
-		}
+	keys := map[minisign.Role]string{}
+	for _, w := range strings.Fields(override) {
+		r, k, _ := strings.Cut(w, "=")
+		keys[minisign.Role(r)] = k
 	}
 	return keys
 }

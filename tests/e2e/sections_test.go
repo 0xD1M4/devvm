@@ -31,6 +31,7 @@ func sections() []section {
 		{name: "slim", guess: 900, tools: slimTools(), run: slimSection},
 		{name: "download", guess: 1800, tools: downloadTools(), run: downloadSection},
 		{name: "upgrade", guess: 3000, run: upgradeSection},
+		{name: "reproduce", guess: 1500, tools: []tool{gitTool()}, run: reproduceSection},
 	}
 }
 

@@ -107,6 +107,17 @@ Run it before each release and every week or two between them, on an arm64 Mac (
 
 Until a fix ships, users can still build base, because devvm's fallback to the release before covers a newest release that doesn't boot. A package that breaks base has no fallback, so a fix for one goes in the next release.
 
+## When the published base doesn't reproduce
+
+[The weekly check](tests.md#the-weekly-check-of-the-published-base) opens "The published base doesn't reproduce on ARCH" when devvm's own build on that host gives a file inside the published base other bytes, or when the release's recipe works out another key than the index names. Users aren't at risk from it. CI and the co-signer still had to build the same bytes before the base was published, and devvm records each base's root by its SHA-256, so layers and VMs stay on the bytes they were made on. What breaks is the promise that anyone can rebuild a published base with devvm itself ([checking a published base yourself](../safety/_index.md#checking-a-published-base-yourself)). The one exception is an issue saying that the files the release's devvm downloaded aren't the ones the index lists, as the published files themselves are then in question: compare them with the index by hand first, and [withdraw](cosigner.md#withdrawing-a-base) the base if they differ. To find out why a base doesn't reproduce:
+
+1. Read the issue, which names the release, its commit, the snapshot and each file that differs, with both SHA-256s.
+2. On that host, the files built there stay in `/tmp/devvm-go-e2e-9/reproduce/data/devvm/images/` until the check's next run or a restart, the root and the template in the base's folder and the kernel's files in `kernels/<key>/`. Download the published file the issue names from that release of `devvmhq/base` and compare the two in a throwaway container, with `diffoscope` or with both roots unpacked, which is how the recipe's earlier differences were found ([the slim base's reproducibility](design.md#the-slim-base)).
+3. Run the check again by hand, `mise run e2e -- --slot 9 --only reproduce`, to rule out a fault of that host's, such as a full disk.
+4. Fix the recipe in the next release. A recipe change gives the root a new key, so the next published base is built from it, and the published one stays until then. [Withdraw](cosigner.md#withdrawing-a-base) a base only when it's wrong, not when it merely doesn't reproduce.
+
+A recipe that can't be made to build the same bytes in a Lima VM as in a container leaves only the weaker promise, that `devvm-basebuild` rebuilds a published base, so say so then on the safety page and here. The issue "The published base's weekly check didn't finish on ARCH" is the check's own failure, such as a download that failed twice or a build VM that didn't start, or a published index older than one an earlier run checked, which means `devvmhq/base`'s latest release was changed, so look at that first: read the log the issue shows and the full one in `~/devvm-reproduce/logs` on that host, fix what's wrong there, and run the job again with `~/devvm-reproduce/repo/scripts/reproduce-base.sh run`.
+
 ## Releasing
 
 - **Once, GitHub:** the release environment, the rulesets, immutable releases and the co-signer's GitHub App, and for the published base, the `devvmhq/base` repository and the base environment, as [Setting up GitHub for releases](github-setup.md) lists them in order. Until that's done, releases go out with `scripts/publish.sh --local`, as [Publishing from this machine](#publishing-from-this-machine) describes.

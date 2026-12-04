@@ -79,6 +79,27 @@ If you'd rather trust only what this machine builds, set `base-download = false`
 echo 'base-download = false' >> ~/.config/devvm/config.toml   # build base on this machine from now on
 ```
 
+### Checking a published base yourself
+
+Every week, devvm's maintainers build the newest published base with devvm itself, on an arm64 Mac and an x86_64 Linux machine, and check that every file is the published one. To check it on your own machine, let devvm download base into a folder of its own in `/var/tmp`, which is on disk where `/tmp` may be in memory, from a subshell that leaves your own folders, Lima home and shell as they are, then build it here at the same snapshot and compare the root's and the template's SHA-256s (`sha256sum` in place of `shasum -a 256` on Linux):
+
+```sh
+check=$(mktemp -d /var/tmp/check.XXXXXX)                 # short, as Lima's sockets need, and on disk
+(
+  unset DEVVM_LIMA_HOME                                    # so its VMs stay out of your own Lima home
+  export XDG_DATA_HOME=$check/data XDG_CONFIG_HOME=$check/config   # this subshell's alone
+  devvm build base                                         # downloads the published base: keep every feature when it asks
+  shasum -a 256 "$check"/data/devvm/images/*/root.erofs "$check"/data/devvm/images/*/template.raw
+  devvm images rm --force base
+  echo 'base-download = false' >> "$check/config/devvm/config.toml"
+  devvm build base                                         # builds base here, at the snapshot the download pinned
+  shasum -a 256 "$check"/data/devvm/images/*/root.erofs "$check"/data/devvm/images/*/template.raw   # the same two SHA-256s, line by line
+)
+chmod -R u+w "$check" && rm -rf "$check"                   # once you're done
+```
+
+The build here builds the kernel too, and it refuses to keep a kernel whose files differ from the downloaded one's, so a build that finishes has the published kernel's bytes ([downloading the published base](../internals/images.md#downloading-the-published-base)).
+
 ## More on staying safe
 
 - [Network tiers](network.md): choosing a VM's tier, allowlists, logs and secrets.

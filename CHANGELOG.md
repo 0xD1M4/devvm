@@ -159,6 +159,7 @@ These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0,
 <details><summary>If you use images built only on your own machines</summary>
 
 - Set `base-download = false` in `config.toml` to build base and its kernels on this machine, as devvm otherwise downloads devvm's published base and its kernels when it can ([downloading base](https://next.devvm.dev/docs/using/settings/#downloading-base), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+- You can check that devvm builds a published base again with the same bytes, as devvm's maintainers check weekly on an arm64 Mac and an x86_64 Linux machine ([checking a published base yourself](https://next.devvm.dev/docs/safety/#checking-a-published-base-yourself), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
 
 </details>
 <details><summary>If you use a company proxy or network</summary>

@@ -64,6 +64,20 @@ func TestNames(t *testing.T) {
 	}
 }
 
+// KeysIn is a kind's keys that a source of key files has, by role: each
+// role's file of that kind is asked for, and a role whose file gives none
+// has no entry.
+func TestKeysIn(t *testing.T) {
+	files := map[string]string{"base-ci.pub": "RWci", "base-recovery.pub": "RWrec", "release-cosign.pub": "RWrel"}
+	got := KeysIn(Base, func(name string) string { return files[name] })
+	if len(got) != 2 || got[CI] != "RWci" || got[Recovery] != "RWrec" {
+		t.Errorf("base keys: %v", got)
+	}
+	if got := KeysIn(Release, func(string) string { return "" }); len(got) != 0 {
+		t.Errorf("no files: %v", got)
+	}
+}
+
 func roleNames(rs []Role) []string {
 	var names []string
 	for _, r := range rs {
