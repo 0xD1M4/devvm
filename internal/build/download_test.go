@@ -327,6 +327,43 @@ func TestDownloadAgain(t *testing.T) {
 	}
 }
 
+// A devvm without base keys, as every release is until packaging/keys
+// has them, asks the published base's server nothing: base is built on
+// this machine after one base_download_none line, the daily kernel check
+// reads no index (On), and devvm update's look for a published kernel ends
+// in kernel_download_fallback, so its kernel is built too.
+func TestNoBaseKeysAsksNothing(t *testing.T) {
+	d := newDLTest(t)
+	d.publish(t, d.root, nil)
+	d.b.BaseKeys = nil
+	if err := d.build(t); err != nil {
+		t.Fatal(err)
+	}
+	if key, built := d.imported(); key != "" || !built {
+		t.Errorf("imported %q, built %v", key, built)
+	}
+	pk := PublishedKernels{Builds{d.b}}
+	if pk.On() {
+		t.Error("the daily kernel check would read the index")
+	}
+	_, wanted, err := pk.Newest(t.Context())
+	if pe, ok := errors.AsType[*PublishedError](err); !wanted || !ok || pe.Reason != PublishedNone {
+		t.Fatalf("Newest = %v, %v", wanted, err)
+	}
+	if err := pk.SayFallback(t.Context(), err); err != nil {
+		t.Errorf("SayFallback = %v", err)
+	}
+	for _, want := range []string{"base_download_none why=this devvm has no base keys", "kernel_download_fallback why=this devvm has no base keys"} {
+		said := slices.DeleteFunc(d.said.Names(), func(s string) bool { return !strings.HasPrefix(s, want) })
+		if len(said) != 1 {
+			t.Errorf("said %q, want one %s", d.said.Names(), want)
+		}
+	}
+	if n := d.srv.Requests(); n != 0 {
+		t.Errorf("%d requests to the published base's server", n)
+	}
+}
+
 // When downloading isn't possible, devvm says why and builds base on
 // this machine: config.toml turns it off, the backend lacks it, there's
 // nothing for it, the published snapshot is older than the pin, the
