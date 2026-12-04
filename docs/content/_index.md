@@ -102,7 +102,7 @@ devvm ships the `docker`, `nix` and `desktop` layers, which you choose when you 
 
 {{< feature title="Ready in seconds" icon="high-voltage" art="copies" >}}
 
-- The first VM builds a base image, and every later VM is a copy of it that starts in seconds ([images](docs/using/images.md)).
+- The first VM downloads a signed base image, or builds it when it can't, and every later VM is a copy of it that starts in seconds ([images](docs/using/images.md)).
 - `devvm` builds each version of a toolchain once and shares it read-only, so all VMs use the same copy ([shared tools](docs/using/images.md#shared-tools)).
 
 {{< /feature >}}

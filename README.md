@@ -67,7 +67,7 @@ devvm
 - [Your first VM](https://devvm.dev/docs/getting-started/first-vm/) has the rest.
 
 > [!NOTE]
-> The first run starts with a few questions that set devvm's defaults for every new VM and its base image: the size and coding agents new VMs get, and the base image's optional extras. It builds the base image once, in a few minutes. Later VMs start in seconds.
+> The first run starts with a few questions that set devvm's defaults for every new VM and its base image: the size and coding agents new VMs get, and the base image's optional extras. It gets the base image once, downloading it signed in under a minute on a fast link, or building it in a few minutes when it can't. Later VMs start in seconds.
 
 <!-- two separate notices -->
 
