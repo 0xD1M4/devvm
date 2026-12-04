@@ -24,6 +24,9 @@ slim_archive $WORK/archive
 ! exists $IMAGES/snapshot.json
 exec devvm build base
 ! stdout origin_pinned
+# A test build given no DEVVM_BASE_URL looks for no published base,
+# whatever base keys packaging/keys holds.
+! stdout 'base_download|base_published'
 stdout '^==> snapshot_pinned time=20261128T000000Z$'
 stdout '^==> image_ready image=base$'
 ! stderr .

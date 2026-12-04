@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -19,6 +18,7 @@ import (
 	"github.com/devvmhq/devvm/internal/secrets"
 	"github.com/devvmhq/devvm/internal/settings"
 	"github.com/devvmhq/devvm/internal/state"
+	"github.com/devvmhq/devvm/internal/testbuild"
 	"github.com/devvmhq/devvm/internal/tools"
 	"github.com/devvmhq/devvm/internal/trust"
 	"github.com/devvmhq/devvm/internal/ui"
@@ -175,7 +175,7 @@ func (a *app) vmEnv() (*vm.Env, error) {
 		}
 		e.SnapshotAt, e.SnapshotURL = a.testOverrides().Snapshot, a.testOverrides().SnapshotURL
 		e.ArchiveURL = a.testOverrides().ArchiveURL
-		e.BaseURL, e.BaseKeys = cmp.Or(a.testOverrides().BaseURL, build.PublishedURL), keysOf(minisign.Base, a.testOverrides().BaseKeys)
+		e.BaseURL, e.BaseKeys = a.testOverrides().baseURL(testbuild.On()), keysOf(minisign.Base, a.testOverrides().BaseKeys)
 		if v := a.testOverrides().Volume; v != "" {
 			e.VolumesOnly = true
 			e.Volumes = func(context.Context, platform.FolderStat) (string, error) {

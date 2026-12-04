@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/devvmhq/devvm/internal/backend/registry"
+	"github.com/devvmhq/devvm/internal/build"
 	"github.com/devvmhq/devvm/internal/platform"
 	"github.com/devvmhq/devvm/internal/state"
 	"github.com/devvmhq/devvm/internal/testbuild"
@@ -67,9 +68,9 @@ type Overrides struct {
 	Snapshot, SnapshotURL, ArchiveKey, ArchiveURL string
 	// BaseURL (DEVVM_BASE_URL) is where devvm's published bases are, a
 	// server laid out as GitHub's releases, in place of devvmhq/base's
-	// (build.PublishedURL); BaseKeys (DEVVM_BASE_KEYS) are
-	// the base keys' minisign public keys, as ROLE=KEY words
-	// (keysOf).
+	// (build.PublishedURL), and a test build without it downloads none
+	// (baseURL); BaseKeys (DEVVM_BASE_KEYS) are the base keys' minisign
+	// public keys, as ROLE=KEY words (keysOf).
 	BaseURL, BaseKeys string
 	// LockOrder, in every test build, checks the order the state's
 	// locks are taken in (state.CheckLockOrder), and that every lock's
@@ -98,6 +99,18 @@ type ReleaseOverrides struct {
 	CA string
 	// Version (DEVVM_TEST_VERSION) is the version this devvm says it is.
 	Version string
+}
+
+// baseURL is where devvm looks for its published base: devvmhq/base's
+// (build.PublishedURL) in a release, and in a test build only the
+// DEVVM_BASE_URL it's given, or "" for none. So a test that serves no base
+// of its own never asks devvmhq/base for one, whatever base keys
+// packaging/keys holds, and builds base on its machine.
+func (o Overrides) baseURL(test bool) string {
+	if test {
+		return o.BaseURL
+	}
+	return build.PublishedURL
 }
 
 // archiveKeyFS is own, devvm's files, with Ubuntu's archive key

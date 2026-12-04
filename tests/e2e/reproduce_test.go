@@ -288,7 +288,8 @@ func (p *repro) release() error {
 
 // home makes the release's devvm's data, settings and Lima home: every
 // feature of the release, in order, as a published root has, every
-// kernel module, and the rehearsal's server and keys when there's one.
+// kernel module, and the server the published base is read from
+// (reproSource), with the rehearsal's keys when there's one.
 func (p *repro) home() error {
 	features, err := fs.Glob(os.DirFS(filepath.Join(p.src, "assets")), "features/*.sh")
 	if err != nil || len(features) == 0 {
@@ -325,9 +326,11 @@ func (p *repro) home() error {
 		"DEVVM_LIMA_HOME=" + p.lima, "LIMA_HOME=" + p.lima, "DEVVM_MESSAGES=names",
 		"DEVVM_SECRET_SERVICE=" + p.s.sb.service + "-rp",
 	}
-	if url := os.Getenv("DEVVM_E2E_BASE_URL"); url != "" {
-		p.env = append(p.env, "DEVVM_BASE_URL="+url, "DEVVM_BASE_KEYS="+os.Getenv("DEVVM_E2E_BASE_KEYS"))
-	}
+	// The release's devvm is a test build, which looks for a published
+	// base only at the DEVVM_BASE_URL it's given, and checks one with its
+	// own base keys unless it's given others.
+	url, _, _ := reproSource()
+	p.env = append(p.env, "DEVVM_BASE_URL="+url, "DEVVM_BASE_KEYS="+os.Getenv("DEVVM_E2E_BASE_KEYS"))
 	return nil
 }
 

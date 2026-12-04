@@ -102,6 +102,29 @@ func TestReleaseReadsNoOverrides(t *testing.T) {
 	}
 }
 
+// A release looks for its published base at devvmhq/base's, whatever
+// DEVVM_BASE_URL says (TestReleaseReadsNoOverrides), and a test build only
+// at the DEVVM_BASE_URL it's given: without one it looks nowhere, so no
+// test reaches devvmhq/base once packaging/keys has the base keys.
+func TestBaseURL(t *testing.T) {
+	served := Overrides{BaseURL: "https://127.0.0.1:1"}
+	for _, tc := range []struct {
+		name string
+		o    Overrides
+		test bool
+		want string
+	}{
+		{"a release", Overrides{}, false, build.PublishedURL},
+		{"a release, given one", served, false, build.PublishedURL},
+		{"a test build", Overrides{}, true, ""},
+		{"a test build, given one", served, true, served.BaseURL},
+	} {
+		if got := tc.o.baseURL(tc.test); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // keysOf reads a test build's ROLE=KEY words when it's given them,
 // and otherwise kind's keys built in, but for a placeholder: none of
 // either kind until the real keys are made.
