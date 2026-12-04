@@ -315,8 +315,8 @@ y
 -- repo.sh --
 # The repo (VERSION 1.2.3, a changelog, release.sh and publish.sh), its
 # origin one commit behind, a stray tag at its HEAD, two SSH keys git
-# trusts (good, which packaging/release-signer pins, and other), the
-# release key, and the tap.
+# trusts (good, which packaging/release-signer pins, and other), the old
+# release key, the base keys, which a release of 1.2.3 needs, and the tap.
 set -eu
 mkdir -p repo/scripts repo/packaging/homebrew keys gh
 cp "$DEVVM_REPO/scripts/release.sh" "$DEVVM_REPO/scripts/publish.sh" repo/scripts/
@@ -331,6 +331,8 @@ for n in good other; do ssh-keygen -q -t ed25519 -N '' -C "$n" -f "keys/$n"; don
 { printf 'e@e %s\n' "$(cat keys/good.pub)"; printf 'e@e %s\n' "$(cat keys/other.pub)"; } > keys/allowed
 printf '# the release signer\n%s\n' "$(ssh-keygen -lf keys/good.pub | awk '{ print $2 }')" > repo/packaging/release-signer
 minisign -G -W -p repo/packaging/minisign.pub -s keys/release.key >/dev/null
+mkdir repo/packaging/keys
+for r in ci cosign recovery; do minisign -G -W -p "repo/packaging/keys/base-$r.pub" -s "keys/base-$r.key" >/dev/null; done
 git config --global user.email e@e
 git config --global user.name e
 git config --global gpg.format ssh

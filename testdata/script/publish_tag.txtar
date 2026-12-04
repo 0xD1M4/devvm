@@ -184,7 +184,8 @@ after
 v1.2.3
 -- repo.sh --
 # The repo (VERSION 1.2.3, a changelog, release.sh and publish.sh, the
-# release keys and install.sh's lines, the old release key), its origin
+# release keys and install.sh's lines, the base keys, the old release
+# key), its origin
 # one commit behind, and two SSH keys git trusts (good, which
 # packaging/release-signer pins, and other).
 set -eu
@@ -196,6 +197,8 @@ for n in good other; do ssh-keygen -q -t ed25519 -N '' -C "$n" -f "keys/$n"; don
 printf '# the release signer\n%s\n' "$(ssh-keygen -lf keys/good.pub | awk '{ print $2 }')" > repo/packaging/release-signer
 minisign -G -W -p repo/packaging/minisign.pub -s keys/release.key >/dev/null
 for r in ci cosign recovery; do minisign -G -W -p "keys/release-$r.pub" -s "keys/$r.key" >/dev/null; done
+for r in ci cosign recovery; do minisign -G -W -p "keys/base-$r.pub" -s "keys/base-$r.key" >/dev/null; done
+cp keys/base-*.pub repo/packaging/keys/
 git config --global user.email e@e
 git config --global user.name e
 git config --global gpg.format ssh
@@ -222,13 +225,15 @@ git -C repo commit -qm 'release 1.2.3'
 rm -f calls
 -- keys.sh --
 # The release keys in packaging/keys and install.sh's lines (real), or
-# none, in a commit release 1.2.3 with its changelog entry, tagged v1.2.3
-# with the good key.
+# none, with the base keys either way, as a release of 1.2.3 needs them,
+# in a commit release 1.2.3 with its changelog entry, tagged v1.2.3 with
+# the good key.
 set -eu
 rm -rf repo/packaging/keys
+mkdir -p repo/packaging/keys
+cp keys/base-*.pub repo/packaging/keys/
 lines=
 if [[ $1 == real ]]; then
-  mkdir -p repo/packaging/keys
   for r in ci cosign recovery; do
     cp "keys/release-$r.pub" repo/packaging/keys/
     lines+="release_${r}_key=$(sed -n 2p "keys/release-$r.pub")"$'\n'

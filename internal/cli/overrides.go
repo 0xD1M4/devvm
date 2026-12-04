@@ -70,7 +70,8 @@ type Overrides struct {
 	// server laid out as GitHub's releases, in place of devvmhq/base's
 	// (build.PublishedURL), and a test build without it downloads none
 	// (baseURL); BaseKeys (DEVVM_BASE_KEYS) are the base keys' minisign
-	// public keys, as ROLE=KEY words (keysOf).
+	// public keys, as ROLE=KEY words, or "none" for no base keys at all
+	// (keysOf).
 	BaseURL, BaseKeys string
 	// LockOrder, in every test build, checks the order the state's
 	// locks are taken in (state.CheckLockOrder), and that every lock's
@@ -92,7 +93,8 @@ type ReleaseOverrides struct {
 	Key string
 	// Keys (DEVVM_RELEASE_KEYS) are the release keys' minisign public
 	// keys, two of which sign each release, as ROLE=KEY words, such as
-	// ci=RW… cosign=RW… recovery=RW… (keysOf).
+	// ci=RW… cosign=RW… recovery=RW…, or "none" for no release keys at
+	// all (keysOf).
 	Keys string
 	// CA (DEVVM_RELEASE_CA) is a PEM file of the CA the release server's
 	// certificate is signed by.

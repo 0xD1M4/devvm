@@ -127,6 +127,44 @@ exec bash tag.sh good
 stderr '^release: no install.sh in v1.2.3$'
 ! exists log
 
+# A release of 0.2.1 or later ships with the base keys, so that its devvm
+# downloads devvm's published base: one without them is refused, by
+# --check, --check-tag, --tag and --basebuild too, but a release
+# candidate's and an older release's pass --check-tag, and a snapshot gets
+# past the keys' checks to the container runtime, here one that isn't
+# there.
+exec bash keys.sh nobase
+! exec repo/scripts/release.sh
+stderr '^release: v1.2.3 has no base keys in packaging/keys, which every release from 0.2.1 on ships with, so that its devvm downloads devvm''s published base: make them first \(docs/content/docs/contributing/maintaining.md\), or tag a release candidate$'
+! exec repo/scripts/release.sh --check
+stderr '^release: v1.2.3 has no base keys'
+! exec repo/scripts/release.sh --check-tag
+stderr '^release: v1.2.3 has no base keys'
+! exec repo/scripts/release.sh --tag v1.2.3
+stderr '^release: v1.2.3 has no base keys'
+! exec repo/scripts/release.sh --basebuild v1.2.3 $WORK/basebuild
+stderr '^release: v1.2.3 has no base keys'
+env DEVVM_RELEASE_RUNTIME=no-runtime
+! exec repo/scripts/release.sh --head
+stderr '^release: needs podman or Docker'
+env DEVVM_RELEASE_RUNTIME=
+exec bash version.sh 0.2.1
+! exec repo/scripts/release.sh --check-tag
+stderr '^release: v0.2.1 has no base keys'
+exec bash version.sh 0.10.0
+! exec repo/scripts/release.sh --check-tag
+stderr '^release: v0.10.0 has no base keys'
+exec bash version.sh 0.2.1-rc.1
+exec repo/scripts/release.sh --check-tag
+stdout '^[0-9a-f]{40}$'
+exec bash version.sh 0.2.0
+exec repo/scripts/release.sh --check-tag
+stdout '^[0-9a-f]{40}$'
+exec bash version.sh 0.1.1
+exec repo/scripts/release.sh --check-tag
+stdout '^[0-9a-f]{40}$'
+! exists log
+
 -- keys.sh --
 # keys.sh MODE: the tag v1.2.3, signed with the good key, on a commit with
 # release keys in packaging/keys and install.sh's lines: good (three
@@ -138,7 +176,8 @@ stderr '^release: no install.sh in v1.2.3$'
 # install.sh's lines have them); basemarked, basepartial, basesame,
 # baseold and basenotakey are good's release keys with base keys that are
 # marked, two, one of them a release key, one the old release key, or one
-# file that holds none.
+# file that holds none, and nobase is good's release keys with no base
+# keys. Every other mode has good's three base keys.
 set -eu
 k() { printf 'RW%054d' "$1" | tr 0-9 A-J; }
 ci=$(k 1) cosign=$(k 2) recovery=$(k 3) comment="release key" icosign=
@@ -159,7 +198,8 @@ case $1 in
     done ;;
 esac
 case $1 in
-  good | basemarked | basepartial | basesame | baseold | basenotakey)
+  nobase) ;;
+  *)
     bci=$(k 4) bcosign=$(k 5) brecovery=$(k 6)
     [[ $1 != basesame ]] || bci=$ci
     [[ $1 != baseold ]] || brecovery=$(sed -n 2p repo/packaging/minisign.pub)
@@ -198,6 +238,12 @@ git -C repo config gpg.format ssh
 git -C repo config gpg.ssh.allowedSignersFile "$PWD/keys/allowed"
 git -C repo add -A
 git -C repo commit -qm r
+-- version.sh --
+# VERSION $1, committed, and its tag v$1, signed with the good key.
+set -eu
+echo "$1" > repo/VERSION
+git -C repo commit -qam "version $1"
+git -C repo -c user.signingkey="$PWD/keys/good" tag -s "v$1" -m "v$1"
 -- tag.sh --
 # Tag v1.2.3 (again), signed with key $1.
 set -eu

@@ -120,7 +120,8 @@ devvm-1.2.3.tar.gz
 install.sh
 -- repo.sh --
 # The repo (VERSION 1.2.3, release.sh, the formula, the release keys and
-# install.sh's lines), its origin, two SSH keys git trusts (good, which
+# install.sh's lines, the base keys, which a release of 1.2.3 needs), its
+# origin, two SSH keys git trusts (good, which
 # packaging/release-signer pins and keys/signers holds, and other), and
 # the tag v1.2.3, signed with good, at main's HEAD.
 set -eu
@@ -142,6 +143,7 @@ for r in ci cosign recovery; do
   lines+="release_${r}_key=$(sed -n 2p "repo/packaging/keys/release-$r.pub")"$'\n'
 done
 printf '#!/bin/sh\nrelease_version=""\nminisign_key=""\n%s' "$lines" > repo/install.sh
+for r in ci cosign recovery; do minisign -G -W -p "repo/packaging/keys/base-$r.pub" -s "keys/base-$r.key" >/dev/null; done
 git config --global user.email e@e
 git config --global user.name e
 git config --global gpg.format ssh
@@ -164,7 +166,7 @@ git -c user.signingkey="$WORK/keys/$1" tag -s "$2" -m "$2"
 # No release keys and no install.sh lines, in a commit on main, tagged
 # v1.2.3.
 set -eu
-git rm -q -r packaging/keys
+git rm -q packaging/keys/release-*.pub
 printf '#!/bin/sh\nrelease_version=""\nminisign_key=""\n' > install.sh
 git add -A
 git commit -qm 'no keys'

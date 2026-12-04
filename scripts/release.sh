@@ -249,6 +249,14 @@ cd "$root"
 # valid_version VERSION: a release, x.y.z, or a prerelease of one, x.y.z-<word>.N (such as 0.2.0-rc.1
 # or 0.2.0-beta.2).
 valid_version() { [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]]; }
+# needs_base_keys VERSION: whether VERSION, a valid one, is a release of 0.2.1 or later, not a
+# prerelease, which ships only with the base keys, so that its devvm downloads devvm's published base.
+needs_base_keys() {
+  local major minor patch
+  [[ $1 != *-* ]] || return 1
+  IFS=. read -r major minor patch <<<"$1"
+  ((10#$major > 0 || 10#$minor > 2 || (10#$minor == 2 && 10#$patch >= 1)))
+}
 # version_file: v, this checkout's VERSION.
 version_file() {
   v=$(tr -d '[:space:]' < VERSION)
@@ -479,7 +487,8 @@ if $sign; then
 fi
 git cat-file -e "$commit:install.sh" 2>/dev/null || die "no install.sh in $ref"
 # The release keys, none or all three, none a placeholder (placeholder, above), and install.sh's
-# lines the same; then the base keys, none or all three, none a placeholder either.
+# lines the same; then the base keys, none or all three, none a placeholder either, and all three
+# for a release of 0.2.1 or later.
 if ! $snapshot; then
   keys=" " have=0 missing=
   script=$(git show "$commit:install.sh") || die "couldn't read $ref's install.sh"
@@ -514,7 +523,8 @@ if ! $snapshot; then
   done
   # The base keys, which its devvm checks a published base's index with: none, or all three, each a
   # minisign key of its own, none a release key or the old one, and none a placeholder. None is
-  # committed until the real base keys are made, and its devvm then builds base on each machine.
+  # committed until the real base keys are made, and its devvm then builds base on each machine,
+  # which only a prerelease or a release older than 0.2.1 may ship with (needs_base_keys).
   have=0 missing=
   for r in ci cosign recovery; do
     if git cat-file -e "$commit:packaging/keys/base-$r.pub" 2>/dev/null; then
@@ -525,6 +535,9 @@ if ! $snapshot; then
   done
   if ((have > 0 && have < 3)); then
     die "$ref has $have of the 3 base keys in packaging/keys, which a devvm can't check a base with: add ${missing#, } (see docs/content/docs/contributing/maintaining.md)"
+  fi
+  if ((have == 0)) && needs_base_keys "$v"; then
+    die "$ref has no base keys in packaging/keys, which every release from 0.2.1 on ships with, so that its devvm downloads devvm's published base: make them first (docs/content/docs/contributing/maintaining.md), or tag a release candidate"
   fi
   for r in ci cosign recovery; do
     ((have == 3)) || break

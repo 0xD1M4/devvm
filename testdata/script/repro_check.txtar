@@ -73,7 +73,8 @@ stderr '^repro-check: no commit no-such-commit$'
 
 -- repo.sh --
 # A repo with release.sh and repro-check.sh, the formula, an install.sh to
-# fill in, VERSION 1.2.3, the release key's public key, a release signer,
+# fill in, VERSION 1.2.3, the release key's public key, the base keys,
+# which a release of 1.2.3 needs, a release signer,
 # a key git trusts, and a mise.lock pinning a Go and this test's
 # goreleaser (tools.sh).
 set -eu
@@ -84,6 +85,11 @@ echo 1.2.3 > repo/VERSION
 printf 'module example.com/x\n\ngo 1.22\n' > repo/go.mod
 printf '#!/bin/sh\nrelease_version=""\nminisign_key=""\n' > repo/install.sh
 printf 'untrusted comment: a test key\nRWQtestkeytestkeytestkeytestkeytestkeytestkeytestkey\n' > repo/packaging/minisign.pub
+mkdir repo/packaging/keys
+k() { printf 'untrusted comment: base key\nRW%054d\n' "$1" | tr 0-9 A-J; }
+k 1 > repo/packaging/keys/base-ci.pub
+k 2 > repo/packaging/keys/base-cosign.pub
+k 3 > repo/packaging/keys/base-recovery.pub
 ssh-keygen -q -t ed25519 -N '' -C good -f keys/good
 printf 'e@e %s\n' "$(cat keys/good.pub)" > keys/allowed
 ssh-keygen -lf keys/good.pub | awk '{ print $2 }' > repo/packaging/release-signer
