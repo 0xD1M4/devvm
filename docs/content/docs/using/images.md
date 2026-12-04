@@ -411,7 +411,7 @@ kernel-modules = "full"  # in ~/.config/devvm/config.toml: every VM on the slim 
 
 Ubuntu's kernel keeps most of its drivers and features as modules. A VM gets a subset of them by default, about 1,070 modules of networking, file systems, crypto, block devices, virtio, vhost, KVM and the devices that Lima presents, which takes 40 to 46 MB. Ubuntu's full set, about 250 MB, comes only when [`kernel-modules`](settings.md#kernel-modules) is `full`, or when a layer declares a kernel feature that only the full set has ([kernel features a layer needs](customizing.md#kernel-features-a-layer-needs)). devvm downloads it from its published base while that still has the kernel, and otherwise builds it. [The kernel's modules](../internals/images.md#the-kernels-modules) has the details.
 
-- **A VM moves between the two sets** at its next start, as it moves to a new kernel, and it's asked first when it has DKMS modules.
+- **A VM moves between the two sets** at its next start, as it moves to a new kernel, and it's asked first when it has DKMS modules. As it boots, the DKMS modules it had installed go into the new set from the copies DKMS already built for that kernel, and devvm names any module that doesn't go in.
 - **A full set that fails to build,** such as offline, never stops a VM. It keeps the kernel it has, or starts with the subset, devvm says why, and its next start or `devvm update` builds the full set once that's fixed.
 - **A damaged full set's file** is named for you to delete, and the next start that needs it builds it again.
 - **After an upgrade of devvm that builds the kernel differently,** devvm can't build the older kernel's full set, so a VM starts with the subset, and `devvm update` builds the kernel again.

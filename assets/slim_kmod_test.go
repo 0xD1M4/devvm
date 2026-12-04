@@ -16,9 +16,11 @@ import (
 // headers not yet installed (their build link dangles), the proxy's
 // settings in cidata, the cloud image's apt sources (ports.ubuntu.com, as
 // on arm64), and fakes for apt, dpkg and DKMS. dkms.status is what dkms
-// status prints, dkms.rc what dkms autoinstall exits with, and apt.out
-// what apt-get install prints; apt's sources are kept as sources, and
-// the folder they're in, with the mirror list, as src.
+// status prints, dkms.status.before what it prints before dkms
+// autoinstall runs (an earlier kernel's module, by default), dkms.rc what
+// dkms autoinstall exits with, dkms.install.rc what dkms install exits
+// with, and apt.out what apt-get install prints; apt's sources are kept as
+// sources, and the folder they're in, with the mirror list, as src.
 func kmodHarness(t *testing.T) *slimHarness {
 	t.Helper()
 	h := newSlimHarness(t)
@@ -28,8 +30,14 @@ func kmodHarness(t *testing.T) *slimHarness {
 	h.fake(t, "dkms", `case $1 in
 status) [ ! -f "$T/dkms.status.rc" ] || { echo "dkms: broken" >&2; exit 1; }
   [ ! -f "$T/dkms.status.after" ] || [ ! -f "$T/autoinstalled" ] || exit 1
-  [ ! -f "$T/dkms.status" ] || /bin/cat "$T/dkms.status" ;;
+  if [ -f "$T/dkms.status.before" ] && [ ! -f "$T/autoinstalled" ]; then /bin/cat "$T/dkms.status.before"
+  elif [ -f "$T/dkms.status" ]; then /bin/cat "$T/dkms.status"; fi ;;
 autoinstall) : > "$T/autoinstalled"; [ ! -f "$T/dkms.rc" ] || exit "$(/bin/cat "$T/dkms.rc")" ;;
+uninstall) [ ! -f "$T/dkms.uninstall.rc" ] || exit "$(/bin/cat "$T/dkms.uninstall.rc")" ;;
+# dkms status says what dkms.status does from here: installed, or for one whose install fails,
+# which dkms uninstall took out first, built only.
+install) /bin/rm -f "$T/dkms.status.before"
+  [ ! -f "$T/dkms.install.rc" ] || exit "$(/bin/cat "$T/dkms.install.rc")" ;;
 esac`)
 	h.fake(t, "apt-get", `echo "http_proxy=$http_proxy" > "$T/apt.env"
 for a; do case $a in Dir::Etc::SourceList=*) s=${a#*=}; /bin/cp "$s" "$T/sources"; /bin/rm -rf "$T/src"; /bin/cp -Rp "${s%/*}" "$T/src" ;; esac; done
@@ -55,8 +63,18 @@ case " $* " in *" install "*) /bin/mkdir -p "$R/usr/src/linux-headers-`+rel+`" &
 	h.put(t, "etc/os-release", "NAME=\"Ubuntu\"\nVERSION_CODENAME=resolute\nID=ubuntu\n")
 	h.put(t, "etc/apt/sources.list.d/ubuntu.sources", kmodUbuntuSources)
 	h.put(t, "mnt/lima-cidata/etc_environment", "#LIMA-START\nhttp_proxy=http://devvm:pw@192.168.5.2:3128\nEVIL=1\n#LIMA-END\n")
+	// A move to a new kernel: DKMS has hello installed for the one before.
+	must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status.before"), []byte("hello/1.0, 6.0.0-1-generic, aarch64: installed\n"), 0o600))
 	must(t, os.WriteFile(filepath.Join(h.dir, "dkms.status"), []byte("hello/1.0, "+rel+", aarch64: installed\n"), 0o600))
 	return h
+}
+
+// noDKMS takes the harness's DKMS modules out, before the build and after.
+func noDKMS(t *testing.T, h *slimHarness) {
+	t.Helper()
+	for _, f := range []string{"dkms.status", "dkms.status.before"} {
+		must(t, os.Remove(filepath.Join(h.dir, f)))
+	}
 }
 
 // kmodUbuntuSources is the cloud image's apt sources on arm64, as build.sh
@@ -83,10 +101,14 @@ Enabled: no`
 
 // kmodSources is the sources.list devvm-kmod gives apt: the snapshot's
 // suites, each through the mirror list beside it, by their files' own
-// names, which a folder of files serves (by-hash=no).
-var kmodSources = regexp.MustCompile(`^deb \[by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute main
-deb \[by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-updates main
-deb \[by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-security main
+// names, which a folder of files serves (by-hash=no), and their package
+// lists alone (target=Packages), which the modules image carries: no
+// translations, AppStream, command-not-found or contents indexes, nor any
+// other list apt's config in the VM names, which only the snapshot
+// service would give.
+var kmodSources = regexp.MustCompile(`^deb \[by-hash=no target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute main
+deb \[by-hash=no target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-updates main
+deb \[by-hash=no target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg\] mirror\+file:(/\S+)/mirrors resolute-security main
 $`)
 
 // devvm-kmod installs the kernel's headers by the snapshot of the bundle's
@@ -114,7 +136,7 @@ func TestDevvmKmod(t *testing.T) {
 		},
 		"headers hidden":        {func(h *slimHarness) { h.put(t, "../headers.installed", "") }, "install -y --no-install-recommends --reinstall linux-headers-" + modsRelease, true},
 		"headers there":         {func(h *slimHarness) { h.put(t, "usr/src/linux-headers-"+modsRelease+"/Makefile", "") }, "", true},
-		"no DKMS modules":       {func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.dir, "dkms.status"))) }, "", false},
+		"no DKMS modules":       {func(h *slimHarness) { noDKMS(t, h) }, "", false},
 		"no new modules folder": {func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.root, mods, ".devvm-kmod-new"))) }, "", false},
 	} {
 		h := kmodHarness(t)
@@ -134,16 +156,6 @@ func TestDevvmKmod(t *testing.T) {
 			env, _ := os.ReadFile(filepath.Join(h.dir, "apt.env"))
 			if !kmodSources.Match(b) || string(env) != "http_proxy=http://devvm:pw@192.168.5.2:3128\n" { //nolint:gosec // G101: a stand-in password
 				t.Errorf("%s: apt's sources:\n%s\nits proxy: %s", name, b, env)
-			}
-			// apt reads the package lists alone: no translations, AppStream
-			// or command-not-found indexes, which the image doesn't carry
-			// and only the snapshot service would give.
-			for _, c := range h.calls(t) {
-				if strings.HasPrefix(c, "apt-get ") && (!strings.Contains(c, " -o Acquire::Languages=none ") ||
-					!strings.Contains(c, " -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false ") ||
-					!strings.Contains(c, " -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false ")) {
-					t.Errorf("%s: apt reads more than the package lists: %s", name, c)
-				}
 			}
 			mirrors := "http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\ttype:deb\n" +
 				"file:" + filepath.Join(h.root, mods, "devvm/archive") + "/\tpriority:2\ttype:index\n" +
@@ -169,6 +181,86 @@ func TestDevvmKmod(t *testing.T) {
 		if h.read(t, mods+"/.devvm-kmod-new") != "" || fileExists(filepath.Join(h.root, mods, ".devvm-kmod-new")) || h.read(t, "var/lib/devvm/kmod-failed") != wantFailed {
 			t.Errorf("%s: the mark stayed, or the report is %q:\n%s", name, h.read(t, "var/lib/devvm/kmod-failed"), out)
 		}
+	}
+}
+
+// A switch between the subset and the full set keeps the kernel's
+// release, so DKMS's records still have its modules installed for it,
+// which dkms autoinstall skips, though the new set's folder has none of
+// them. devvm-kmod takes each one out of the records and installs it
+// again from DKMS's built copy, before the headers, which the copy doesn't
+// need, and the build; a module another kernel has, one built but not
+// installed, or one weak-installed (DKMS's own form of its line), it
+// leaves to dkms autoinstall. What's installed after the build decides: a
+// copy that doesn't install is named, unless dkms autoinstall installed it
+// after all, and so is one that can't be taken out of the records, which
+// dkms status marks as differing from its built copy; a boot whose folder
+// isn't new does nothing.
+func TestDevvmKmodSetSwitch(t *testing.T) {
+	putback := []string{"dkms uninstall -m hello -v 1.0 -k " + modsRelease, "dkms install -m hello -v 1.0 -k " + modsRelease}
+	differs := "hello/1.0, " + modsRelease + ", aarch64: installed (Differences between built and installed modules)\n"
+	switched := differs + "zfs/2.3, " + modsRelease + ", aarch64: built\nweak, 1.0, " + modsRelease + ", aarch64: installed-weak from 7.0.0-43-generic\n" +
+		"old/1.0, 6.0.0-1-generic, aarch64: installed\n"
+	for name, c := range map[string]struct {
+		change func(h *slimHarness)
+		calls  []string // dkms's uninstall and install calls
+		failed []string // what kmod-failed says, or nil when there's none
+	}{
+		"a switch of set": {func(h *slimHarness) { h.put(t, "../dkms.status.before", switched) }, putback, nil},
+		"a copy that dkms autoinstall installs after all": {func(h *slimHarness) {
+			h.put(t, "../dkms.status.before", switched)
+			h.put(t, "../dkms.install.rc", "6")
+		}, putback, nil},
+		"a move to a new kernel": {func(*slimHarness) {}, nil, nil},
+		"a boot whose folder isn't new": {func(h *slimHarness) {
+			h.put(t, "../dkms.status.before", switched)
+			must(t, os.Remove(filepath.Join(h.root, "usr/lib/modules", modsRelease, ".devvm-kmod-new")))
+		}, nil, nil},
+		"a copy that doesn't install": {func(h *slimHarness) {
+			h.put(t, "../dkms.status.before", switched)
+			h.put(t, "../dkms.install.rc", "6")
+			h.put(t, "../dkms.status", "hello/1.0, "+modsRelease+", aarch64: built\n")
+		}, putback, []string{"hello/1.0, " + modsRelease + ", aarch64: built\n", "devvm-kmod: dkms couldn't install hello/1.0 again for " + modsRelease}},
+		"a module that can't be taken out of the records": {func(h *slimHarness) {
+			h.put(t, "../dkms.status.before", switched)
+			h.put(t, "../dkms.uninstall.rc", "1")
+			h.put(t, "../dkms.status", differs)
+		}, putback[:1], []string{differs, "devvm-kmod: dkms couldn't take hello/1.0 out of its records for " + modsRelease}},
+		// The copies go in first, so headers that can't be installed leave
+		// them installed.
+		"headers that can't be installed": {func(h *slimHarness) {
+			h.put(t, "../dkms.status.before", switched)
+			h.put(t, "../apt.rc", "100")
+		}, putback, []string{"can't install linux-headers-" + modsRelease}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := kmodHarness(t)
+			c.change(h)
+			out, ok := h.run(t, slimBash(t), "devvm-kmod")
+			calls := h.calls(t)
+			at := func(prefix string) int {
+				return slices.IndexFunc(calls, func(s string) bool { return strings.HasPrefix(s, prefix) })
+			}
+			installs := slices.DeleteFunc(slices.Clone(calls), func(s string) bool {
+				return !strings.HasPrefix(s, "dkms install") && !strings.HasPrefix(s, "dkms uninstall")
+			})
+			if !ok || !slices.Equal(installs, c.calls) {
+				t.Fatalf("ok %v, dkms's calls %q, want %q:\n%s\n%s", ok, installs, c.calls, strings.Join(calls, "\n"), out)
+			}
+			if last := len(c.calls) - 1; last >= 0 && (at("apt-get") < at(c.calls[last]) ||
+				at("dkms autoinstall") >= 0 && at("dkms autoinstall") < at(c.calls[last])) {
+				t.Errorf("the copies don't go in first:\n%s", strings.Join(calls, "\n"))
+			}
+			failed := h.read(t, "var/lib/devvm/kmod-failed")
+			if (c.failed == nil) != (failed == "") {
+				t.Errorf("kmod-failed: %q\n%s", failed, out)
+			}
+			for _, s := range c.failed {
+				if !strings.Contains(failed, s) {
+					t.Errorf("kmod-failed lacks %q:\n%s\n%s", s, failed, out)
+				}
+			}
+		})
 	}
 }
 
@@ -324,6 +416,9 @@ func TestDevvmKmodFailures(t *testing.T) {
 		"DKMS's list failing after the build": {func(h *slimHarness) { h.put(t, "../dkms.status.after", "") }, []string{"dkms status failed after the build"}},
 	} {
 		h := kmodHarness(t)
+		// dkms status says the same before the build and after, hello
+		// installed, so only what fails is named.
+		must(t, os.Remove(filepath.Join(h.dir, "dkms.status.before")))
 		tc.change(h)
 		out, ok := h.run(t, slimBash(t), "devvm-kmod")
 		failed := h.read(t, "var/lib/devvm/kmod-failed")
@@ -362,7 +457,7 @@ func TestDevvmKmodPrunes(t *testing.T) {
 	}{
 		{"a move", func(*slimHarness) {}, "--purge linux-headers-7.0.0-42 linux-headers-7.0.0-42-generic"},
 		{"no record of what's kept", func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.root, "var/lib/devvm/kmod-kept"))) }, ""},
-		{"no DKMS modules", func(h *slimHarness) { must(t, os.Remove(filepath.Join(h.dir, "dkms.status"))) }, ""},
+		{"no DKMS modules", func(h *slimHarness) { noDKMS(t, h) }, ""},
 		{"a purge that fails", func(h *slimHarness) { h.put(t, "../purge.rc", "1") }, "--purge linux-headers-7.0.0-42 linux-headers-7.0.0-42-generic"},
 	} {
 		h := kmodHarness(t)

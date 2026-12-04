@@ -13,9 +13,11 @@
 # has; and it takes each file from the VM's own archive first, as the snapshot service can be far
 # slower, then from the snapshot service, which keeps every version, naming each file that came
 # from it.
-# It checks the headers' build link rather than the package, as headers that apt upgrade
-# installed ahead of a kernel leave their link on the root overlay, hidden under the modules
-# overlay. Then it builds the modules with dkms autoinstall.
+# Before all that, it installs again each module that DKMS's records, on the root, have installed
+# for this release, which the new folder has none of (putback). It checks the headers' build link
+# rather than the package, as headers that apt upgrade installed ahead of a kernel leave their
+# link on the root overlay, hidden under the modules overlay. Then it builds the modules with dkms
+# autoinstall.
 #
 # The work has 230 s, inside the unit's 4 minutes, and a failure doesn't stop the boot: the
 # modules that aren't installed for this kernel, and why, go to /var/lib/devvm/kmod-failed after
@@ -135,9 +137,36 @@ fromsnapshot() {
   done
 }
 
-# build: the headers, when their build link has no Makefile behind it, then the modules.
+# putback: each module DKMS's records have installed for this release, at a boot whose modules
+# folder is new and so holds none of them, taken out of the records (dkms uninstall) and installed
+# again from its built copy (dkms install), with DKMS's own checks, as any install has. The records
+# are on the root, and a switch between the subset and the full set keeps the release, as does a
+# move back to a kernel whose folder the shim deleted, and dkms autoinstall skips a module they
+# have installed. A move to a new release has none, so nothing goes in again. The built copy needs
+# no headers, so this goes first. What's installed decides what failed: a module whose install
+# fails is built, not installed, which notbuilt names, or dkms autoinstall installs it after all,
+# and one whose uninstall fails stays installed by the records but missing from the folder, which
+# dkms status marks as differing from its built copy, and notbuilt names too.
+putback() {
+  local st line m v re='^([^,:/[:space:]]+)/([^,:[:space:]]+), ([^,:[:space:]]+), [^,:[:space:]]+: installed( |$)'
+  # A list that fails puts nothing back; notbuilt's after the build names that it failed.
+  st=$(dkms status 2>/dev/null) || return 0
+  while IFS= read -r line; do
+    [[ $line =~ $re && ${BASH_REMATCH[3]} == "$rel" ]] || continue
+    m=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+    if ! dkms uninstall -m "$m" -v "$v" -k "$rel"; then
+      log "dkms couldn't take $m/$v out of its records for $rel"
+    elif ! dkms install -m "$m" -v "$v" -k "$rel"; then
+      log "dkms couldn't install $m/$v again for $rel"
+    fi
+  done <<< "$st"
+}
+
+# build: the modules DKMS has installed for this release, put back, then the headers, when their
+# build link has no Makefile behind it, then the modules.
 build() {
   local snap='' codename='' line i s lists apt reinstall=() rc=0 re_snap='^[0-9]{8}T[0-9]{6}Z$'
+  putback
   if [[ ! -e $mods/build/Makefile ]]; then
     # A last line without its newline still reads; a missing file fails the check below.
     IFS= read -r snap < "$mods/devvm/snapshot" || true
@@ -161,12 +190,14 @@ build() {
     mkdir -p "$lists/partial"
     mirrors "$snap" > "$src/mirrors"
     chmod 644 "$src/mirrors"
-    # A folder of files has no by-hash folders, so apt asks for each list by its own name.
+    # A folder of files has no by-hash folders, so apt asks for each list by its own name. apt reads
+    # the package lists alone (target=Packages), which the modules image carries, and none of the
+    # other lists that apt's config names, translations, AppStream, command-not-found or
+    # apt-file's contents among them, which only the snapshot service would give, whatever a
+    # package in the VM adds to that config.
     for s in "$codename" "$codename-updates" "$codename-security"; do
-      printf 'deb [by-hash=no signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s %s main\n' "$src/mirrors" "$s"
+      printf 'deb [by-hash=no target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s %s main\n' "$src/mirrors" "$s"
     done > "$src/sources.list"
-    # apt reads the package lists alone, which the modules image carries: no translations, AppStream
-    # or command-not-found indexes, which only the snapshot service would give.
     # A server that sends nothing for 10 s is tried again, at most three times, so an archive that
     # stalls costs under a minute before the snapshot service's turn, of the 230 s.
     # apt's proxies are cidata's, or DIRECT with none: devvm writes the proxy into apt's config
@@ -178,8 +209,6 @@ build() {
     apt=(-q -o "Dir::Etc::SourceList=$src/sources.list" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$lists"
       -o "Acquire::http::Proxy=${http_proxy:-${HTTP_PROXY:-DIRECT}}"
       -o "Acquire::https::Proxy=${https_proxy:-${HTTPS_PROXY:-DIRECT}}"
-      -o Acquire::Languages=none -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
-      -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
       -o APT::Get::List-Cleanup=0 -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10
       -o DPkg::Lock::Timeout=60)
     apt-get "${apt[@]}" update || fail "can't install $headers: apt can't read the snapshot of $snap"
@@ -196,7 +225,9 @@ build() {
 
 # notbuilt: each module DKMS has that isn't installed for this kernel, by dkms status's line for
 # it, or, for one with no line for it, as a build that failed leaves, by a line that says so. A
-# list that fails is a line too: which modules are installed is unknown.
+# line that says installed, but that its file differs from its built copy, is one the new folder
+# lacks, as when putback couldn't take it out of the records, and is named too. A list that fails
+# is a line as well: which modules are installed is unknown.
 notbuilt() {
   local st line mod seen=$'\n' re='^([^,:[:space:]]+/[^,:[:space:]]+)[,:]'
   if ! st=$(dkms status 2>/dev/null); then
@@ -204,7 +235,7 @@ notbuilt() {
     return 0
   fi
   while IFS= read -r line; do
-    if [[ $line == *", $rel, "* && $line != *': installed'* ]]; then
+    if [[ $line == *", $rel, "* && ($line != *': installed'* || $line == *'(Differences between built and installed modules)'*) ]]; then
       printf '%s\n' "$line"
     fi
   done <<< "$st"

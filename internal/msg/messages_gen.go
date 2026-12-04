@@ -2933,7 +2933,7 @@ func KernelModulesKept(version string, vm vmname.VM) M {
 	return M{id: "kernel_modules_kept", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
 
-// KernelModulesMove is [kernel_modules_move]: "{{.vm}} has DKMS modules, which are built again for another set of kernel {{.version}}'s modules as it starts, and may fail to build. Move it now?"
+// KernelModulesMove is [kernel_modules_move]: "{{.vm}} has DKMS modules, which are installed again in another set of kernel {{.version}}'s modules as it starts, and may fail to install. Move it now?"
 func KernelModulesMove(version string, vm vmname.VM) M {
 	return M{id: "kernel_modules_move", vals: []val{{"version", version}, {"vm", string(vm)}}}
 }
@@ -5558,7 +5558,7 @@ func Starting(what string) M {
 	return M{id: "starting", vals: []val{{"what", what}}}
 }
 
-// StartingDkms is [starting_dkms]: "starting {{.what}} and building its DKMS modules again"
+// StartingDkms is [starting_dkms]: "starting {{.what}} and installing its DKMS modules again"
 func StartingDkms(what string) M {
 	return M{id: "starting_dkms", vals: []val{{"what", what}}}
 }

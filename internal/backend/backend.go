@@ -632,9 +632,9 @@ type Want struct {
 
 // Kernel is a kernel bundle a slim VM boots (paths.Dirs' Kernel), by its
 // key, with its module set: the subset of its modules, or the full set
-// (paths.KernelFullFile). Rebuild says that the VM builds its DKMS modules
-// for it as it boots, which the start's status line says, as it takes
-// minutes.
+// (paths.KernelFullFile). Rebuild says that the VM installs its DKMS
+// modules again for it as it boots, building them for a new kernel, which
+// the start's status line says, as it takes minutes.
 type Kernel struct {
 	Bundle  string
 	Full    bool

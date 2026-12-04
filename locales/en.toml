@@ -905,7 +905,7 @@ other = "{{.vm}} didn't boot. Its console log, {{.console}}, says why."
 
 [starting_dkms]
 description = "what is a VM's name"
-other = "starting {{.what}} and building its DKMS modules again"
+other = "starting {{.what}} and installing its DKMS modules again"
 
 [kernel_moving]
 description = "version is the kernel's package version, or its bundle's key"
@@ -921,7 +921,7 @@ other = "{{.vm}} has DKMS modules, which are built again for kernel {{.version}}
 
 [kernel_modules_move]
 description = "version is the kernel's package version, or its bundle's key"
-other = "{{.vm}} has DKMS modules, which are built again for another set of kernel {{.version}}'s modules as it starts, and may fail to build. Move it now?"
+other = "{{.vm}} has DKMS modules, which are installed again in another set of kernel {{.version}}'s modules as it starts, and may fail to install. Move it now?"
 
 [kernel_retry]
 description = "from and version are the kernels' package versions, or their bundles' keys"

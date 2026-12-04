@@ -170,8 +170,8 @@ func boot(ctx context.Context, l *machines, vm vmname.VM, w *backend.Want, k bac
 	}
 	cmd.Env = setEnv(cmd.Env, env...)
 	defer l.redactLog(vm)
-	// A VM that builds its DKMS modules for a new kernel as it boots takes
-	// minutes, and the status line says why.
+	// A VM that installs its DKMS modules again as it boots, building them
+	// for a new kernel, takes minutes, and the status line says why.
 	step := msg.Starting(shown(ctx, vm))
 	if k.Rebuild {
 		step = msg.StartingDkms(shown(ctx, vm))

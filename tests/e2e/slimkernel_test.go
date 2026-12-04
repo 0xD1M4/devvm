@@ -461,12 +461,12 @@ func (sv kernelRun) fallBack(bigDir, big string) {
 // kernel's full set of modules, which devvm builds from its own copies of
 // the snapshot's files; devvm-kmod installs the headers by the lists in
 // the modules image, from Ubuntu's archive, asking the snapshot service
-// nothing, as the VM boots. Whether DKMS then built the module again is a
-// note: its records keep the module installed for the release across a
-// switch of set. Then vm switches back to its subset.
+// nothing, as the VM boots, and installs the DKMS module again, whose
+// records DKMS keeps for the release across a switch of set, so it loads.
+// Then vm switches back to its subset.
 func (sv kernelRun) snapshotDown(dir, vm string) {
 	s := sv.s
-	s.Check("slim: with Ubuntu's snapshot service unreachable, a VM with a DKMS module switches to its kernel's full set, built from devvm's copies of the snapshot's files, and devvm-kmod installs its kernel's headers by the modules image's lists", func() error {
+	s.Check("slim: with Ubuntu's snapshot service unreachable, a VM with a DKMS module switches to its kernel's full set, built from devvm's copies of the snapshot's files, and devvm-kmod installs its kernel's headers by the modules image's lists and its DKMS module again", func() error {
 		if vm == "" || sv.bundle == "" {
 			return errNo
 		}
@@ -521,13 +521,11 @@ func (sv kernelRun) snapshotDown(dir, vm string) {
 		case Matches(j, `^(Get|Err|Ign):[0-9]+ https?://snapshot\.ubuntu\.com/`) || strings.Contains(j, "came from Ubuntu's snapshot service"):
 			return fmt.Errorf("apt asked the snapshot service:\n%s", lastLines(j, 30))
 		}
-		// DKMS's own records say the module is installed for this kernel
-		// release, which a switch of module set keeps, so dkms autoinstall
-		// leaves the new set's folder without it: a gap of a set switch's
-		// rebuild, apart from where its lists come from, noted until it's
-		// mended.
+		// DKMS's own records keep the module installed for this kernel
+		// release across the switch, so devvm-kmod installs it again into
+		// the new set's folder, which dkms autoinstall would skip.
 		if r, err := s.InVM(vm, `sudo modprobe e2ehello && lsmod | grep -q '^e2ehello '`); err != nil {
-			s.Note("slim: the DKMS module isn't on the full set after the switch, as dkms autoinstall skips a module its records say is installed for this release: " + strings.TrimSpace(r.Out))
+			return fmt.Errorf("the DKMS module isn't on the full set after the switch: %w: %s\n%s", err, r.Out, lastLines(j, 30))
 		}
 		if err := os.WriteFile(config, saved, 0o600); err != nil {
 			return err
@@ -538,6 +536,10 @@ func (sv kernelRun) snapshotDown(dir, vm string) {
 		if r, _ := s.InVM(vm, `cat "/usr/lib/modules/$(uname -r)/devvm/key"`); !strings.HasSuffix(strings.TrimSpace(r.Stdout), "-subset") {
 			return fmt.Errorf("back on %q", r.Stdout)
 		}
+		// The subset's folder, which the VM kept, still has the module.
+		if r, err := s.InVM(vm, `sudo modprobe e2ehello && lsmod | grep -q '^e2ehello '`); err != nil {
+			return fmt.Errorf("the DKMS module isn't on the subset back: %w: %s", err, r.Out)
+		}
 		return nil
 	}, Builds())
 }
@@ -547,7 +549,7 @@ func (sv kernelRun) snapshotDown(dir, vm string) {
 // files moved aside, keeps big on its subset with a warning that says
 // why, as offline. With the service unreachable but devvm's copies there,
 // vm, with a DKMS module whose kernel's headers are gone, switches to the
-// full set, built from those copies, and its module is built again as it
+// full set, built from those copies, and its module is installed again as it
 // boots, with snapshot.ubuntu.com denied to it, the headers' lists from
 // its modules image and the headers from Ubuntu's archive. big then moves
 // to its kernel's full set at its next start, where a module outside the
