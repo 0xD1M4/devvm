@@ -57,6 +57,10 @@ type rules struct {
 	// tests: what a copy of what that package owns would hold, then the
 	// package folder and what to use.
 	literals map[string]literalOwner
+	// literalForms are as literals, but each a regular expression for
+	// every spelling of a text, such as a pattern's that means the same
+	// written another way: a literal it matches is a copy.
+	literalForms map[string]literalOwner
 	// names are what only one package's string literals may be, whole,
 	// outside tests and namesFree's folders (and theirs below): a name
 	// that package owns, then the package folder and what to use.

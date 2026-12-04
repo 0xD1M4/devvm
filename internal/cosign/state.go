@@ -145,10 +145,13 @@ type ReleaseState struct {
 }
 
 // HeldKeys is a held release's roots' keys on each architecture at a
-// snapshot (Cosigner.rootKeys).
+// snapshot (Cosigner.rootKeys), or, when Failed is set, when working them
+// out last failed, in Unix seconds, and why.
 type HeldKeys struct {
 	Snapshot string            `json:"snapshot"`
 	Keys     map[string]string `json:"keys"`
+	Failed   int64             `json:"failed,omitempty"`
+	Error    string            `json:"error,omitempty"`
 }
 
 // BaseState is the bases the co-signer signed.

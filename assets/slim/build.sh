@@ -304,19 +304,32 @@ snapaddr() {
   printf '%s' "${u#*://}"
 }
 
-# unfetched LOG WHAT FAILED: apt, or mmdebstrap's apt, failed with its output in LOG. An Err: line
-# naming another server than the snapshot whose reason, on the line after it, isn't an HTTP status
-# says apt couldn't reach Ubuntu's archive or the mirror (75, as apt.sh's), whatever the snapshot
-# did, as a machine that's offline fails both. Otherwise an Err: line naming the snapshot says the
-# snapshot service failed to give WHAT (76, as sources), and one naming another server, which
-# answered with an HTTP status, says Ubuntu's archive or the mirror did (75). A failure that reached
-# no source, such as a package no list has, or the mirror method's own failure on this machine (an
-# Err: line naming apt.sh's mirror+file: list), fails as the script, saying FAILED.
+# unfetched LOG WHAT FAILED: apt, or mmdebstrap's apt, failed with its output in LOG. Only apt's own
+# summary, an E: line that it failed to fetch, says a fetch failed as a whole: without one, as when
+# mmdebstrap fails in dpkg or a hook after its fetches, it fails as the script, saying FAILED,
+# whatever Err: lines there are. apt tries each source that has a file in turn, the archive's (or
+# the mirror's) before the snapshot's, prints Ign: for each but the last and Err: for the last,
+# then the reason each gave, one indented line each. A reason that isn't an HTTP status, after an
+# Err: line naming another server than the snapshot, or one naming another host than the
+# snapshot's that apt couldn't resolve or connect to, says apt couldn't reach Ubuntu's archive or
+# the mirror (75, as apt.sh's), whatever the snapshot did, as a machine that's offline fails both.
+# Otherwise an Err: line naming the snapshot says the snapshot service failed to give WHAT (76, as
+# sources), and one naming another server, which answered with an HTTP status, says Ubuntu's
+# archive or the mirror did (75). A failure that reached no source, such as a package no list has,
+# or the mirror method's own failure on this machine (an Err: line naming apt.sh's mirror+file:
+# list), fails as the script.
 unfetched() {
-  local snap
+  local snap host
   snap=$(snapaddr)
-  if awk -v u="$snap" 'e { if ($0 !~ /^ +[0-9][0-9][0-9] /) f = 1; e = 0 }
+  host=${snap%%/*}
+  host=${host%%:*}
+  awk '/^E: (Failed to fetch|Unable to fetch some archives)/ { f = 1 } END { exit !f }' "$1" || die "$3"
+  if awk -v u="$snap" -v h="$host" 'e { if ($0 !~ /^ +[0-9][0-9][0-9] /) f = 1; e = 0 }
+    !/^ / { r = 0 }
+    r && match($0, /(resolving|resolve|connect to) '"'"'?[A-Za-z0-9.-]+/) {
+      n = substr($0, RSTART, RLENGTH); sub(/.* '"'"'?/, "", n); if (n != h) f = 1 }
     { s = $2; sub(/^[a-z]+:\/\//, "", s) }
+    $1 ~ /^Err:/ { r = 1 }
     $1 ~ /^Err:/ && s != u && $2 ~ /^(https?|mirror\+https?):/ { e = 1 } END { exit !f }' "$1"; then
     echo "devvm: Ubuntu's archive didn't give $2 (above)" >&2
     exit 75

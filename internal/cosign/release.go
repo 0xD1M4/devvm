@@ -499,20 +499,39 @@ func (c *Cosigner) waitForBase(ctx context.Context, s *State, cd candidate) erro
 	return nil
 }
 
+// rootKeysRetry is how long a failure to work out a held release's roots'
+// keys is kept before they're worked out again.
+const rootKeysRetry = time.Hour
+
 // rootKeys is the keys of cd's roots at the snapshot at (RootKeys), which
 // build the tag's devvm-basebuild, for minutes: worked out once for each
 // snapshot, and kept in the state while the release waits for its base.
+// A failure, but for a tag with no recipe, no base build or a run
+// stopped, is kept too, and worked out again only rootKeysRetry later, so
+// a broken podman service doesn't build devvm-basebuild in every run.
 func (c *Cosigner) rootKeys(ctx context.Context, s *State, cd candidate, at string) (map[string]string, error) {
 	v := cd.v.raw
 	if k, ok := s.Release.Keys[v]; ok && k.Snapshot == at {
-		return k.Keys, nil
+		if k.Failed == 0 {
+			return k.Keys, nil
+		}
+		if since := time.Unix(k.Failed, 0); c.now().Sub(since) < rootKeysRetry {
+			return nil, fmt.Errorf("%s (at %s; tries again at %s)", k.Error, since.UTC().Format(time.RFC3339), since.Add(rootKeysRetry).UTC().Format(time.RFC3339))
+		}
 	}
 	keys, err := c.BaseBuilder.RootKeys(ctx, cd.tag, at)
-	if err != nil {
+	switch {
+	case err == nil:
+		s.Release.Keys[v] = HeldKeys{Snapshot: at, Keys: keys}
+		return keys, c.save(s)
+	case errors.Is(err, errNoRecipe) || errors.Is(err, errNoBaseBuild) || ctx.Err() != nil:
 		return nil, err
 	}
-	s.Release.Keys[v] = HeldKeys{Snapshot: at, Keys: keys}
-	return keys, c.save(s)
+	s.Release.Keys[v] = HeldKeys{Snapshot: at, Failed: c.now().Unix(), Error: err.Error()}
+	if serr := c.save(s); serr != nil {
+		return nil, serr
+	}
+	return nil, err
 }
 
 // hasRoots is whether idx has a root of each key in keys, on its

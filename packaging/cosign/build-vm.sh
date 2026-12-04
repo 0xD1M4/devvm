@@ -13,7 +13,7 @@
 # devvm-scratch) and puts podman's storage on it, unpacks the tar on its input disk (devvm-in) into
 # /build/in, runs /build/in/run.sh as root in /build with its network up, then writes a tar of
 # status (run.sh's exit status), log (the last 64 MiB of its output) and out/ (/build/out) on its output disk
-# (devvm-out), and powers off. Its console is ttyS0.
+# (devvm-out), and powers off. Its console is ttyS0, where the job's output streams while it runs.
 set -euo pipefail
 die() { echo "build-vm: $*" >&2; exit 1; }
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,17 +54,24 @@ job() {
 mkdir -p /run/result /build
 # The whole log goes on the scratch disk, not in /run'"'"'s memory, and only its last 64 MiB comes
 # back, as the co-signer reads no more: a noisy build keeps its result. The job writes a file,
-# never a pipe, so nothing it leaves running holds the VM up.
+# never a pipe, so nothing it leaves running holds the VM up. tail streams the file to the console
+# while the job runs, so a VM stopped at its time limit shows what it was doing: tail, not the job,
+# waits on the console, and the host keeps the console'"'"'s last 64 KiB. The log comes back whole in
+# the tar, so it is never copied to the console again at the end.
 if mkfs.ext4 -q -F -L scratch "$d/virtio-devvm-scratch" && mount "$d/virtio-devvm-scratch" /build; then
-  ( job ) > /build/full.log 2>&1 < /dev/null
+  : > /build/full.log
+  tail -n +1 -F /build/full.log > /dev/ttyS0 2>/dev/null < /dev/null &
+  t=$!
+  ( job ) >> /build/full.log 2>&1 < /dev/null
   echo $? > /run/result/status
+  sleep 1
+  kill "$t" 2>/dev/null
   tail -c 67108864 /build/full.log > /run/result/log
 else
   echo 1 > /run/result/status
-  echo "devvm-cosign-build: the scratch disk would not mount" > /run/result/log
+  echo "devvm-cosign-build: the scratch disk would not mount" | tee /run/result/log > /dev/ttyS0
 fi
 mkdir -p /build/out
-cat /run/result/log > /dev/ttyS0 || true
 tar -C /run/result -cf "$d/virtio-devvm-out" status log -C /build out
 sync
 systemctl poweroff --force --force

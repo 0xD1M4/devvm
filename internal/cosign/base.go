@@ -245,10 +245,18 @@ func (c baser) signBase(ctx context.Context, s *State, tag string, idx baseindex
 		return false, err
 	}
 	frags := s.Base.Fragments
+	passedOver := false
+	if len(jobs) == 0 && idx.Shape() != s.Base.Shape && !withdrawal {
+		shape, err := c.publishedShape(ctx, s)
+		if err != nil {
+			return false, err
+		}
+		passedOver = shape != "" && idx.Shape() == shape
+	}
 	switch {
 	case len(jobs) == 0 && idx.Shape() == s.Base.Shape:
 		c.logf("%s: the last base it signed, with a new serial and expiry, so it's signed without a rebuild", tag)
-	case len(jobs) == 0 && idx.Shape() == c.publishedShape(ctx, s):
+	case passedOver:
 		c.logf("%s: the newest base it published, with a new serial and expiry, so it's signed without a rebuild; %s, which it signed after, was never published and is passed over", tag, baseindex.Tag(s.Base.Last))
 	case len(jobs) == 0 && withdrawal:
 		c.logf("%s: the last base it signed without %s, which you asked it to withdraw, so it's signed without a rebuild", tag, strings.Join(removed, ", "))
@@ -319,32 +327,39 @@ func (c baser) signBase(ctx context.Context, s *State, tag string, idx baseindex
 // whose answer was lost and whose check then failed leaves no record of
 // it: so it takes positive evidence for each newer serial it signed, no
 // alert on it, ever, and GitHub's answer that the base repository has no
-// published release of its tag, and any error is a refusal.
-func (c baser) publishedShape(ctx context.Context, s *State) string {
+// published release of its tag. An error, such as GitHub's failing or a
+// kept index that isn't the one signed, is returned, so the run fails and
+// the next tries again, rather than refusing the index as CI's reshaping
+// of a signed base: that refusal stays for positive evidence alone.
+func (c baser) publishedShape(ctx context.Context, s *State) (string, error) {
 	n := newestPublished(*s)
 	if n == 0 || n >= s.Base.Last {
-		return ""
+		return "", nil
 	}
 	for key := range s.Base.Signed {
 		serial, err := strconv.ParseUint(key, 10, 64)
 		if err != nil {
-			return ""
+			return "", fmt.Errorf("state.json's signed base %q: %w", key, err)
 		}
 		if serial <= n {
 			continue
 		}
 		if _, alerted := s.Base.Alerts[key]; alerted {
-			return ""
+			return "", nil
 		}
-		if _, found, err := c.GitHub.ReleaseByTag(ctx, c.Base.Repo, baseindex.Tag(serial)); err != nil || found {
-			return ""
+		_, found, err := c.GitHub.ReleaseByTag(ctx, c.Base.Repo, baseindex.Tag(serial))
+		if err != nil {
+			return "", fmt.Errorf("checking whether %s published %s: %w", c.Base.Repo, baseindex.Tag(serial), err)
+		}
+		if found {
+			return "", nil
 		}
 	}
 	idx, ok, err := c.signedIndex(s, n)
 	if err != nil || !ok {
-		return ""
+		return "", err
 	}
-	return idx.Shape()
+	return idx.Shape(), nil
 }
 
 // refuseBase refuses h's index, base key's, for why, with a report, as a

@@ -1110,6 +1110,33 @@ func TestWorkEmptiedInPlace(t *testing.T) {
 	}
 }
 
+// A folder a build left mode 000, as a process that escaped QEMU can,
+// is still emptied, nested ones too, so it can't stop later builds.
+func TestEmptyDirUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-000 folder")
+	}
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "vm-1", "a")
+	if err := os.MkdirAll(filepath.Join(locked, "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "b", "disk"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(locked, "b"), locked} {
+		if err := os.Chmod(p, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := emptyDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("kept %v", left)
+	}
+}
+
 // Init stops reading once it has seen the newest release and base, so
 // years of bases never stop it, and records the watermark.
 func TestInitPaged(t *testing.T) {

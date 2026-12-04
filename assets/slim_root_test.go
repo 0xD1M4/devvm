@@ -196,10 +196,16 @@ func TestSlimSourcesLast(t *testing.T) {
 	}
 }
 
+// fetchFailed is apt's summary of a fetch that failed as a whole, as
+// apt-get prints it, and mmdebstrap passes it on.
+const fetchFailed = "E: Failed to fetch http://ports.ubuntu.com/ubuntu-ports/pool/main/l/linux/x.deb  Not Found\nE: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?"
+
 // build.sh bundle downloads the kernel's packages with apt, from Ubuntu's
 // archive where it has them, and names each that the snapshot service
-// gave instead. When apt gets one from neither, the source apt tried last
-// says which failed: the snapshot service (76) or the archive (75).
+// gave instead. When apt gets one from neither, and its summary says a
+// fetch failed, an archive it couldn't reach fails it as the archive's
+// (75), whichever source it tried last; otherwise the source apt tried
+// last says which failed: the snapshot service (76) or the archive (75).
 func TestSlimBundleDownloads(t *testing.T) {
 	const url = "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"
 	const live = "http://ports.ubuntu.com/ubuntu-ports resolute-updates/main arm64 "
@@ -218,15 +224,30 @@ func TestSlimBundleDownloads(t *testing.T) {
 			"0", 0, "devvm: linux-image-generic 7.0.0-44.44 came from Ubuntu's snapshot service, as Ubuntu's archive didn't give it", "",
 		},
 		"neither, the snapshot last": {
-			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 " + url + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44",
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 " + url + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44\n  404  Not Found [IP: 1.2.3.4 80]\n  503  Service Unavailable [IP: 5.6.7.8 443]\n" + fetchFailed,
+			"100", 76, "Ubuntu's snapshot service didn't give the kernel's packages", "",
+		},
+		"neither, the snapshot unreachable": {
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 " + url + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44\n  404  Not Found [IP: 1.2.3.4 80]\n  Temporary failure resolving 'snapshot.ubuntu.com'\n" + fetchFailed,
 			"100", 76, "Ubuntu's snapshot service didn't give the kernel's packages", "",
 		},
 		"neither, the archive last": {
-			"Err:1 " + live + "linux-image-generic arm64 7.0.0-44.44", "100", 75, "Ubuntu's archive didn't give the kernel's packages", "",
+			"Err:1 " + live + "linux-image-generic arm64 7.0.0-44.44\n  404  Not Found [IP: 1.2.3.4 80]\n" + fetchFailed, "100", 75, "Ubuntu's archive didn't give the kernel's packages", "",
+		},
+		// Offline, apt's reasons name the archive it couldn't resolve,
+		// whichever source it tried last.
+		"offline": {
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 " + url + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44\n  Temporary failure resolving 'ports.ubuntu.com'\n  Temporary failure resolving 'snapshot.ubuntu.com'\n" + fetchFailed,
+			"100", 75, "Ubuntu's archive didn't give the kernel's packages", "snapshot service",
 		},
 		// The mirror method itself failed, on this machine: no server was tried.
 		"apt.sh's mirror list failed": {
-			"Err:1 mirror+file:/var/cache/devvm/packages/mirrors-1 resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44", "100", 1,
+			"Err:1 mirror+file:/var/cache/devvm/packages/mirrors-1 resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44\n  Failed to read mirrorlist\n" + fetchFailed, "100", 1,
+			"apt didn't download the kernel's packages", "Ubuntu's archive didn't",
+		},
+		// An Err: line without apt's summary isn't a fetch that failed.
+		"no summary": {
+			"Err:1 " + live + "linux-image-generic arm64 7.0.0-44.44\n  Could not connect to ports.ubuntu.com:80 (1.2.3.4), connection timed out", "100", 1,
 			"apt didn't download the kernel's packages", "Ubuntu's archive didn't",
 		},
 		// The snapshot by another scheme, as a redirect gives it, is still the snapshot.
@@ -235,7 +256,7 @@ func TestSlimBundleDownloads(t *testing.T) {
 			"0", 0, "devvm: linux-image-generic 7.0.0-44.44 came from Ubuntu's snapshot service", "",
 		},
 		"neither, the snapshot last by another scheme": {
-			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 http" + strings.TrimPrefix(url, "https") + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44",
+			"Ign:1 " + live + "linux-image-generic arm64 7.0.0-44.44\nErr:1 http" + strings.TrimPrefix(url, "https") + " resolute-updates/main arm64 linux-image-generic arm64 7.0.0-44.44\n  503  Service Unavailable [IP: 5.6.7.8 80]\n" + fetchFailed,
 			"100", 76, "Ubuntu's snapshot service didn't give the kernel's packages", "Ubuntu's archive didn't",
 		},
 		"no source tried": {
@@ -270,8 +291,8 @@ func TestSlimBundleDownloads(t *testing.T) {
 // bundle's download does, and exits 25 on any failure (Perl's die, with
 // ENOTTY left in errno): apt's lines it passes on say which source failed,
 // the snapshot service (76) or the archive (75), so a build is tried again
-// as for any other fetch; a failure that reached no source fails as the
-// script.
+// as for any other fetch; a failure that reached no source, or one with no
+// summary of apt's that a fetch failed, fails as the script.
 func TestSlimRootDownloads(t *testing.T) {
 	const url = "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"
 	const live = "http://ports.ubuntu.com/ubuntu-ports "
@@ -282,27 +303,28 @@ func TestSlimRootDownloads(t *testing.T) {
 		says string
 	}{
 		"made": {"I: success in 77.0 seconds", "0", 0, ""},
-		"the snapshot's lists": {
-			"Err:1 " + url + " resolute InRelease\n  503  Service Unavailable\nGet:2 " + live + "resolute InRelease [136 kB]\nE: mmdebstrap failed to run",
-			"25", 76, "Ubuntu's snapshot service didn't give the root's packages",
-		},
+		// mmdebstrap fetches no lists (--skip=update), only packages: apt
+		// tries the archive, then the snapshot, and prints Err: for the
+		// last it tried, then each one's reason.
 		"a package from the snapshot": {
-			"Ign:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\nErr:5 " + url + " resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  503  Service Unavailable\nE: mmdebstrap failed to run",
+			"Ign:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\nErr:5 " + url + " resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  404  Not Found [IP: 1.2.3.4 80]\n  503  Service Unavailable\n" + fetchFailed + "\nE: mmdebstrap failed to run",
 			"25", 76, "Ubuntu's snapshot service didn't give the root's packages",
 		},
 		"the archive": {
-			"Err:1 " + live + "resolute InRelease\n  Could not resolve 'ports.ubuntu.com'\nE: mmdebstrap failed to run",
+			"Err:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  Could not connect to ports.ubuntu.com:80 (1.2.3.4), connection timed out\n" + fetchFailed + "\nE: mmdebstrap failed to run",
 			"25", 75, "Ubuntu's archive didn't give the root's packages",
 		},
-		// Offline, both fail, and it's the archive that apt couldn't reach.
+		// Offline, both fail, and it's the archive that apt couldn't reach,
+		// though the snapshot was the last it tried.
 		"offline": {
-			"Err:1 " + url + " resolute InRelease\n  Could not resolve 'snapshot.ubuntu.com'\nErr:2 " + live + "resolute InRelease\n  Could not resolve 'ports.ubuntu.com'\nE: mmdebstrap failed to run",
+			"Ign:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\nErr:5 " + url + " resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  Temporary failure resolving 'ports.ubuntu.com'\n  Temporary failure resolving 'snapshot.ubuntu.com'\n" + fetchFailed + "\nE: mmdebstrap failed to run",
 			"25", 75, "Ubuntu's archive didn't give the root's packages",
 		},
-		// The archive answered without the file, and the snapshot failed.
-		"the archive's 404, then the snapshot": {
-			"Err:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  404  Not Found [IP: 1.2.3.4 80]\nErr:5 " + url + " resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  503  Service Unavailable\nE: mmdebstrap failed to run",
-			"25", 76, "Ubuntu's snapshot service didn't give the root's packages",
+		// A package fetched from the snapshot after the archive failed, then
+		// a failure of dpkg's: no summary of apt's, so not a fetch.
+		"a fetch apt recovered from, then dpkg": {
+			"Err:5 " + live + "resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3\n  Could not resolve 'ports.ubuntu.com'\nGet:5 " + url + " resolute-updates/main arm64 libc6 arm64 2.42-2ubuntu3 [3 MB]\ndpkg: error processing package libc6 (--configure)\nE: mmdebstrap failed to run",
+			"25", 1, "mmdebstrap didn't make the root",
 		},
 		"no source": {"E: setup hook failed\nE: mmdebstrap failed to run", "25", 1, "mmdebstrap didn't make the root"},
 	} {

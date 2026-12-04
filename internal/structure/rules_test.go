@@ -736,6 +736,34 @@ func ownerCases() []ruleCase {
 			name:  "another hex length",
 			files: map[string]string{"internal/cli/a.go": "package cli\n\nconst re = `[0-9a-f]{12}`\n"},
 		},
+		{
+			name:  "a key's shape outside baseindex",
+			files: map[string]string{"internal/state/a.go": "package state\n\nconst re = `^[0-9a-f]{12}$`\n"},
+			want:  &want{ruleOwners, "holds ^[0-9a-f]{12}$, a form of what internal/baseindex owns, so use baseindex.IsKey"},
+		},
+		{
+			name:  "a key's shape, its class the other way round",
+			files: map[string]string{"internal/state/a.go": "package state\n\nconst re = `^[a-f0-9]{12}$`\n"},
+			want:  &want{ruleOwners, "holds ^[a-f0-9]{12}$, a form of what internal/baseindex owns"},
+		},
+		{
+			name:  "a key's shape anchored with \\A and \\z",
+			files: map[string]string{"internal/image/a.go": "package image\n\nconst re = `\\A[[:xdigit:]]{12}\\z`\n"},
+			want:  &want{ruleOwners, "a form of what internal/baseindex owns"},
+		},
+		{
+			name:  "a key's shape, case folded, in double quotes",
+			files: map[string]string{"internal/cosign/a.go": "package cosign\n\nconst re = \"(?i)^[0-9a-fA-F]{12}$\"\n"},
+			want:  &want{ruleOwners, "a form of what internal/baseindex owns"},
+		},
+		{
+			name:  "a key's shape in baseindex",
+			files: map[string]string{"internal/baseindex/a.go": "package baseindex\n\nconst re = `^[0-9a-f]{12}$`\n"},
+		},
+		{
+			name:  "a UUID's last part",
+			files: map[string]string{"internal/agentlogin/a.go": "package agentlogin\n\nconst re = `^[0-9a-f]{8}-[0-9a-f]{12}$`\n"},
+		},
 	}
 }
 
@@ -1184,6 +1212,9 @@ func TestRulesFail(t *testing.T) {
 			}
 			if r.literals == nil {
 				r.literals = devvm().literals
+			}
+			if r.literalForms == nil {
+				r.literalForms = devvm().literalForms
 			}
 			if r.names == nil {
 				r.names, r.namesFree = devvm().names, devvm().namesFree

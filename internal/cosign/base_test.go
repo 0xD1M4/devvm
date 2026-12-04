@@ -266,8 +266,10 @@ func TestBaseRebuiltThenResigned(t *testing.T) {
 // While a newer base the co-signer signed was never published, as when
 // GitHub refused its publish until CI's next run, a re-sign of the newest
 // base published, which is what CI's next run re-signs, is signed without
-// a build and published, and the newer one is passed over; the newer one
-// re-signed after that is refused, as its files were never published.
+// a build and published, and the newer one is passed over, and pruning
+// deletes its draft; the newer one re-signed after that is refused, as its
+// files were never published. GitHub failing to say whether the newer one
+// was published fails the run, to be tried again, and refuses nothing.
 func TestBaseResignWhileUnpublished(t *testing.T) {
 	b := newBaseSetup(t, 40)
 	files := baseFiles("image 1", "kernel 1")
@@ -289,19 +291,46 @@ func TestBaseResignWhileUnpublished(t *testing.T) {
 	// Passed over only with no alert on it, ever: one alerted on may have
 	// been published, then deleted.
 	st := b.state(t)
-	if (baser{b.c}).publishedShape(t.Context(), &st) == "" {
-		t.Error("base-42, never published: no shape")
+	if got, err := (baser{b.c}).publishedShape(t.Context(), &st); got == "" || err != nil {
+		t.Errorf("base-42, never published: the shape %q, %v", got, err)
 	}
 	st.Base.alert(b.key(42), "published, then its check failed")
-	if got := (baser{b.c}).publishedShape(t.Context(), &st); got != "" {
-		t.Errorf("base-42 alerted on: the shape %q", got)
+	if got, err := (baser{b.c}).publishedShape(t.Context(), &st); got != "" || err != nil {
+		t.Errorf("base-42 alerted on: the shape %q, %v", got, err)
 	}
 	resign := first
 	resign.Serial = b.serial(43)
 	b.ci(t, resign, files)
+	// GitHub failing to say whether base-42 is published fails the run,
+	// to be tried again, and refuses nothing.
+	b.gh.fail = func(r *http.Request) int {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/releases/tags/"+b.tag(42)) {
+			return http.StatusBadGateway
+		}
+		return 0
+	}
+	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), b.tag(42)) || b.published(t, 43) {
+		t.Errorf("base-42's lookup failing: %v\n%s", err, b.log)
+	}
+	if st := b.state(t); len(st.Base.Refused) != 0 || st.Base.Signed[b.key(43)] != "" {
+		t.Errorf("base-42's lookup failing: refused %v, signed %q", st.Base.Refused, st.Base.Signed[b.key(43)])
+	}
+	b.gh.fail = nil
 	b.run(t)
 	if !b.published(t, 43) || b.builder.builds != 2 || !strings.Contains(b.log.String(), "was never published and is passed over") {
 		t.Errorf("base-41 re-signed: %d builds\n%s", b.builder.builds, b.log)
+	}
+	// Pruning deletes base-42's draft, passed over, which holds a valid
+	// co-signature.
+	if r := b.gh.release(b.tag(42)); r == nil || !r.Draft {
+		t.Fatalf("base-42's draft: %+v", r)
+	}
+	now := b.c.now()
+	b.c.Now = func() time.Time { return now.Add(pruneEvery) }
+	b.run(t)
+	b.c.Now = func() time.Time { return now }
+	if r := b.gh.release(b.tag(42)); r != nil || !b.published(t, 43) {
+		t.Errorf("base-42's draft, passed over, kept: %+v\n%s", r, b.log)
 	}
 	again := second
 	again.Serial = b.serial(44)
@@ -324,8 +353,8 @@ func TestBaseResignWhileUnpublished(t *testing.T) {
 	}
 	b.gh.publishAnswer, b.gh.onPublish = 0, nil
 	st = b.state(t)
-	if got := (baser{b.c}).publishedShape(t.Context(), &st); got != "" {
-		t.Errorf("base-42 published, unrecorded: the shape %q", got)
+	if got, err := (baser{b.c}).publishedShape(t.Context(), &st); got != "" || err != nil {
+		t.Errorf("base-42 published, unrecorded: the shape %q, %v", got, err)
 	}
 	b.ci(t, resign, files)
 	if err := b.c.Run(t.Context()); err == nil || b.published(t, 43) {
@@ -333,6 +362,82 @@ func TestBaseResignWhileUnpublished(t *testing.T) {
 	}
 	if st := b.state(t); st.Base.Signed[b.key(43)] != "" {
 		t.Errorf("base-41's shape signed again as 43 after base-42 was published")
+	}
+}
+
+// A passed-over draft that a run alerted on stays, for the maintainer to
+// look into, when pruning deletes drafts.
+func TestPruneKeepsAlertedDraft(t *testing.T) {
+	b := newBaseSetup(t, 40)
+	files := baseFiles("image 1", "kernel 1")
+	first := b.baseIndex(41, files)
+	b.ci(t, first, files)
+	b.run(t)
+	b.ci(t, b.baseIndex(42, baseFiles("image 2", "kernel 2")), baseFiles("image 2", "kernel 2"))
+	b.gh.fail = func(r *http.Request) int {
+		if r.Method == http.MethodPatch {
+			return http.StatusBadGateway
+		}
+		return 0
+	}
+	if err := b.c.Run(t.Context()); err == nil {
+		t.Fatal("base-42 published, its publish failing")
+	}
+	b.gh.fail = nil
+	resign := first
+	resign.Serial = b.serial(43)
+	b.ci(t, resign, files)
+	b.run(t)
+	st := b.state(t)
+	st.Base.alert(b.key(42), "looked at by hand")
+	if err := b.c.State.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	now, tag := b.c.now(), b.tag(42)
+	b.c.Now = func() time.Time { return now.Add(pruneEvery) }
+	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "looked at by hand") {
+		t.Errorf("a run with the alert: %v", err)
+	}
+	if r := b.gh.release(tag); r == nil || !r.Draft {
+		t.Errorf("base-42's draft, alerted on, deleted: %+v\n%s", r, b.log)
+	}
+}
+
+// A passed-over draft that pruning can't delete is an alert, and stays.
+func TestPruneDraftDeleteFails(t *testing.T) {
+	b := newBaseSetup(t, 40)
+	files := baseFiles("image 1", "kernel 1")
+	first := b.baseIndex(41, files)
+	b.ci(t, first, files)
+	b.run(t)
+	b.ci(t, b.baseIndex(42, baseFiles("image 2", "kernel 2")), baseFiles("image 2", "kernel 2"))
+	b.gh.fail = func(r *http.Request) int {
+		if r.Method == http.MethodPatch {
+			return http.StatusBadGateway
+		}
+		return 0
+	}
+	if err := b.c.Run(t.Context()); err == nil {
+		t.Fatal("base-42 published, its publish failing")
+	}
+	resign := first
+	resign.Serial = b.serial(43)
+	b.ci(t, resign, files)
+	b.gh.fail = nil
+	b.run(t)
+	now, tag := b.c.now(), b.tag(42)
+	b.c.Now = func() time.Time { return now.Add(pruneEvery) }
+	b.gh.fail = func(r *http.Request) int {
+		if r.Method == http.MethodDelete {
+			return http.StatusBadGateway
+		}
+		return 0
+	}
+	if err := b.c.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "ALERT: prune:"+tag) {
+		t.Errorf("a draft's delete failing: %v\n%s", err, b.log)
+	}
+	if r := b.gh.release(tag); r == nil || !r.Draft {
+		t.Errorf("base-42's draft: %+v", r)
 	}
 }
 

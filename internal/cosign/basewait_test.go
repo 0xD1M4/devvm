@@ -28,7 +28,9 @@ func (b *baseSetup) published0(t *testing.T) {
 // once a base has one, or a maintainer runs release-now, or 24 hours
 // have gone, then with an alert. A tag with no devvm-basebuild waits for
 // nothing. A release that waits downloads CI's artifact once, and its
-// roots' keys are worked out once for each base's snapshot.
+// roots' keys are worked out once for each base's snapshot, dropped once
+// it's published, by the co-signer or by hand, and, when working them out
+// fails, worked out again an hour later.
 func TestReleaseWaitsForBase(t *testing.T) {
 	var run *fakeRun
 	newer := func(t *testing.T) *baseSetup {
@@ -81,6 +83,36 @@ func TestReleaseWaitsForBase(t *testing.T) {
 	}
 	if b.builder.asked != 1 {
 		t.Errorf("the keys at one snapshot were worked out %d times", b.builder.asked)
+	}
+	// Its draft published by a maintainer: the next run checks it, and its
+	// keys go.
+	if keys := b.state(t).Release.Keys; len(keys) != 1 {
+		t.Fatalf("a held release's keys: %v", keys)
+	}
+	b.gh.release("v0.3.0").Draft = false
+	if err := b.c.Run(t.Context()); err != nil || !b.state(t).Release.Published["0.3.0"] {
+		t.Errorf("its draft published by hand: %v\n%s", err, b.log)
+	}
+	if keys := b.state(t).Release.Keys; len(keys) != 0 {
+		t.Errorf("a release published by hand kept its keys: %v", keys)
+	}
+	// Keys it fails to work out are tried again an hour later, not in
+	// every run, and the release still waits.
+	b = newer(t)
+	b.builder.keysErr = errors.New("podman: the service is gone")
+	start := time.Now()
+	b.c.Now = func() time.Time { return start }
+	for range 3 {
+		if err := b.c.Run(t.Context()); err != nil || b.setup.published(t, "v0.3.0") != nil {
+			t.Errorf("keys failing: published, %v", err)
+		}
+	}
+	if b.builder.asked != 1 || !strings.Contains(b.log.String(), "the service is gone (at ") {
+		t.Errorf("failing keys worked out %d times in an hour\n%s", b.builder.asked, b.log)
+	}
+	b.c.Now = func() time.Time { return start.Add(rootKeysRetry) }
+	if err := b.c.Run(t.Context()); err != nil || b.builder.asked != 2 {
+		t.Errorf("an hour on: %v, asked %d", err, b.builder.asked)
 	}
 	b = newBaseSetup(t, 40)
 	i, files := b.twoRoots(41)

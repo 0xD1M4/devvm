@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -542,11 +543,35 @@ func emptyDir(dir string) error {
 		return err
 	}
 	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+		if err := removeAll(filepath.Join(dir, e.Name())); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// removeAll removes path and everything in it, as os.RemoveAll does,
+// and when that fails, it makes each folder in it the owner's to read,
+// write and search, then tries again: a process that escaped a build VM's
+// QEMU runs as the co-signer's user, and a folder it left mode 000 in
+// vm-work would otherwise stop every later base's build. A process that
+// could swap a folder for a link is all but gone by then: QEMU's sandbox
+// dies with it, and the podman service, whose containers write the build
+// folder, stops once a run no longer needs it. A link swapped in anyway,
+// in the moment before the sandbox's last process dies, would only get its
+// owner's bits on a file of the co-signer's. A file another user owns
+// still fails it.
+func removeAll(path string) error {
+	if os.RemoveAll(path) == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700) //nolint:gosec // a folder, the owner's alone, which it searches to delete what's in it
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
 }
 
 // save writes s, logging nothing: a failure is the caller's.

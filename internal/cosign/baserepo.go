@@ -144,7 +144,10 @@ func (c baser) staleBase(s *State) error {
 // but never the newest it published, and drops the checked files and
 // their fragments that those indexes don't name: each is only built
 // again should a later index name it. A release it can't delete, such as
-// an immutable one, is an alert, and its files stay.
+// an immutable one, is an alert, and its files stay. It also deletes each
+// draft of its own that it never published and that's older than the
+// newest base it published, such as one passed over, but none it raised an
+// alert on.
 func (c baser) prune(ctx context.Context, s *State, bs []Release) error {
 	now := c.now()
 	if now.Sub(time.Unix(s.Base.Pruned, 0)) < pruneEvery {
@@ -175,7 +178,21 @@ func (c baser) prune(ctx context.Context, s *State, bs []Release) error {
 	var errs []error
 	for _, r := range bs {
 		n, ok := baseindex.ParseTag(r.TagName)
-		if !ok || r.Draft || !own[r.ID] || !s.Base.Published[strconv.FormatUint(n, 10)] || tags[r.TagName] || r.TagName == newest {
+		key := strconv.FormatUint(n, 10)
+		if _, alerted := s.Base.Alerts[key]; ok && r.Draft && own[r.ID] && n < newestPublished(*s) && !s.Base.Published[key] && !alerted {
+			// A draft passed over (publishedShape): it holds a valid
+			// co-signature, and published by hand it would be the latest
+			// for devvms' first runs, so it goes. One alerted on stays, as
+			// the maintainer looks into it.
+			if err := deleteRelease(ctx, c.GitHub, c.Base.Repo, r.ID); err != nil {
+				raise(s, "prune:"+r.TagName, "its draft, passed over for a newer base, holds a valid co-signature, but deleting it failed ("+err.Error()+"): delete it by hand")
+				errs = append(errs, err)
+				continue
+			}
+			c.logf("%s: its draft deleted, as it was passed over for a newer base that was published", r.TagName)
+			continue
+		}
+		if !ok || r.Draft || !own[r.ID] || !s.Base.Published[key] || tags[r.TagName] || r.TagName == newest {
 			continue
 		}
 		if err := deleteRelease(ctx, c.GitHub, c.Base.Repo, r.ID); err != nil {

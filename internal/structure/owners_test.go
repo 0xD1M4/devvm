@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -367,9 +368,14 @@ func checkEnv(m *module, r rules) []violation {
 
 // checkLiterals: outside tests, a string literal holding a text that
 // literals lists is in its owner's package: one anywhere else is a copy
-// of what that package owns.
+// of what that package owns. One that a form in literalForms matches is
+// too, however it's spelled.
 func checkLiterals(m *module, r rules) []violation {
 	var vs []violation
+	forms := map[string]*regexp.Regexp{}
+	for form := range r.literalForms {
+		forms[form] = regexp.MustCompile(form)
+	}
 	for _, f := range m.files {
 		if f.test {
 			continue
@@ -386,6 +392,11 @@ func checkLiterals(m *module, r rules) []violation {
 			for _, text := range slices.Sorted(maps.Keys(r.literals)) {
 				if o := r.literals[text]; strings.Contains(v, text) && f.dir != o.dir {
 					vs = append(vs, violation{ruleOwners, m.pos(lit), fmt.Sprintf("holds %s: a copy of what %s owns, so use %s", text, o.dir, o.use)})
+				}
+			}
+			for _, form := range slices.Sorted(maps.Keys(forms)) {
+				if o := r.literalForms[form]; forms[form].MatchString(v) && f.dir != o.dir {
+					vs = append(vs, violation{ruleOwners, m.pos(lit), fmt.Sprintf("holds %s, a form of what %s owns, so use %s", forms[form].FindString(v), o.dir, o.use)})
 				}
 			}
 			return true

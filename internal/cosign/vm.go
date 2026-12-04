@@ -49,9 +49,8 @@ type BaseBuild struct {
 	// keeps, each the pinned digest's whole index as an OCI archive, so a
 	// tag's recipe still builds should the registry drop it.
 	Images string
-	// Disks is the folder, in the state folder, each VM's disks, QEMU's
-	// temp files go in, which no build's container
-	// can reach.
+	// Disks is the folder, in the state folder, that each VM's disks and
+	// QEMU's temporary files go in, which no build's container can reach.
 	Disks string
 
 	// childEnv is more of passt's and QEMU's environment: the tests', whose
@@ -411,7 +410,8 @@ func (v VMConfig) runWith(ctx context.Context, dir string, in []vmFile, script [
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	// What can't be deleted now, emptyDir deletes at a later run's start.
+	defer func() { _ = removeAll(work) }()
 	disks := map[string]string{"in": filepath.Join(work, "in.raw"), "scratch": filepath.Join(work, "scratch.raw"), "out": filepath.Join(work, "out.raw")}
 	if err := writeInput(disks["in"], in, script); err != nil {
 		return err

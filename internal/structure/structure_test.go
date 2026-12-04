@@ -50,7 +50,7 @@ func devvm() rules {
 		// The registry's backends are behind its guard: only backend.As
 		// finds their other interfaces.
 		guardOwner: "internal/backend/guard.go",
-		literals:   devvmLiterals(), every: everyOwner{agents.Names(), "internal/agents", "agents.Names()"},
+		literals:   devvmLiterals(), literalForms: devvmLiteralForms(), every: everyOwner{agents.Names(), "internal/agents", "agents.Names()"},
 		names: devvmNames(), nameFree: devvmNameFree(), switches: devvmSwitches(), switchFree: devvmSwitchFree(),
 		namesFree: []string{"internal/stubtest"}, // the stubs, named after the commands they stand in for
 		// An image's name is read once, by internal/image: its layers are
@@ -611,9 +611,6 @@ func devvmLiterals() map[string]literalOwner {
 	literals := map[string]literalOwner{
 		`'\''`:         {"internal/shell", "shell.Quote"},
 		`[0-9a-f]{14}`: {"internal/vmname", "vmname.IsVM"},
-		// A key's shape, an image's, a root's or a bundle's, which every
-		// package judges with baseindex.IsKey (image.IsKey for devvm's).
-		`^[0-9a-f]{12}$`: {"internal/baseindex", "baseindex.IsKey"},
 		// The published base's index: its file's name and its schema's
 		// roots, so no second reader can take one index two ways.
 		"base-index.json": {"internal/baseindex", "baseindex.Name and baseindex.Parse"},
@@ -623,6 +620,19 @@ func devvmLiterals() map[string]literalOwner {
 		literals[p] = literalOwner{"internal/agents", "an agents.Def's paths"}
 	}
 	return literals
+}
+
+// devvmLiteralForms are devvm's literals that can be spelled more than
+// one way: a key's shape, an image's, a root's or a bundle's, which every
+// package judges with baseindex.IsKey (image.IsKey for devvm's), as a
+// whole pattern of twelve hex digits, anchored at both ends, with its
+// class and anchors written any of the usual ways. A pattern built from a
+// length's constant, as vmname builds its hash's, isn't a literal it can
+// see.
+func devvmLiteralForms() map[string]literalOwner {
+	return map[string]literalOwner{
+		`(\^|\\A)\[(0-9a-f|a-f0-9|0-9A-Fa-f|0-9a-fA-F|A-Fa-f0-9|a-fA-F0-9|\\da-f|a-f\\d|\\da-fA-F|\[:xdigit:\])\]\{12(,12)?\}(\$|\\z)`: {"internal/baseindex", "baseindex.IsKey"},
+	}
 }
 
 // agentHomePaths are the agents' paths below the home folder: each one's

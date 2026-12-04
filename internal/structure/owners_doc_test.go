@@ -232,7 +232,7 @@ func TestOwnersAgree(t *testing.T) {
 			owners = append(owners, o)
 		}
 	}
-	for _, m := range []map[string]literalOwner{r.literals, r.names, r.separators} {
+	for _, m := range []map[string]literalOwner{r.literals, r.literalForms, r.names, r.separators} {
 		for _, o := range m {
 			owners = append(owners, o.dir)
 		}

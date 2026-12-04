@@ -121,8 +121,9 @@ type VMConfig struct {
 	QEMU         string `toml:"qemu"`
 	Passt        string `toml:"passt"`
 	Skopeo       string `toml:"skopeo"`
-	// Bwrap is bubblewrap, which runs QEMU and passt each in a sandbox of
-	// its own, apart from the keys (VMConfig.sandbox).
+	// Bwrap is bubblewrap, which runs QEMU in a sandbox of its own, apart
+	// from the keys (VMConfig.sandbox). passt runs outside it, in the run's
+	// own namespaces, and isolates itself once it has started.
 	Bwrap string `toml:"bwrap"`
 	// DNS is the resolver the VM is given, an IP address, when the host's
 	// resolv.conf names only its own loopback stub (systemd-resolved's),
