@@ -134,6 +134,9 @@ func TestKeysOf(t *testing.T) {
 		t.Errorf("the override: %v", got)
 	}
 	for _, kind := range []minisign.Kind{minisign.Base, minisign.Release} {
+		if got := keysOf(kind, noKeys); len(got) != 0 {
+			t.Errorf("%s's keys with %q: %v", kind, noKeys, got)
+		}
 		got := keysOf(kind, "")
 		for _, r := range minisign.Roles() {
 			want := packaging.Trusted(minisign.KeyFile(kind, r))

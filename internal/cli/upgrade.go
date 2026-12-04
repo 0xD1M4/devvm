@@ -97,18 +97,25 @@ func (a *app) upgrader() (upgrade.Upgrader, error) {
 	}, nil
 }
 
+// noKeys is the override keysOf reads as no keys at all.
+const noKeys = "none"
+
 // keysOf are kind's keys, by role: the release keys devvm upgrade
 // checks releases with, or the base keys a published base's index is
 // checked with. They're those built into devvm (packaging's keys/), but
 // for a placeholder, which no devvm trusts, or a test build's override
-// (DEVVM_RELEASE_KEYS, DEVVM_BASE_KEYS), as ROLE=KEY words. A role
-// without a key has none, which minisign.NewKeys refuses unless every
-// role has none.
+// (DEVVM_RELEASE_KEYS, DEVVM_BASE_KEYS), as ROLE=KEY words, or "none" for
+// no keys at all, as a devvm built before its keys were made has, whatever
+// packaging's keys/ holds. A role without a key has none, which
+// minisign.NewKeys refuses unless every role has none.
 func keysOf(kind minisign.Kind, override string) map[minisign.Role]string {
-	if override == "" {
-		return minisign.KeysIn(kind, packaging.Trusted)
-	}
 	keys := map[minisign.Role]string{}
+	switch override {
+	case "":
+		return minisign.KeysIn(kind, packaging.Trusted)
+	case noKeys:
+		return keys
+	}
 	for _, w := range strings.Fields(override) {
 		r, k, _ := strings.Cut(w, "=")
 		keys[minisign.Role(r)] = k
