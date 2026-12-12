@@ -365,8 +365,13 @@ func historyImport() string {
 		// pipefail the first grep's SIGPIPE could turn that match into
 		// the pipeline's failure, letting a name it found through.
 		"grep -vE " + shell.Quote(appleDouble) + ` "$t/names" > "$t/kept"; [ "$?" -le 1 ] || exit 1`,
-		`if grep -vqE ` + shell.Quote("^("+strings.Join(allowed, "|")+")(/|$)") + ` "$t/kept" || ` +
-			"grep -qE " + shell.Quote(`(^|/)(\.\.?)?/|(^|/)\.\.?$`) + ` "$t/names"; then echo ` + historyUnsafe + "; exit 1; fi",
+		// Each check's status is read on its own: 0, a name it found, is
+		// refused, and anything but 1, none found, such as grep's own
+		// error, stops the import too.
+		`grep -vqE ` + shell.Quote("^("+strings.Join(allowed, "|")+")(/|$)") + ` "$t/kept"; s=$?`,
+		`if [ "$s" -ne 1 ]; then [ "$s" -ne 0 ] || echo ` + historyUnsafe + "; exit 1; fi",
+		`grep -qE ` + shell.Quote(`(^|/)(\.\.?)?/|(^|/)\.\.?$`) + ` "$t/names"; s=$?`,
+		`if [ "$s" -ne 1 ]; then [ "$s" -ne 0 ] || echo ` + historyUnsafe + "; exit 1; fi",
 		`mkdir "$t/x" && tar -xzf "$t/export" -C "$t/x" ` + shell.QuoteJoin(unpack) + " || exit 1",
 		`find "$t/x" -type l -print0 | while IFS= read -r -d '' l; do`,
 		`  case $(readlink "$l") in /* | .. | ../* | */.. | */../*) echo "devvm: left out the link $l" >&2; rm -f "$l" ;; esac`,

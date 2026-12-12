@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/devvmhq/devvm/internal/backend/backendtest"
 	"github.com/devvmhq/devvm/internal/msg"
 	"github.com/devvmhq/devvm/internal/paths"
+	"github.com/devvmhq/devvm/internal/shell"
 	"github.com/devvmhq/devvm/internal/state"
 )
 
@@ -489,13 +491,63 @@ func TestHistoryImportV010(t *testing.T) {
 	}
 }
 
+// An export whose first name is outside every agent's history, followed
+// by enough history names that the check's grep ends long before the
+// names do, is refused: a check through a pipe under pipefail let it
+// through, its first grep killed by the pipe closing.
+func TestHistoryImportManyNames(t *testing.T) {
+	needGNUTar(t)
+	names := []string{".bashrc"}
+	for i := range 200000 {
+		names = append(names, ".claude/projects/p/"+strconv.Itoa(i)+".jsonl")
+	}
+	home := t.TempDir()
+	out, err := runImport(t, home, exportOf(t, names...))
+	if err == nil || strings.TrimSpace(out) != historyUnsafe {
+		t.Errorf("imported: %q, %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".bashrc")); err == nil {
+		t.Error(".bashrc was imported")
+	}
+}
+
+// A check whose grep fails, rather than finding a name or none, stops the
+// import: nothing reaches the home folder.
+func TestHistoryImportGrepFails(t *testing.T) {
+	needGNUTar(t)
+	grep, err := exec.LookPath("grep")
+	if err != nil {
+		t.Skip("no grep")
+	}
+	bin := t.TempDir()
+	// grep's checks fail as grep fails, with 2; its other uses run it.
+	script := "#!/bin/sh\ncase $1 in -vqE | -qE) exit 2 ;; esac\nexec " + shell.Quote(grep) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "grep"), []byte(script), 0o700); err != nil { //nolint:gosec // the test's own stand-in for grep, run by the test
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	out, err := runImportPath(t, home, exportOf(t, ".claude/projects/a.jsonl"), bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err == nil || strings.TrimSpace(out) != "" {
+		t.Errorf("imported: %q, %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
+		t.Error("the export was imported")
+	}
+}
+
 // runImport runs the import script (historyImport) in home, with export on its input, as the
 // VM's user does, and returns what it printed.
 func runImport(t *testing.T, home string, export []byte) (string, error) {
 	t.Helper()
+	return runImportPath(t, home, export, os.Getenv("PATH"))
+}
+
+// runImportPath is runImport with path for PATH.
+func runImportPath(t *testing.T, home string, export []byte, path string) (string, error) {
+	t.Helper()
 	argv, in := onInput(historyImport(), bytes.NewReader(export))
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // devvm's own command, its script on its input
-	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	cmd.Env = []string{"HOME=" + home, "PATH=" + path}
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stderr = in, &stderr
 	out, err := cmd.Output()
