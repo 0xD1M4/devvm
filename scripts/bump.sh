@@ -26,7 +26,8 @@
 #       go mod tidy; a module's next major, a new path, is only reported; the indirect ones move as
 #       go mod tidy needs them
 #     deadcode: mise.toml's deadcode task, golang.org/x/tools' newest release
-#   dev-tools: mise.toml's tools but go, through mise lock, so mise.lock keeps their checksums;
+#   dev-tools: mise.toml's tools but go, through the pinned host mise's mise lock, so mise.lock keeps
+#     their checksums;
 #     nilaway has no releases, so its pin is a pseudo-version, moved to its newest commit's, from the
 #     Go module proxy's @latest (mise latest prints nothing for it); no newest version is an error
 #   ci: ci-mise actions
@@ -597,22 +598,32 @@ dotnet_downloads() {
 # stops. Its first line is the SHA-256 of the mise.toml it was resolved from, which e2e checks
 # before it runs.
 e2e_lock=""
-bump_e2e-tools() {
-  local g=internal/tools/mise.go f=tests/e2e-mise.lock d os a v sum p tool cur new lag waited want=false
-  local platforms="linux-arm64 linux-arm64-musl linux-x64 linux-x64-musl"
+# host_mise: devvm's host mise as internal/tools/mise.go pins it now, its path in host_mise_bin,
+# downloaded once for each version a run meets. The pin is the SHA-256 of mise's .tar.gz, as devvm
+# downloads it (miseURL): checked before its mise/bin/mise is taken out and run.
+host_mise_bin=""
+host_mise() {
+  local g=internal/tools/mise.go os a v sum
   v=$(get_const $g miseVersion)
+  valid mise_version "$v"
+  host_mise_bin=$tmp/host-mise-$v/mise/bin/mise
+  [[ ! -x $host_mise_bin ]] || return 0
   case $(uname -s) in Darwin) os=macos ;; Linux) os=linux ;; *) echo "bump: devvm has no host mise for $(uname -s)" >&2; exit 1 ;; esac
   case $(uname -m) in arm64|aarch64) a=arm64 ;; *) a=x64 ;; esac
   sum=$(sed -n "s/^[[:space:]]*\"$os-$a\": *\"\([0-9a-f]\{64\}\)\",\$/\1/p" "$root/$g")
   valid mise_sha256 "$sum"
-  # The pin is the SHA-256 of mise's .tar.gz, as devvm downloads it (internal/tools/mise.go's miseURL):
-  # checked before its mise/bin/mise is taken out and run.
   fetch -o "$tmp/mise.tar.gz" "https://github.com/jdx/mise/releases/download/v$v/mise-v$v-$os-$a.tar.gz"
   [[ $(sha256 "$tmp/mise.tar.gz") == "$sum" ]] ||
     { echo "bump: devvm's host mise $v doesn't match its pinned SHA-256" >&2; exit 1; }
-  mkdir "$tmp/host-mise"
-  tar -xzf "$tmp/mise.tar.gz" -C "$tmp/host-mise" mise/bin/mise
-  chmod 700 "$tmp/host-mise/mise/bin/mise"
+  mkdir "$tmp/host-mise-$v"
+  tar -xzf "$tmp/mise.tar.gz" -C "$tmp/host-mise-$v" mise/bin/mise
+  rm -f "$tmp/mise.tar.gz"
+  chmod 700 "$host_mise_bin"
+}
+bump_e2e-tools() {
+  local f=tests/e2e-mise.lock d p sum tool cur new lag waited want=false
+  local platforms="linux-arm64 linux-arm64-musl linux-x64 linux-x64-musl"
+  host_mise
   mkdir -p "$tmp/e2e-tools/config"; d=$(cd "$tmp/e2e-tools" && pwd -P)
   cp "$root/assets/shared-tools/mise.toml" "$d/mise.toml"
   # A 404 wait under --check holds that tool back and resolves again, so the other tools' failures
@@ -621,7 +632,7 @@ bump_e2e-tools() {
   waited=" "
   until (cd "$d" && MISE_COLOR=0 MISE_DATA_DIR=$d/data MISE_CACHE_DIR=$d/cache MISE_STATE_DIR=$d/state MISE_CONFIG_DIR=$d/config \
       MISE_GLOBAL_CONFIG_FILE=$d/config/none.toml MISE_TRUSTED_CONFIG_PATHS=$d MISE_CEILING_PATHS=$(dirname "$d") \
-      "$tmp/host-mise/mise/bin/mise" lock --platform "$(tr ' ' ',' <<<"$platforms")") >"$tmp/mise-lock.log" 2>&1; do
+      "$host_mise_bin" lock --platform "$(tr ' ' ',' <<<"$platforms")") >"$tmp/mise-lock.log" 2>&1; do
     # A tool held back already that 404s again is a real failure, so the loop ends.
     if ! lag=$(unpublished "$tmp/mise-lock.log") || [[ $waited == *" ${lag%% *} "* ]]; then
       cat "$tmp/mise-lock.log" >&2; echo "bump: mise lock failed" >&2; exit 1
@@ -973,7 +984,13 @@ write_staged
 [[ -z $e2e_lock ]] || cat "$e2e_lock" > "$root/tests/e2e-mise.lock"
 $check && exit 0
 
-if (( ${#mise_locks[@]} > 0 )); then need mise; run_logged "mise lock ${mise_locks[*]}" mise lock "${mise_locks[@]}"; fi
+# mise.lock's entries are locked by devvm's pinned host mise, as this run leaves it, the one CI's
+# workflows install too: the mise on PATH may be too old to check a release's provenance, as one that
+# can't fetch Sigstore's current trust root refuses every download that GitHub attests.
+if (( ${#mise_locks[@]} > 0 )); then
+  host_mise
+  run_logged "mise lock ${mise_locks[*]}" "$host_mise_bin" lock "${mise_locks[@]}"
+fi
 if (( ${#go_gets[@]} > 0 )); then
   need go
   run_logged "go get ${go_gets[*]}" go get "${go_gets[@]}"
