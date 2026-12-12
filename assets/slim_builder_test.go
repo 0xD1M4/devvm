@@ -185,6 +185,9 @@ type toolsMachine struct {
 	phased []string
 	uris   string
 	replay bool
+	// fetchErr makes apt-get fail as apt does when the snapshot service
+	// doesn't give a package's download.
+	fetchErr bool
 }
 
 // snapshotURIs is the snapshot's address in toolsMachine's source.
@@ -201,7 +204,7 @@ const snapshotURIs = "https://snapshot.ubuntu.com/ubuntu/20261128T000000Z"
 func toolsHarness(t *testing.T, m toolsMachine) *slimHarness {
 	t.Helper()
 	h := newSlimHarness(t)
-	h.lend(t, "sed", "sort", "rm", "awk")
+	h.lend(t, "sed", "sort", "rm", "awk", "tee", "mkdir")
 	must(t, os.MkdirAll(filepath.Join(h.dir, "installed"), 0o750))
 	for _, d := range []string{"vm/etc/apt/preferences.d", "vm/etc/apt/sources.list.d"} {
 		must(t, os.MkdirAll(filepath.Join(h.dir, d), 0o750))
@@ -250,7 +253,12 @@ policy) echo "$2:"
   fi ;;
 esac`)
 	h.fake(t, "dpkg-query", `f=$T/installed/$3; [ -f "$f" ] || exit 1; IFS= read -r v < "$f"; printf %s "$v"`)
-	h.fake(t, "apt-get", `printf '%s\n' "suspend=${NEEDRESTART_SUSPEND-}" >> "$T/env"
+	fetchErr := ""
+	if m.fetchErr {
+		fetchErr = "printf 'Err:1 " + m.uris + " resolute-updates/main amd64 libexpat1 amd64 2.0\\n  Could not connect to snapshot.ubuntu.com:443 (185.125.189.36). - connect (111: Connection refused)\\n" +
+			"E: Failed to fetch " + m.uris + "/pool/main/e/expat/libexpat1_2.0_amd64.deb  Could not connect to snapshot.ubuntu.com:443\\n'; exit 100\n"
+	}
+	h.fake(t, "apt-get", fetchErr+`printf '%s\n' "suspend=${NEEDRESTART_SUSPEND-}" >> "$T/env"
 for a; do case $a in *=*) p=${a%%=*}; v=${a#*=}
 case " `+strings.Join(m.stuck, " ")+` " in *" $p "*) ;; *) printf %s "$v" > "$T/installed/$p" ;; esac ;; esac; done`)
 	return h
@@ -338,6 +346,16 @@ func TestSlimToolsPhased(t *testing.T) {
 		if v, err := os.ReadFile(filepath.Join(h.dir, "installed", p)); err != nil || string(v) != "2.0" { //nolint:gosec // G304: the harness's own folder
 			t.Errorf("%s at %q, %v", p, v, err)
 		}
+	}
+}
+
+// A tool's download that the snapshot service doesn't give, as when the
+// pin is older than Ubuntu's archive's packages, exits 76, saying so, as
+// the root's and the kernel's do, rather than failing as the script.
+func TestSlimToolsSnapshotDown(t *testing.T) {
+	h := toolsHarness(t, toolsMachine{uris: snapshotURIs, fetchErr: true})
+	if out, code := h.exit(t, slimBash(t), "build.sh", "tools"); code != 76 || !strings.Contains(out, "Ubuntu's snapshot service didn't give the build's tools") {
+		t.Errorf("exit %d: %s", code, out)
 	}
 }
 

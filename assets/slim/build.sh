@@ -193,6 +193,16 @@ closure() {
 # that won't get there, or whose candidate isn't the snapshot's, fails the build, naming it.
 # needrestart, which a cloud image has, restarts nothing meanwhile, as its ssh and network carry the
 # build.
+# tools_install PKG=VERSION...: apt installs them, its output kept, so a download that failed says
+# which source didn't give it (unfetched), as the root's and the kernel's do: a pin older than
+# Ubuntu's archive's packages needs the snapshot service for those.
+tools_install() {
+  mkdir -p "$S"
+  if ! apt-get install -y --no-install-recommends --allow-downgrades "$@" 2>&1 | tee "$S/tools.log"; then
+    unfetched "$S/tools.log" "the build's tools" "apt didn't install the build's tools (above)"
+  fi
+}
+
 tools() {
   local p have want round src
   local moves=()
@@ -203,7 +213,7 @@ tools() {
     want=$(candidate "$p" "$src") || not_snapshot "$p" "$want" "$src"
     moves+=("$p=$want")
   done
-  apt-get install -y --no-install-recommends --allow-downgrades "${moves[@]}"
+  tools_install "${moves[@]}"
   for round in 1 2 3 4; do
     moves=()
     for p in $(closure); do
@@ -216,7 +226,7 @@ tools() {
       return 0
     fi
     [[ $round -lt 4 ]] || die "the build's tools aren't the snapshot's: ${moves[*]}"
-    apt-get install -y --no-install-recommends --allow-downgrades "${moves[@]}"
+    tools_install "${moves[@]}"
   done
 }
 
