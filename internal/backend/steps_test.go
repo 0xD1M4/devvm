@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/leaktest"
@@ -173,6 +175,44 @@ func TestTakeSlim(t *testing.T) {
 	}})
 	if err != nil || got != want || took != "files" {
 		t.Errorf("took %q, gave %+v, %v", took, got, err)
+	}
+}
+
+// procSteps runs Exec as a real process that writes "files" and ends, with
+// the short grace for its output after it ends that a backend gives
+// (Lima's is a second), and closes ran once it has.
+type procSteps struct {
+	fakeSteps
+	ran chan struct{}
+}
+
+func (p *procSteps) Exec(ctx context.Context, _ []string, o ExecOpts) error {
+	defer close(p.ran)
+	cmd := exec.CommandContext(ctx, "sh", "-c", "printf files")
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = o.Stdout, o.Stderr, time.Millisecond
+	return cmd.Run()
+}
+
+// A take that reads nothing until the build's command has ended still
+// gets all of its output: the command writes into the pipe itself, so the
+// backend's grace for its output never cuts the take's last bytes off,
+// however slowly the take reads. (Copied through by exec, the output
+// would hold the command's Wait until the take read it: the take stops
+// waiting after 5 seconds, so that fails rather than hangs.)
+func TestTakeOutSlowTake(t *testing.T) {
+	p := &procSteps{ran: make(chan struct{})}
+	var took string
+	err := TakeOut(t.Context(), p, []string{"tar"}, func(r io.Reader) error {
+		select {
+		case <-p.ran:
+		case <-time.After(5 * time.Second):
+		}
+		b, err := io.ReadAll(r)
+		took = string(b)
+		return err
+	}, msg.SlimTakeFailed(p.VM()))
+	if err != nil || took != "files" {
+		t.Errorf("took %q, %v; logged %q", took, err, p.log.String())
 	}
 }
 

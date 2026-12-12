@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"slices"
+	"time"
 
 	"github.com/devvmhq/devvm/internal/image"
 	"github.com/devvmhq/devvm/internal/msg"
@@ -181,11 +183,26 @@ func TakeSlim(ctx context.Context, r Steps, s *Slim) (SlimFiles, error) {
 	return files, err
 }
 
+// takeDrain is how long take may still read the command's output once
+// the command has ended: what's left then is what the pipe holds, but a
+// child the command left behind, such as limactl shell's ssh, can hold
+// the pipe open, and the take ends at most this long after.
+const takeDrain = time.Minute
+
 // TakeOut hands take the standard output of argv, a command of the
-// build's that writes a tar stream of what it gives back: take's own
-// error when it refuses it, and failed when the command fails.
+// build's that writes a tar stream of what it gives back: failed when the
+// command fails, and take's own error when it refuses what came back.
+// The output goes through an OS pipe, which the command writes itself, so
+// it waits for take however slowly take writes and checks the files. An
+// io.Pipe would leave exec copying into it, and the backend's grace for a
+// command's output after it ends (Lima's Exec gives a second) would cut a
+// slow take's last bytes off.
 func TakeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) error, failed msg.M) error {
-	pr, pw := io.Pipe()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return failed.Because(err)
+	}
+	defer func() { _ = pr.Close() }()
 	taken := make(chan error, 1)
 	go func() {
 		err := take(pr)
@@ -195,17 +212,15 @@ func TakeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) e
 	}()
 	// The tar's own error output goes to the run log, and so does either
 	// side's failure.
-	err := r.Exec(ctx, argv, ExecOpts{Stdout: pw, Stderr: r.Log()})
-	_ = pw.CloseWithError(err)
+	err = r.Exec(ctx, argv, ExecOpts{Stdout: pw, Stderr: r.Log()})
+	_ = pw.Close()
+	_ = pr.SetReadDeadline(time.Now().Add(takeDrain))
 	terr := <-taken
 	if err != nil || terr != nil {
 		_, _ = fmt.Fprintf(r.Log(), "taking what the build gave back out of %s: the VM's tar: %v; reading it: %v\n", r.VM(), err, terr)
 	}
-	if terr != nil {
-		return terr
-	}
 	if err != nil {
 		return failed.Because(err)
 	}
-	return nil
+	return terr
 }
