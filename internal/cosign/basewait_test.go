@@ -100,7 +100,7 @@ func TestReleaseWaitsForBase(t *testing.T) {
 	// every run, and the release still waits.
 	b = newer(t)
 	b.builder.keysErr = errors.New("podman: the service is gone")
-	start := time.Now()
+	start := b.c.Now()
 	b.c.Now = func() time.Time { return start }
 	for range 3 {
 		if err := b.c.Run(t.Context()); err != nil || b.setup.published(t, "v0.3.0") != nil {
