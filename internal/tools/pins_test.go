@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,6 +42,45 @@ func TestMisePins(t *testing.T) {
 		if m[1] != miseSHA256[platform] {
 			t.Errorf("base.sh's mise_sha256_%s is %s, mise.go's %s %s", arch, m[1], platform, miseSHA256[platform])
 		}
+	}
+}
+
+// Every workflow's mise, each jdx/mise-action step's version, is the
+// host's: CI locks mise.lock and runs the tests with it, and a mise older
+// than the one that wrote a lock can refuse it (scripts/bump.sh mise and
+// ci move both).
+func TestWorkflowMisePins(t *testing.T) {
+	files, err := filepath.Glob(repo(t, ".github", "workflows", "*.yml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflows: %v", err)
+	}
+	version := regexp.MustCompile(`^\s*version:\s*["']?([^"'\s]+)["']?\s*$`)
+	step := regexp.MustCompile(`^\s*- `)
+	steps := 0
+	for _, f := range files {
+		lines := strings.Split(string(read(t, f)), "\n")
+		for i, l := range lines {
+			if !strings.Contains(l, "uses: jdx/mise-action@") {
+				continue
+			}
+			steps++
+			got := ""
+			for _, next := range lines[i+1:] {
+				if step.MatchString(next) {
+					break
+				}
+				if m := version.FindStringSubmatch(next); m != nil {
+					got = m[1]
+					break
+				}
+			}
+			if got != miseVersion {
+				t.Errorf("%s:%d: mise-action's version %q, internal/tools/mise.go's %s", filepath.Base(f), i+1, got, miseVersion)
+			}
+		}
+	}
+	if steps == 0 {
+		t.Error("no workflow runs jdx/mise-action")
 	}
 }
 
