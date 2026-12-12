@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/devvmhq/devvm/internal/stubtest"
+	"github.com/devvmhq/devvm/internal/tools"
 )
 
 // sandbox is a slot's: its Lima home, state folder, Keychain service and
@@ -396,7 +397,7 @@ func (sb *sandbox) pinLock() error {
 	if err := os.WriteFile(sb.toolLock(), lock, 0o600); err != nil {
 		return err
 	}
-	return os.WriteFile(sb.toolLock()+".toml", toml, 0o600)
+	return os.WriteFile(sb.toolLock()+".toml", tools.LockSource(toml), 0o600)
 }
 
 // clean deletes the sandbox's cached images and tool images.

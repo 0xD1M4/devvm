@@ -351,8 +351,8 @@ func (d Dirs) ToolLock() string { return filepath.Join(d.Data, "mise.lock") }
 // what it's built for, when, and since when no VM has had it.
 func (d Dirs) ToolRecord(file string) string { return filepath.Join(d.Tools(), file+".json") }
 
-// ToolLockConfig is the shared tools' mise.toml the lock was resolved
-// from.
+// ToolLockConfig is what the lock was resolved from: the shared tools'
+// mise.toml, then the mise that resolved it (tools.LockSource).
 func (d Dirs) ToolLockConfig() string { return d.ToolLock() + ".toml" }
 
 // ToolLockChecked is touched whenever the lock is resolved.

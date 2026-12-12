@@ -194,13 +194,14 @@ func Aliases(assets fs.FS) ([]byte, error) {
 }
 
 // Lock returns the tools lock, resolving it first when there's none yet,
-// it isn't TOML, or shared-tools/mise.toml changed since (a devvm
-// upgrade).
+// it isn't TOML, or shared-tools/mise.toml or devvm's host mise changed
+// since (a devvm upgrade: LockSource).
 func (t Versions) Lock(ctx context.Context) (Lock, error) {
-	want, err := t.config()
+	config, err := t.config()
 	if err != nil {
 		return Lock{}, err
 	}
+	want := LockSource(config)
 	data, lerr := os.ReadFile(t.Dirs.ToolLock())
 	from, ferr := os.ReadFile(t.Dirs.ToolLockConfig())
 	if lerr == nil && ferr == nil && bytes.Equal(from, want) {

@@ -204,7 +204,7 @@ func (e env) calls(t *testing.T) string {
 func (e env) locked(t *testing.T, lock []byte) {
 	t.Helper()
 	write(t, e.Dirs.ToolLock(), lock)
-	write(t, e.Dirs.ToolLockConfig(), read(t, e.configFile()))
+	write(t, e.Dirs.ToolLockConfig(), LockSource(read(t, e.configFile())))
 	write(t, e.Dirs.ToolLockChecked(), nil)
 }
 
@@ -226,8 +226,8 @@ func TestLockResolvesOnce(t *testing.T) {
 	if !bytes.Equal(lock.Bytes(), fixture(t)) || !bytes.Equal(read(t, e.Dirs.ToolLock()), fixture(t)) {
 		t.Error("the lock isn't what mise wrote")
 	}
-	if !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), read(t, e.configFile())) {
-		t.Error("the lock's mise.toml isn't shared-tools/mise.toml")
+	if !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), LockSource(read(t, e.configFile()))) {
+		t.Error("the lock's mise.toml isn't shared-tools/mise.toml and devvm's mise")
 	}
 	if _, err := os.Stat(e.Dirs.ToolLockChecked()); err != nil {
 		t.Error("not marked checked")
@@ -257,14 +257,30 @@ func TestLockResolvesAgainWhenConfigChanges(t *testing.T) {
 	if _, err := e.Lock(t.Context()); msg.NamesOf(err) != "tools_need_resolve" {
 		t.Errorf("Lock with a tool mise didn't lock = %v", msg.NamesOf(err))
 	}
-	if !bytes.Equal(read(t, e.Dirs.ToolLock()), fixture(t)) || !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), config) {
+	if !bytes.Equal(read(t, e.Dirs.ToolLock()), fixture(t)) || !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), LockSource(config)) {
 		t.Error("the lock changed")
 	}
 	write(t, e.configFile(), append(config, "# a comment\n"...))
 	if _, err := e.Lock(t.Context()); err != nil {
 		t.Fatal(msg.NamesOf(err))
 	}
-	if !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), read(t, e.configFile())) || !strings.Contains(e.calls(t), "mise lock") {
+	if !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), LockSource(read(t, e.configFile()))) || !strings.Contains(e.calls(t), "mise lock") {
+		t.Error("not resolved again")
+	}
+}
+
+// A lock another mise resolved, as an earlier devvm's host mise did, is
+// resolved again with devvm's own, the mise.toml unchanged: base's mise,
+// the same release, may refuse the older one's lock.
+func TestLockResolvesAgainForAnotherMise(t *testing.T) {
+	e := newEnv(t)
+	e.locked(t, fixture(t))
+	config := read(t, e.configFile())
+	write(t, e.Dirs.ToolLockConfig(), config)
+	if _, err := e.Lock(t.Context()); err != nil {
+		t.Fatal(msg.NamesOf(err))
+	}
+	if !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), LockSource(config)) || !strings.Contains(e.calls(t), "mise lock") {
 		t.Error("not resolved again")
 	}
 }

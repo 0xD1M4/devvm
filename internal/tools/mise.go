@@ -365,10 +365,19 @@ func (t Versions) Resolve(ctx context.Context, out string) (Lock, error) {
 	if lock, err = t.stepBack(ctx, mise, lock, names, specs); err != nil {
 		return Lock{}, err
 	}
-	if err := state.WriteFile(out+".toml", config); err != nil {
+	if err := state.WriteFile(out+".toml", LockSource(config)); err != nil {
 		return Lock{}, err
 	}
 	return lock, state.WriteFile(out, lock.Bytes())
+}
+
+// LockSource is what a tools lock records it was resolved from, in the
+// file beside it: the shared tools' mise.toml, then the mise that
+// resolved it, as a TOML comment. A newer mise can refuse an older one's
+// lock (mise 2026.12 wants options that 2026.11 didn't write), and base's
+// mise is the host's, so a lock another mise resolved is resolved again.
+func LockSource(config []byte) []byte {
+	return append(slices.Clip(config), []byte("\n# devvm: resolved with mise "+miseVersion+"\n")...)
 }
 
 // notFound is what mise's log says of a download that isn't there: an

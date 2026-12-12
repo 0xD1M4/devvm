@@ -31,7 +31,7 @@ func TestResolveWhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string][]byte{d.ToolLock(): lock, d.ToolLockConfig(): config} {
+	for name, data := range map[string][]byte{d.ToolLock(): lock, d.ToolLockConfig(): tools.LockSource(config)} {
 		if err := os.WriteFile(name, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
