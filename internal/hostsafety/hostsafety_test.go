@@ -116,13 +116,13 @@ func TestSetIDFiles(t *testing.T) {
 	mkdirs(t, filepath.Join(d, "sub"))
 	tool := filepath.Join(d, "sub", "tool")
 	touch(t, filepath.Join(d, "plain"), tool)
-	if err := os.Chmod(tool, fs.ModeSetuid|0o755); err != nil {
+	if err := os.Chmod(tool, fs.ModeSetuid|0o755); err != nil { //nolint:gosec // the test's own file, set-user-ID: what setIDFiles finds
 		t.Fatal(err)
 	}
 	if got := setIDFiles(d); !slices.Equal(got, []SetIDFile{{Path: tool, Root: os.Getuid() == 0}}) {
 		t.Errorf("SetIDFiles = %v, want %s", got, tool)
 	}
-	if err := os.Chmod(tool, fs.ModeSetgid|0o755); err != nil {
+	if err := os.Chmod(tool, fs.ModeSetgid|0o755); err != nil { //nolint:gosec // the test's own file, set-group-ID: what setIDFiles finds
 		t.Fatal(err)
 	}
 	if got := setIDFiles(d); len(got) != 1 {
@@ -139,7 +139,7 @@ func TestSetIDFiles(t *testing.T) {
 		mkdirs(t, g)
 		p := filepath.Join(g, "hook")
 		touch(t, p)
-		if err := os.Chmod(p, fs.ModeSetuid|0o700); err != nil {
+		if err := os.Chmod(p, fs.ModeSetuid|0o700); err != nil { //nolint:gosec // the test's own file, set-user-ID in a .git folder, which setIDFiles leaves out
 			t.Fatal(err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestSetIDFiles(t *testing.T) {
 	for i := range 7 {
 		p := filepath.Join(d, "s"+string(rune('a'+i)))
 		touch(t, p)
-		if err := os.Chmod(p, fs.ModeSetuid|0o700); err != nil {
+		if err := os.Chmod(p, fs.ModeSetuid|0o700); err != nil { //nolint:gosec // the test's own files, set-user-ID: more than setIDFiles names
 			t.Fatal(err)
 		}
 	}

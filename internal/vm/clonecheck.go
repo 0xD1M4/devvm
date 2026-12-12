@@ -475,8 +475,11 @@ func (e workCheck) readClone(ctx context.Context, t *target, repos []cloneRepo) 
 		return nil, msg.CloneCheckFailed(e.command, vm)
 	}
 	// One for each of repos, as parseCloneState makes them.
-	for i := range min(len(got), len(repos)) {
-		got[i].repo = repos[i]
+	for i, r := range repos {
+		if i >= len(got) {
+			break
+		}
+		got[i].repo = r
 	}
 	return got, nil
 }

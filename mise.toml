@@ -5,19 +5,19 @@ lockfile = true
 CGO_ENABLED = "0"
 
 [tools]
-go = "1.27.4"
-golangci-lint = "2.15.0"
+go = "1.27.5"
+golangci-lint = "2.16.0"
 gotestsum = "1.13.0"
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 # nilaway has no releases: a pseudo-version, its newest commit's.
-"go:go.uber.org/nilaway/cmd/nilaway" = "0.0.0-20261124161746-91ad9bf5d8e6"
-goreleaser = "2.20.3"
-hugo = "0.170.1"
-vale = "3.28.1"
+"go:go.uber.org/nilaway/cmd/nilaway" = "0.0.0-20261207123437-be94db5d41cc"
+goreleaser = "2.20.6"
+hugo = "0.172.1"
+vale = "3.31.0"
 lychee = "0.24.2"
-node = "24.22.3"
+node = "24.24.0"
 markdownlint-cli2 = "0.24.2"
-shellcheck = "0.11.0"
+shellcheck = "0.12.0"
 actionlint = "1.7.12"
 zizmor = "1.33.1"
 # Only for signing releases; it has no linux/arm64 build.
@@ -120,7 +120,7 @@ run = "GOOS=linux scripts/nilaway.sh"
 
 [tasks.deadcode]
 description = "List functions nothing calls"
-run = "go run golang.org/x/tools/cmd/deadcode@v0.53.0 ./..."
+run = "go run golang.org/x/tools/cmd/deadcode@v0.54.0 ./..."
 
 [tasks.cli-docs]
 description = "Generate the CLI reference (docs/content/docs/cli) and the pages' generated blocks"

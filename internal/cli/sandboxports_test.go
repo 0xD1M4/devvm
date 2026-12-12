@@ -114,7 +114,7 @@ func takePorts(next, end, n int, inARow bool) (ports []int, after int, err error
 // port on 127.0.0.1 alone, so devvm's own check (ports.Listening) has the
 // last word.
 func freeHere(port int) bool {
-	l, err := net.Listen("tcp", ":"+strconv.Itoa(port)) //nolint:noctx // every address, so the port is free on each; closed at once
+	l, err := net.Listen("tcp", ":"+strconv.Itoa(port)) //nolint:noctx,gosec // every address, so the port is free on each; closed at once
 	if err != nil {
 		return false
 	}

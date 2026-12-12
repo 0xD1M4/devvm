@@ -59,7 +59,7 @@ const (
 // starts from here, in place of the newest a user's devvm pins, so base
 // stays cached between runs (scripts/bump.sh e2e-ubuntu moves it). devvm
 // still checks its signed checksums.
-const e2eUbuntuRelease = "release-20261108"
+const e2eUbuntuRelease = "release-20261129"
 
 // slotWork, slotLima and slotService are slot k's state folder, Lima home
 // and Keychain service.

@@ -20,11 +20,11 @@ import (
 // (scripts/bump.sh e2e-from moves the digests). One check keeps a tag,
 // so devvm's registry lookup is checked too: the company proxy's
 // alpine:3.21, converted each run anyway.
-const fromNodeDigest = "sha256:6b33b0be1647d1a577f9cebb6c8fc2587cc02c98c9956af8d0289df1791a3d10"
+const fromNodeDigest = "sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624"
 
-const fromAlpineDigest = "sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+const fromAlpineDigest = "sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
 
-const fromUbuntuDigest = "sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db"
+const fromUbuntuDigest = "sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
 const (
 	fromNode   = "node:24@" + fromNodeDigest

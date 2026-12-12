@@ -611,7 +611,7 @@ func TestSetIDOnStop(t *testing.T) {
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(p, os.ModeSetuid|0o700); err != nil {
+		if err := os.Chmod(p, os.ModeSetuid|0o700); err != nil { //nolint:gosec // the test's own files, set-user-ID: what a launch's host check warns of
 			t.Fatal(err)
 		}
 	}

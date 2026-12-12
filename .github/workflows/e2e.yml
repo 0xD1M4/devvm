@@ -15,10 +15,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  LIMA_VERSION: 2.3.0
+  LIMA_VERSION: 2.3.1
   # lima-$LIMA_VERSION-Linux-x86_64.tar.gz in the release's SHA256SUMS
   # (scripts/bump.sh e2e-lima).
-  LIMA_SHA256: cc8ba97f1c801b899f7c9eda9919dfc4ce4fa2c140c53e5add15aa2d0a1936f9
+  LIMA_SHA256: 7689effbf7725295236084c620d8f6c53e3a5a8d262f14c92fd2e19459e51f13
 
 jobs:
   project:
@@ -50,9 +50,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$f" -C "$HOME/.local"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/limactl" --version
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.11.14
+          version: 2026.12.7
       # devvm's image keys are computed while it builds, so the cache key
       # hashes what goes into them that this checkout fixes: assets/, the
       # pinned tool lock, e2e's Ubuntu release and Lima's version. A stale
