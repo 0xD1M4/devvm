@@ -103,7 +103,7 @@ if [[ -n "${DEVVM_PASTE_DIR:-}" ]]; then
   fi
 fi
 # musl (Alpine) has no locales to generate.
-if [[ -n "$DEVVM_LANG" ]] && command -v locale-gen >/dev/null && ! locale -a | grep -qix "${DEVVM_LANG/UTF-8/utf8}"; then
+if [[ -n "$DEVVM_LANG" ]] && command -v locale-gen >/dev/null && ! grep -qix "${DEVVM_LANG/UTF-8/utf8}" <<<"$(locale -a)"; then
   sudo locale-gen "$DEVVM_LANG" >/dev/null
 fi
 
@@ -211,7 +211,7 @@ fi
 EOF
 # After root touches a directory on a virtiofs mount, the VM sees it as root's for a few seconds, and
 # git refuses the repo ("dubious ownership"). The VM has one user, so git may trust every directory.
-git config --global --get-all safe.directory | grep -qx '\*' || git config --global --add safe.directory '*'
+grep -qx '\*' <<<"$(git config --global --get-all safe.directory)" || git config --global --add safe.directory '*'
 [[ -z "$DEVVM_GIT_NAME" ]] || git config --global user.name "$DEVVM_GIT_NAME"
 [[ -z "$DEVVM_GIT_EMAIL" ]] || git config --global user.email "$DEVVM_GIT_EMAIL"
 

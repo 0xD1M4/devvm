@@ -214,7 +214,7 @@ SELECT printf('\''SELECT count(*) FROM "%w" WHERE permission IS NOT NULL AND CAS
 SELECT '\''SELECT count(*) FROM kv WHERE key LIKE '\'''\''wellknown:config:%'\'''\'';'\'' FROM sqlite_master WHERE type = '\''table'\'' AND name = '\''kv'\'';') && [ -n "$c" ] &&
   left=$(printf 'PRAGMA trusted_schema = OFF;\n%s\n' "$c" | sqlite3 -bail clean.db) && [ -n "$left" ] &&
   [ "$(printf '%s\n' "$left" | grep -cx 0)" = "$(printf '%s\n' "$c" | grep -c '')" ] &&
-  ! printf '%s\n' "$left" | grep -qvx 0 || return 1
+  ! grep -qvx 0 <<<"$left" || return 1
   [ ! -e clean.db-wal ] && [ ! -e clean.db-journal ]
 }
 mkdir -p ~/.cache && t=$(mktemp -d ~/.cache/devvm-export.XXXXXX) || exit 1
@@ -236,7 +236,8 @@ set -o pipefail
 mkdir -p ~/.cache && t=$(mktemp -d ~/.cache/devvm-import.XXXXXX) || exit 1
 trap 'rm -rf "$t"' EXIT
 cat > "$t/export" && tar -tzf "$t/export" --absolute-names --quoting-style=escape > "$t/names" || exit 1
-if grep -vE '(^|/)\._[^/]*$' "$t/names" | grep -vqE '^(\.claude|\.claude\.json|\.codex|\.local/share/opencode|\.local/state/opencode|\.pi/agent/sessions|\.cursor/chats)(/|$)' || grep -qE '(^|/)(\.\.?)?/|(^|/)\.\.?$' "$t/names"; then echo devvm-history-unsafe; exit 1; fi
+grep -vE '(^|/)\._[^/]*$' "$t/names" > "$t/kept"; [ "$?" -le 1 ] || exit 1
+if grep -vqE '^(\.claude|\.claude\.json|\.codex|\.local/share/opencode|\.local/state/opencode|\.pi/agent/sessions|\.cursor/chats)(/|$)' "$t/kept" || grep -qE '(^|/)(\.\.?)?/|(^|/)\.\.?$' "$t/names"; then echo devvm-history-unsafe; exit 1; fi
 mkdir "$t/x" && tar -xzf "$t/export" -C "$t/x" '--no-same-owner' '--no-same-permissions' '--anchored' '--exclude=.claude.json' '--exclude=.claude/.credentials.json' '--exclude=.claude/CLAUDE.md' '--exclude=.claude/agents' '--exclude=.claude/commands' '--exclude=.claude/output-styles' '--exclude=.claude/plugins' '--exclude=.claude/plugins-seed' '--exclude=.claude/settings.json' '--exclude=.claude/skills' '--exclude=.codex/AGENTS.md' '--exclude=.codex/auth.json' '--exclude=.codex/config.toml' '--exclude=.codex/prompts' '--exclude=.codex/skills' '--exclude=.cursor/cli-config.json' '--exclude=.cursor/commands' '--exclude=.cursor/mcp.json' '--exclude=.cursor/rules' '--exclude=.local/share/opencode/account.json' '--exclude=.local/share/opencode/auth.json' '--exclude=.local/share/opencode/bin' '--exclude=.local/share/opencode/mcp-auth.json' '--exclude=.local/share/opencode/repos' '--exclude=.local/share/opencode/snapshot' '--exclude=.local/share/opencode/worktree' '--exclude=.local/state/opencode/.plugin-approvals.json.*' '--exclude=.local/state/opencode/machine' '--exclude=.local/state/opencode/plugin-approvals.json' '--exclude=.local/state/opencode/plugin-approvals.json.lock' '--exclude=.local/state/opencode/plugin-staged' '--exclude=.local/state/opencode/pty' '--exclude=.local/state/opencode/service-*.json' '--exclude=.local/state/opencode/service-*.json.*' '--exclude=.local/state/opencode/service.json' '--exclude=.local/state/opencode/service.json.*' '--exclude=.pi/agent/AGENTS.md' '--exclude=.pi/agent/APPEND_SYSTEM.md' '--exclude=.pi/agent/SYSTEM.md' '--exclude=.pi/agent/extensions' '--exclude=.pi/agent/keybindings.json' '--exclude=.pi/agent/mcp.json' '--exclude=.pi/agent/models.json' '--exclude=.pi/agent/prompts' '--exclude=.pi/agent/settings.json' '--exclude=.pi/agent/skills' '--exclude=.pi/agent/themes' '--exclude=._*' '--exclude=*/._*' || exit 1
 find "$t/x" -type l -print0 | while IFS= read -r -d '' l; do
   case $(readlink "$l") in /* | .. | ../* | */.. | */../*) echo "devvm: left out the link $l" >&2; rm -f "$l" ;; esac
@@ -267,7 +268,7 @@ SELECT printf('\''SELECT count(*) FROM "%w" WHERE permission IS NOT NULL AND CAS
 SELECT '\''SELECT count(*) FROM kv WHERE key LIKE '\'''\''wellknown:config:%'\'''\'';'\'' FROM sqlite_master WHERE type = '\''table'\'' AND name = '\''kv'\'';') && [ -n "$c" ] &&
   left=$(printf 'PRAGMA trusted_schema = OFF;\n%s\n' "$c" | sqlite3 -bail clean.db) && [ -n "$left" ] &&
   [ "$(printf '%s\n' "$left" | grep -cx 0)" = "$(printf '%s\n' "$c" | grep -c '')" ] &&
-  ! printf '%s\n' "$left" | grep -qvx 0 || return 1
+  ! grep -qvx 0 <<<"$left" || return 1
   [ ! -e clean.db-wal ] && [ ! -e clean.db-journal ]
 }
 o="$t/x/"'.local/share/opencode'

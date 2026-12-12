@@ -237,7 +237,7 @@ if out=$(gh release view "$tag" --repo "$repo" --json isDraft,isPrerelease,asset
   [[ $(head -n1 <<<"$out") != true ]] || release=draft
   if [[ $release == published ]]; then
     for f in "${files[@]}"; do
-      tail -n +3 <<<"$out" | grep -qxF "$f" ||
+      grep -qxF "$f" <<<"$(tail -n +3 <<<"$out")" ||
         die "devvm $tag already has a GitHub release, without $f: finish it or delete it by hand (gh release view $tag --repo $repo)"
     done
     marked=$(sed -n 2p <<<"$out")

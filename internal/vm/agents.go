@@ -211,7 +211,9 @@ func opencodeClean() string {
 		"  c=$(" + sql + " " + shell.Quote(check) + ") && [ -n \"$c\" ] &&",
 		`  left=$(printf '` + untrusted + `\n%s\n' "$c" | sqlite3 -bail clean.db) && [ -n "$left" ] &&`,
 		`  [ "$(printf '%s\n' "$left" | grep -cx 0)" = "$(printf '%s\n' "$c" | grep -c '')" ] &&`,
-		`  ! printf '%s\n' "$left" | grep -qvx 0 || return 1`,
+		// A here-string, not a pipe: with pipefail, grep -q's early end
+		// could fail the pipe and pass a table that isn't clean.
+		`  ! grep -qvx 0 <<<"$left" || return 1`,
 		"  [ ! -e clean.db-wal ] && [ ! -e clean.db-journal ]",
 		"}",
 	}, "\n")
@@ -358,7 +360,12 @@ func historyImport() string {
 		`mkdir -p ~/.cache && t=$(mktemp -d ~/.cache/devvm-import.XXXXXX) || exit 1`,
 		`trap 'rm -rf "$t"' EXIT`,
 		`cat > "$t/export" && tar -tzf "$t/export" --absolute-names --quoting-style=escape > "$t/names" || exit 1`,
-		"if grep -vE " + shell.Quote(appleDouble) + ` "$t/names" | grep -vqE ` + shell.Quote("^("+strings.Join(allowed, "|")+")(/|$)") + ` || ` +
+		// The names but AppleDouble's go to a file of their own, not
+		// through a pipe: grep -q ends at its first match, and with
+		// pipefail the first grep's SIGPIPE could turn that match into
+		// the pipeline's failure, letting a name it found through.
+		"grep -vE " + shell.Quote(appleDouble) + ` "$t/names" > "$t/kept"; [ "$?" -le 1 ] || exit 1`,
+		`if grep -vqE ` + shell.Quote("^("+strings.Join(allowed, "|")+")(/|$)") + ` "$t/kept" || ` +
 			"grep -qE " + shell.Quote(`(^|/)(\.\.?)?/|(^|/)\.\.?$`) + ` "$t/names"; then echo ` + historyUnsafe + "; exit 1; fi",
 		`mkdir "$t/x" && tar -xzf "$t/export" -C "$t/x" ` + shell.QuoteJoin(unpack) + " || exit 1",
 		`find "$t/x" -type l -print0 | while IFS= read -r -d '' l; do`,
