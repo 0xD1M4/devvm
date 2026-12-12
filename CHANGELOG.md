@@ -2,6 +2,187 @@
 
 What's changed on `main` since the latest release is in [Unreleased](#unreleased), at the bottom of this page.
 
+## 0.2.1
+
+Released 2026-12-12.
+
+0.2.1 takes the place of 0.2.0, which took the place of 0.1.1, and neither was released, so 0.2.1 holds everything their release candidates brought. Install it with `brew upgrade devvm`, or `brew trust --formula devvmhq/tap/devvm` and then `brew install devvmhq/tap/devvm`, with `devvm upgrade`, or with the install script. Its notes cover an upgrade from 0.1.0 and from 0.2.0-rc.1, and a step that only an upgrade from 0.1.0 needs says so. Coming from 0.1.0, also read the entries of 0.1.1-rc.1 to 0.1.1-rc.3 below, because their changes, such as Cursor's CLI, `devvm paste` and the prelude that your layers now run after, are in 0.2.1 too.
+
+Each change links its section on [the 0.2.1 page](https://devvm.dev/docs/releases/0.2.1/), which has its full story.
+
+### Highlights
+
+- New VMs share one read-only base of about 380 MB, each keeping only what it writes, about 40 MB at first, and boot Ubuntu's own kernel, which `devvm update` keeps up to date ([details](https://devvm.dev/docs/releases/0.2.1/#the-slim-layout), [details](https://devvm.dev/docs/releases/0.2.1/#kernel-updates)).
+- Claude Code's plugins, MCP servers' logins, claude.ai connectors and `--setup-token` login all work in a VM ([details](https://devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-a-vm)).
+- The bugs you reported are fixed, among them 24-bit color, folder names such as `x--y`, and a folder's VM after your Mac restarts ([details](https://devvm.dev/docs/releases/0.2.1/#fixes)).
+- Your secrets are safer from VMs: the part of each VM's proxy that reads its traffic holds only that VM's secrets, in a sandbox ([details](https://devvm.dev/docs/releases/0.2.1/#each-vms-proxy-runs-as-two-processes)).
+- A first run downloads a base that two of devvm's builders built and signed, about 385 MB, when it can, in place of building one, and survives a network that cuts or stalls connections ([details](https://devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded), [details](https://devvm.dev/docs/releases/0.2.1/#a-faster-first-run), [details](https://devvm.dev/docs/releases/0.2.1/#a-first-run-on-a-bad-network)).
+
+### What to do
+
+1. Upgrade only when you won't need to go back, because 0.2.1's first run changes devvm's folders so that 0.2.0-rc.1 and 0.1.0 refuse them ([a newer devvm changed devvm's folders](https://devvm.dev/docs/using/troubleshooting/#a-newer-devvm-changed-devvms-folders), [details](https://devvm.dev/docs/releases/0.2.1/#an-older-devvm-refuses-the-data-folder)).
+2. Coming from 0.1.0, run `devvm restart`, or `devvm stop`, in the folder of each VM that was running when you upgraded, and start Claude Code there in a new shell, so the VM gets the new proxy, ssh port and SSH agent relay ([the proxy runs without a sandbox](https://devvm.dev/docs/using/troubleshooting/#the-proxy-runs-without-a-sandbox), [agent forwarding](https://devvm.dev/docs/using/ssh/#agent-forwarding), [Claude Code's plugins](https://devvm.dev/docs/using/coding-agents/#claude-codes-plugins), [details](https://devvm.dev/docs/releases/0.2.1/#each-vms-proxy-runs-as-two-processes), [details](https://devvm.dev/docs/releases/0.2.1/#at-most-17-vms-run-at-once), [details](https://devvm.dev/docs/releases/0.2.1/#a-vm-and-its-ssh-agent), [details](https://devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-a-vm), [aeea313](https://github.com/devvmhq/devvm/commit/aeea3135b27e0de898a449adb63b7742126b8ddb), [e4ea123](https://github.com/devvmhq/devvm/commit/e4ea123927cc90022b5333ab15e38f75c69c876a), [19f9900](https://github.com/devvmhq/devvm/commit/19f9900b8633108cf69b28ee7a253b08bafff70f), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
+3. Give the first VM you make, or move with `devvm update`, a few minutes, because devvm first downloads the new base, which takes under a minute on a fast link, or builds it on this machine, which takes a few minutes, and then builds your shared tools again ([where base comes from](https://devvm.dev/docs/using/images/#where-base-comes-from), [details](https://devvm.dev/docs/releases/0.2.1/#a-first-runs-length), [details](https://devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+4. Run `devvm update` in an existing VM's folder when you're ready to move it to the slim layout, which keeps its home folder but nothing you installed outside it, and keep `--force` off `devvm update` and `devvm layer` in scripts until then, because with it they move the VM without asking ([VMs on the legacy layout](https://devvm.dev/docs/using/images/#vms-on-the-legacy-layout), [details](https://devvm.dev/docs/releases/0.2.1/#moving-a-vm-to-the-slim-layout), [details](https://devvm.dev/docs/releases/0.2.1/#pins), [c9005ae](https://github.com/devvmhq/devvm/commit/c9005ae4be13f6ebe337111bdba980c3f595c7fe)).
+
+### Fixed
+
+- `devvm agent login claude --setup-token` now shows Claude Code's address and the prompt for its code, and Ctrl-C ends an agent's login ([details](https://devvm.dev/docs/releases/0.2.1/#claude-codes-setup-token-login), [details](https://devvm.dev/docs/releases/0.2.1/#ctrl-c-in-an-agents-login), [#57](https://github.com/devvmhq/devvm/issues/57), [6965efc](https://github.com/devvmhq/devvm/commit/6965efcc0a97f7f6334f00d0530007ecf459972c)).
+- Programs in a VM, such as coding agents, now get your terminal's 24-bit color in devvm's shell, `devvm agent login` and `ssh` to a VM by name ([details](https://devvm.dev/docs/releases/0.2.1/#24-bit-color-in-a-vm), [#54](https://github.com/devvmhq/devvm/issues/54), [947decb](https://github.com/devvmhq/devvm/commit/947decb301c609cb8eba59a92fa6fa2c373945a4)).
+- A login to an MCP server that you make in a VM now finishes and stays in that VM ([details](https://devvm.dev/docs/releases/0.2.1/#mcp-servers-logins), [#62](https://github.com/devvmhq/devvm/issues/62), [ea3037b](https://github.com/devvmhq/devvm/commit/ea3037bc157903525be51c83aedfd72c37da3cbb)).
+- A plugin in a VM now keeps its data, and you can install plugins and update marketplaces there ([details](https://devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-a-vm), [#56](https://github.com/devvmhq/devvm/issues/56), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
+- A project folder keeps its VM after your Mac restarts, though a folder that moved before its VM started again needs `devvm adopt VM` ([details](https://devvm.dev/docs/releases/0.2.1/#a-project-folder-after-your-mac-restarts), [#60](https://github.com/devvmhq/devvm/issues/60), [2c0a894](https://github.com/devvmhq/devvm/commit/2c0a894a1cb7347f3d6ebbcb3c39390d07ab4ed8)).
+- A plugin, marketplace or MCP server with a name such as `secret-scanner` no longer gets its settings redacted in a VM, so Claude Code stops refusing the VM's `settings.json` from the VM's next launch. Thanks to @jspiro for the report and @dhruv1220 for the tests' idea in [#58](https://github.com/devvmhq/devvm/pull/58) ([details](https://devvm.dev/docs/releases/0.2.1/#names-you-choose-in-an-agents-settings), [#55](https://github.com/devvmhq/devvm/issues/55), [f384829](https://github.com/devvmhq/devvm/commit/f3848294d8e1095f115ae13e224697484b38c47c)).
+- A folder whose name has separators in a row, such as `x--y`, `foo (copy)` or `C++ stuff`, now gets a VM when you run devvm there again. Thanks to @se6a for the report ([details](https://devvm.dev/docs/releases/0.2.1/#folder-names-with-separators-in-a-row), [#52](https://github.com/devvmhq/devvm/issues/52), [ba5613e](https://github.com/devvmhq/devvm/commit/ba5613e1ed9bc1c2592f1fa1af81a6e89f97f513)).
+- A warning now prints above the status line, so the status line no longer erases a question's prompt or what you typed ([details](https://devvm.dev/docs/releases/0.2.1/#warnings-and-the-status-line), [2b176c9](https://github.com/devvmhq/devvm/commit/2b176c92b3a4e44f83df5a94d8abc710ff5e8097)).
+- A plain `ws://` WebSocket now connects through the proxy, where it used to get `502` ([details](https://devvm.dev/docs/releases/0.2.1/#plain-websockets), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136)).
+- base keeps jq again, which bases built since Ubuntu's latest jq update lacked, and `devvm update` in a VM's folder gives the VM a base with jq ([details](https://devvm.dev/docs/releases/0.2.1/#jq-in-base)).
+- A first run no longer fails while a shared tool's newest release lacks a platform's download, such as Node 24.23.0's musl builds, because devvm uses that tool's newest older version with every download again ([details](https://devvm.dev/docs/releases/0.2.1/#a-tool-release-without-every-download)).
+- With `ubuntu-mirror` set, base's first build now gets each package from your mirror first, as the docs said. Before, apt picked your mirror or Ubuntu's archive at random for each file ([details](https://devvm.dev/docs/releases/0.2.1/#your-ubuntu-mirror-first)).
+
+<details><summary>If you use Claude Code or devvm's agent store</summary>
+
+- Coming from 0.1.0, disconnect the claude.ai connectors you don't want VMs to use, or deny `mcp-proxy.anthropic.com` with `devvm network deny`, because a VM's code can act through them with your subscription's login ([details](https://devvm.dev/docs/releases/0.2.1/#your-claudeai-connectors), [#61](https://github.com/devvmhq/devvm/issues/61), [c1db911](https://github.com/devvmhq/devvm/commit/c1db911d1ba3856299bd59b1c4d74620b7d49408)).
+- If devvm 0.1.0 imported your Claude Code plugins, sign in again to each plugin that keeps a login of its own, because every VM with Claude Code could read it ([Claude Code's plugins](https://devvm.dev/docs/using/coding-agents/#claude-codes-plugins), [details](https://devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-the-agent-store), [details](https://devvm.dev/docs/releases/0.2.1/#your-plugins-data-stays-on-this-machine), [7cc0dd7](https://github.com/devvmhq/devvm/commit/7cc0dd76edc858fea9afc90d71cbba8ac6f50f37), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
+- Coming from 0.1.0, make a linked folder in devvm's agent store a folder of its own, because `devvm agent import` and `devvm agent save` refuse it, and a VM with Claude Code refuses a linked plugins folder ([devvm's agent store](https://devvm.dev/docs/using/coding-agents/#devvms-agent-store), [details](https://devvm.dev/docs/releases/0.2.1/#a-linked-agent-store-is-refused), [details](https://devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-the-agent-store), [d939d1d](https://github.com/devvmhq/devvm/commit/d939d1d870cc0216b5a3036636b13489a869b71e), [7cc0dd7](https://github.com/devvmhq/devvm/commit/7cc0dd76edc858fea9afc90d71cbba8ac6f50f37)).
+- devvm now warns when `devvm agent import` or `devvm agent save` copies a marketplace holding a credential, when a project folder is inside or holds an agent's folder, and when an import leaves out a link ([details](https://devvm.dev/docs/releases/0.2.1/#credentials-in-a-copied-marketplace), [details](https://devvm.dev/docs/releases/0.2.1/#a-project-in-an-agents-folder), [details](https://devvm.dev/docs/releases/0.2.1/#links-inside-an-agents-folder), [c9d0fdb](https://github.com/devvmhq/devvm/commit/c9d0fdb270c3b348291d64333e12e4cef7856f07), [c901b92](https://github.com/devvmhq/devvm/commit/c901b920efb08d6fdf2edbaa7cfd15b1941f83ab), [d939d1d](https://github.com/devvmhq/devvm/commit/d939d1d870cc0216b5a3036636b13489a869b71e)).
+- A failed `devvm agent import` or `devvm agent save` now leaves the agent store as it was, and two of these commands at once, or a save and a VM's new Claude Code login, take turns ([details](https://devvm.dev/docs/releases/0.2.1/#a-failed-import-changes-nothing), [details](https://devvm.dev/docs/releases/0.2.1/#two-devvms-at-the-agent-store), [details](https://devvm.dev/docs/releases/0.2.1/#a-failed-save-changes-nothing), [details](https://devvm.dev/docs/releases/0.2.1/#devvm-agent-save-and-a-new-claude-code-login), [3101c85](https://github.com/devvmhq/devvm/commit/3101c85260b2b5f872c0e85c0287d2d08e13bbe1), [b04a1a9](https://github.com/devvmhq/devvm/commit/b04a1a9f1217cbf8069738b42d2072d4d84c53bd), [f80fd2d](https://github.com/devvmhq/devvm/commit/f80fd2df6031e1bb3ac86e5ec7d410cac0551104)).
+- On a Mac, `devvm agent save` and `devvm agent import` no longer delete a store file whose name differs from yours only in case, such as `Foo.md` ([details](https://devvm.dev/docs/releases/0.2.1/#names-that-differ-only-in-case), [888078c](https://github.com/devvmhq/devvm/commit/888078c9cd830a68b04665a5d3217d041624aefb)).
+- `devvm agent import` fails on an agent's folder past 20,000 entries, 128 MiB or 16 MiB in one file, and `devvm agent save` saves nothing past folders 128 deep or paths of 4,096 bytes ([details](https://devvm.dev/docs/releases/0.2.1/#devvm-agent-imports-bounds), [details](https://devvm.dev/docs/releases/0.2.1/#how-deep-a-save-goes), [c901b92](https://github.com/devvmhq/devvm/commit/c901b920efb08d6fdf2edbaa7cfd15b1941f83ab), [888078c](https://github.com/devvmhq/devvm/commit/888078c9cd830a68b04665a5d3217d041624aefb)).
+- While devvm can't read a VM's state, `devvm agent import` follows no links and warns, so run `devvm doctor` and import again ([details](https://devvm.dev/docs/releases/0.2.1/#an-import-while-a-vms-state-cant-be-read), [b04a1a9](https://github.com/devvmhq/devvm/commit/b04a1a9f1217cbf8069738b42d2072d4d84c53bd)).
+- `devvm agent save` no longer crashes on an agent's settings file that's a single JSON string ([details](https://devvm.dev/docs/releases/0.2.1/#a-settings-file-thats-one-string), [1ecd1fa](https://github.com/devvmhq/devvm/commit/1ecd1faa735c32521c193b1b7ab710a2aea10906)).
+
+</details>
+<details><summary>If you use images built only on your own machines</summary>
+
+- Set `base-download = false` in `config.toml` to build base and its kernels on this machine, as devvm otherwise downloads devvm's published base and its kernels when it can ([downloading base](https://devvm.dev/docs/using/settings/#downloading-base), [details](https://devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+- You can check that devvm builds a published base again with the same bytes, as devvm's maintainers check weekly on an arm64 Mac and an x86_64 Linux machine ([checking a published base yourself](https://devvm.dev/docs/safety/#checking-a-published-base-yourself), [details](https://devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+
+</details>
+<details><summary>If you use a company proxy or network</summary>
+
+- Let `github.com` and GitHub's release files' hosts through your company proxy, as devvm downloads its published base from `github.com/devvmhq/base` through it, and builds base on this machine when it can't ([where base comes from](https://devvm.dev/docs/using/images/#where-base-comes-from), [details](https://devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+- Let `cloud-images.ubuntu.com` through your company proxy, because devvm now downloads Ubuntu's cloud image through it, where Lima's download went around it ([details](https://devvm.dev/docs/releases/0.2.1/#ubuntus-cloud-image-in-devvms-folder)).
+- Coming from 0.1.0, use a host's full name, such as `jenkins.corp.example.com`, where a VM's tool used a short one, such as `jenkins`, as the proxy no longer adds this machine's DNS search domain ([a name that doesn't resolve](https://devvm.dev/docs/using/troubleshooting/#a-name-that-doesnt-resolve), [details](https://devvm.dev/docs/releases/0.2.1/#names-are-looked-up-as-theyre-written), [c872cfe](https://github.com/devvmhq/devvm/commit/c872cfe66c349533820c885b2ed11b5db617fc24)).
+- A launch, a `devvm network` change or a `devvm restart` that devvm refuses, such as for a missing `proxy` secret, now leaves a running VM running ([details](https://devvm.dev/docs/releases/0.2.1/#a-refused-launch), [4a4aabe](https://github.com/devvmhq/devvm/commit/4a4aabe9a8dd4d85f08b8dbeaf4b3c0ec9aaf3a5)).
+- A `NO_PROXY` entry with an IPv6 zone, or with a port that's 0 or isn't plain decimal, now matches no host ([details](https://devvm.dev/docs/releases/0.2.1/#a-no_proxy-address-with-a-zone), [details](https://devvm.dev/docs/releases/0.2.1/#a-no_proxy-entrys-port), [#59](https://github.com/devvmhq/devvm/issues/59), [8afdec7](https://github.com/devvmhq/devvm/commit/8afdec7de4bc2fbb5fb02a2f92f7918eae4dd5c4), [a7cc125](https://github.com/devvmhq/devvm/commit/a7cc12521e8d5361a87f179348c3cedff42bac1d)).
+- Every VM on the allowlist tier can now reach `snapshot.ubuntu.com`, Ubuntu's archive as it was at a time, so a slim VM's DKMS modules build again after a kernel move ([details](https://devvm.dev/docs/releases/0.2.1/#kernel-updates)).
+
+</details>
+<details><summary>If you use more than 17 VMs at once</summary>
+
+- Coming from 0.1.0, stop one of your VMs before you start an 18th, because at most 17 run at once and that start fails, naming the running ones ([too many VMs at once](https://devvm.dev/docs/using/troubleshooting/#too-many-vms-at-once), [details](https://devvm.dev/docs/releases/0.2.1/#at-most-17-vms-run-at-once), [e4ea123](https://github.com/devvmhq/devvm/commit/e4ea123927cc90022b5333ab15e38f75c69c876a)).
+
+</details>
+<details><summary>If you use links or forwarded ports</summary>
+
+- A VM that forwards every port leaves out the 17 ports that VMs' ssh uses, so list a server's port on one of them, such as an X server's 6000, with `devvm ports` ([ports](https://devvm.dev/docs/using/ports-size/#ports), [details](https://devvm.dev/docs/releases/0.2.1/#at-most-17-vms-run-at-once), [e4ea123](https://github.com/devvmhq/devvm/commit/e4ea123927cc90022b5333ab15e38f75c69c876a)).
+- `devvm link rm` now ends a link's open connections within seconds, and a stopped port forwarder or link session no longer leaves its ssh running ([details](https://devvm.dev/docs/releases/0.2.1/#a-removed-links-connections), [details](https://devvm.dev/docs/releases/0.2.1/#stopped-forwarders-and-link-sessions), [c63f9a3](https://github.com/devvmhq/devvm/commit/c63f9a3340c507430108eb9e806b189f09346fdf), [90a64a4](https://github.com/devvmhq/devvm/commit/90a64a44d192dde1b413992925abba61bc41a6e5)).
+- A forwarded port's or a link's connection now ends once its client has closed and the VM has sent nothing for 30 seconds, which can cut `nc -N` in front of a slow query ([details](https://devvm.dev/docs/releases/0.2.1/#a-closed-connections-ssh-process), [c63f9a3](https://github.com/devvmhq/devvm/commit/c63f9a3340c507430108eb9e806b189f09346fdf)).
+- After this machine briefly runs out of open files, forwarded ports keep answering on both `::1` and `127.0.0.1`, and `devvm desktop` keeps running ([details](https://devvm.dev/docs/releases/0.2.1/#forwarded-ports-over-ipv6), [details](https://devvm.dev/docs/releases/0.2.1/#a-forwarder-after-a-burst), [details](https://devvm.dev/docs/releases/0.2.1/#devvm-desktop-after-a-burst), [608ab43](https://github.com/devvmhq/devvm/commit/608ab43714354833cca7fb96f8ab89c53ef7f49d), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136), [df1d76b](https://github.com/devvmhq/devvm/commit/df1d76bbd9421a62901f424224dc2c64adf24ee6)).
+
+</details>
+<details><summary>If you use a copy of a disk or a Btrfs snapshot</summary>
+
+- When a folder at a VM's path is on another volume, such as a copy of the disk or, on Linux, a rolled-back Btrfs snapshot, run `devvm adopt` there to give it that VM ([details](https://devvm.dev/docs/releases/0.2.1/#a-folder-on-another-volume), [4ccdbf8](https://github.com/devvmhq/devvm/commit/4ccdbf8125fe4a655980e77a7454c209e98ada70)).
+
+</details>
+<details><summary>If you use SSH agent forwarding</summary>
+
+- `ssh-add` in a VM can still list and use your SSH agent's keys, but it can no longer remove, lock or add them ([details](https://devvm.dev/docs/releases/0.2.1/#a-vm-and-its-ssh-agent), [19f9900](https://github.com/devvmhq/devvm/commit/19f9900b8633108cf69b28ee7a253b08bafff70f)).
+
+</details>
+<details><summary>If you use a Linux host</summary>
+
+- devvm no longer warns that `.git/config` lost its pin when git replaces the file just as devvm pins it ([details](https://devvm.dev/docs/releases/0.2.1/#a-pin-that-meets-gits-rename-on-linux), [90a64a4](https://github.com/devvmhq/devvm/commit/90a64a44d192dde1b413992925abba61bc41a6e5)).
+- In a VM confined to its proxy with transparent mode off, a lookup now fails at once from the VM's next launch, instead of waiting, as `wrangler dev` did for about 40 seconds ([details](https://devvm.dev/docs/releases/0.2.1/#lookups-with-transparent-mode-off), [63bb1ff](https://github.com/devvmhq/devvm/commit/63bb1ff9a8d9cec29400628acd2efbb75e99b8bf)).
+- When a VM's proxy can't get its whole sandbox, such as on a kernel whose Landlock is older than ABI 6, the VM keeps its network and `devvm doctor` warns, naming what's missing ([details](https://devvm.dev/docs/releases/0.2.1/#a-child-without-its-whole-sandbox), [941c63c](https://github.com/devvmhq/devvm/commit/941c63c696b2315329028049b21fa70cdb1b2a0d)).
+
+</details>
+<details><summary>If you use Cursor</summary>
+
+- Cursor's CLI in a VM can no longer make some changes to your account, team or cloud agents, such as merging a cloud agent's pull request, so make those from Cursor on your machine ([details](https://devvm.dev/docs/releases/0.2.1/#cursors-cli-and-your-cursor-account), [872c2e2](https://github.com/devvmhq/devvm/commit/872c2e23c0c4edc28d690ce13a028d6b8b140d31)).
+
+</details>
+<details><summary>If you use opencode</summary>
+
+- `devvm history export` and `devvm history import` now leave out opencode 2.4's machine key and paired machines, its service's password and its terminals' access tokens, which a VM made again still keeps ([details](https://devvm.dev/docs/releases/0.2.1/#opencodes-machine-key-in-history-exports)).
+- If an export holds `.local/state/opencode/machine/home-key`, replace that key and pair again in the VM it came from and each VM that imported it, because every machine paired with that VM trusts the key ([history](https://devvm.dev/docs/using/coding-agents/#history), [details](https://devvm.dev/docs/releases/0.2.1/#opencodes-machine-key-in-history-exports)).
+- Each VM's opencode service now has a password of its own, which `opencode service get password` shows in the VM, and this machine's service settings and remote route never reach devvm's agent store or a VM ([details](https://devvm.dev/docs/releases/0.2.1/#opencodes-service-settings-in-vms)).
+- If you ran `devvm agent import` or `devvm agent save` for opencode, restart each running VM with opencode, whose service took a password every VM shared, and turn this machine's remote access off and on if it's on ([opencode's service](https://devvm.dev/docs/using/coding-agents/#opencodes-service), [details](https://devvm.dev/docs/releases/0.2.1/#opencodes-service-settings-in-vms)).
+- `devvm rm`, and a remake with `--clean-home`, show the uncommitted changes in opencode's worktrees and ask before they go, so give a script `--no-worktree-check` where losing them is fine ([opencode's worktrees](https://devvm.dev/docs/using/coding-agents/#opencodes-worktrees), [details](https://devvm.dev/docs/releases/0.2.1/#opencodes-worktrees-before-a-vm-goes)).
+- `devvm agent save` no longer refuses a VM whose `~/.config/opencode` holds a `bun.lock` or another file the store doesn't keep, which stays in the VM ([details](https://devvm.dev/docs/releases/0.2.1/#opencodes-lock-files-in-a-save)).
+
+</details>
+<details><summary>If you use --clone</summary>
+
+- `devvm rm` and `devvm clone off` now stop a `--clone` VM's clone check after 2 minutes or 8 MiB and keep the VM, where a VM that never finished answering kept them waiting until Ctrl+C ([details](https://devvm.dev/docs/releases/0.2.1/#a-clone-check-that-never-ends)).
+- A `--clone` VM moves to the slim layout with `devvm clone off`, which offers to fetch the clone's work first, and then `devvm clone on` ([details](https://devvm.dev/docs/releases/0.2.1/#moving-a-vm-to-the-slim-layout)).
+- `devvm clone fetch` and `devvm rm`'s fetch no longer fail with `clone_fetch_failed` on a VM that forwards no ports ([details](https://devvm.dev/docs/releases/0.2.1/#host-keys-whatever-a-vms-ports), [c1cf96e](https://github.com/devvmhq/devvm/commit/c1cf96e4b6c757d17519c6796fbb6e49dd75d5f6)).
+
+</details>
+<details><summary>If you use DKMS, kernel modules or kernel features in a layer</summary>
+
+- A VM on the slim layout asks before it moves to a new kernel when it has DKMS modules, and names any module that doesn't build for it ([kernel updates](https://devvm.dev/docs/using/images/#kernel-updates), [details](https://devvm.dev/docs/releases/0.2.1/#kernel-updates)).
+- VMs on the slim layout get a subset of the kernel's modules, so set `kernel-modules = "full"` in `config.toml`, or declare a layer's needs on a `# devvm-kernel:` line, for the rest ([details](https://devvm.dev/docs/releases/0.2.1/#kernel-modules)).
+- A layer whose build installs DKMS modules or kernel packages now fails on the slim base, so install them in the project's VM instead ([kernel features a layer needs](https://devvm.dev/docs/using/customizing/#kernel-features-a-layer-needs), [details](https://devvm.dev/docs/releases/0.2.1/#a-layer-cant-install-kernel-modules)).
+
+</details>
+<details><summary>If you use --from</summary>
+
+- A VM made with `--from` stays on the legacy layout, as its base does, and `devvm update` makes it again on that base, never on the slim one ([details](https://devvm.dev/docs/releases/0.2.1/#bases-from-a-container-image-stay-legacy)).
+
+</details>
+<details><summary>If you use devvm rebuild base</summary>
+
+- On the slim layout, `devvm rebuild base` downloads devvm's newest published base when it's newer than this machine's base, and otherwise builds base, as `--local` always does ([rebuilding](https://devvm.dev/docs/using/images/#rebuilding), [details](https://devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
+- On the slim layout, when `devvm rebuild base` builds base within the hour base was pinned in, it builds nothing new and says so, asking nothing, so run it again once the next hour starts ([rebuilding](https://devvm.dev/docs/internals/images/#rebuilding), [details](https://devvm.dev/docs/releases/0.2.1/#a-first-runs-length)).
+
+</details>
+<details><summary>If you use devvm's --json output in scripts</summary>
+
+- `layout` in `devvm ls --json` and `devvm images --json` is now `slim` for new VMs and images, and stays `legacy` for those you had and for `--from` ones ([details](https://devvm.dev/docs/releases/0.2.1/#the-slim-layout)).
+
+</details>
+<details><summary>If you use tldr</summary>
+
+- `tldr` downloads its pages from GitHub the first time you run it in a VM on the slim layout, so that VM's network tier must reach GitHub then ([details](https://devvm.dev/docs/releases/0.2.1/#tldrs-pages)).
+
+</details>
+<details><summary>Security hardening: a VM that tries to attack your machine can now do much less</summary>
+
+- Each VM's proxy now runs as two processes, and the one that reads the VM's network holds only that VM's secrets and can't read your files, reach the Keychain or connect to local services ([details](https://devvm.dev/docs/releases/0.2.1/#each-vms-proxy-runs-as-two-processes), [details](https://devvm.dev/docs/releases/0.2.1/#the-childs-sandbox-on-macos), [details](https://devvm.dev/docs/releases/0.2.1/#the-childs-sandbox-on-linux), [details](https://devvm.dev/docs/releases/0.2.1/#the-child-connects-only-through-devvm-_proxy), [aeea313](https://github.com/devvmhq/devvm/commit/aeea3135b27e0de898a449adb63b7742126b8ddb), [941c63c](https://github.com/devvmhq/devvm/commit/941c63c696b2315329028049b21fa70cdb1b2a0d), [1793353](https://github.com/devvmhq/devvm/commit/1793353dd920a48cf4964b788a665c50cc208147), [3da3843](https://github.com/devvmhq/devvm/commit/3da38436a7f598dfe59711b0f64589e966bcb915)).
+- On a Mac, devvm refuses a project in its own folders whatever the case of their names, such as `~/.Config/devvm/layers`, so delete a VM already made there with `devvm rm` ([details](https://devvm.dev/docs/releases/0.2.1/#devvms-own-folders-in-another-case), [c41ca82](https://github.com/devvmhq/devvm/commit/c41ca82f6e98c2f41ce469de607ae0403c0ab4fc)).
+- `devvm history import` refuses an export with a name such as `.claude/./settings.json`, so an export can't put an agent's login or devvm's setup files into a VM ([details](https://devvm.dev/docs/releases/0.2.1/#a-history-exports-names), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
+- A VM can't fill a Linux host with processes, because devvm carries at most 256 of its connections to the proxy at once ([details](https://devvm.dev/docs/releases/0.2.1/#connections-to-the-proxy-on-linux-hosts), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136)).
+- A VM's proxy holds at most 2,048 of its connections, closes one that waits 10 minutes for its next request, and takes at most 64 KiB of headers ([details](https://devvm.dev/docs/releases/0.2.1/#what-a-vms-proxy-holds), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136)).
+- A `devvm network` change never leaves a VM running without its proxy ([details](https://devvm.dev/docs/releases/0.2.1/#a-vm-never-runs-without-its-proxy), [4a4aabe](https://github.com/devvmhq/devvm/commit/4a4aabe9a8dd4d85f08b8dbeaf4b3c0ec9aaf3a5)).
+- While a VM runs, Lima's console log and Lima's own logs for it each stay under 10 MiB, plus one older file of up to 10 MiB, so a VM can't fill your disk ([details](https://devvm.dev/docs/releases/0.2.1/#a-vms-logs-and-their-caps), [9c74dac](https://github.com/devvmhq/devvm/commit/9c74dac11ea6100f3a583dd79fe3380b45573fab)).
+- While they run, the port forwarder's and link session's logs stay under 1 MiB and the build proxy's under 10 MiB, and the run logs take at most 256 MiB together ([details](https://devvm.dev/docs/releases/0.2.1/#devvms-other-logs), [9c74dac](https://github.com/devvmhq/devvm/commit/9c74dac11ea6100f3a583dd79fe3380b45573fab)).
+- Lima's console logs no longer keep a VM's proxy password ([details](https://devvm.dev/docs/releases/0.2.1/#passwords-in-limas-console-logs), [4d40958](https://github.com/devvmhq/devvm/commit/4d409589bbd0050c29deb4110b35326abcb9e7ba)).
+- devvm now reads every host as the proxy does, so `devvm secret set`, `NO_PROXY`, MCP servers' URLs and `--from` no longer take a host with a letter such as the Kelvin sign as plain ASCII ([details](https://devvm.dev/docs/releases/0.2.1/#every-host-in-one-form), [4e92549](https://github.com/devvmhq/devvm/commit/4e925492ca22a58aab631675de76d3ca497251d6)).
+- `devvm history export` and `devvm history import` leave out opencode's automations, approvals, allow rules, resumable turns, project commands, git repositories and approved plugins, so make again any automation you want in the new VM ([details](https://devvm.dev/docs/releases/0.2.1/#opencodes-automations-and-permissions-in-history)).
+- devvm's shell or command in a VM that just shut itself down now fails, where Lima asked whether to start the VM, yes by default, and started it unconfined and past devvm's checks ([details](https://devvm.dev/docs/releases/0.2.1/#a-stopped-vms-shell)).
+
+</details>
+<details><summary>Internal changes</summary>
+
+- devvm keeps Ubuntu's cloud image in its own folder, so Lima's cache no longer grows with each release, and `devvm space` and `devvm gc --caches` show and free devvm's copies ([details](https://devvm.dev/docs/releases/0.2.1/#ubuntus-cloud-image-in-devvms-folder)).
+- `devvm doctor` now warns once of each VM whose state devvm can't read, naming the VM, the file and why, and it changes nothing ([details](https://devvm.dev/docs/releases/0.2.1/#devvm-doctor-checks-every-vms-state), [5924a37](https://github.com/devvmhq/devvm/commit/5924a373f07a6c550d9696d6332e546559d9650f)).
+- In a terminal, a status line now says what devvm waits for during its slow steps and while another devvm changes the same thing ([details](https://devvm.dev/docs/releases/0.2.1/#status-lines-for-slow-steps), [details](https://devvm.dev/docs/releases/0.2.1/#status-lines-while-devvm-waits), [2b176c9](https://github.com/devvmhq/devvm/commit/2b176c92b3a4e44f83df5a94d8abc710ff5e8097), [cb7177b](https://github.com/devvmhq/devvm/commit/cb7177b32c3f40c38848c8c5740073e245f79eca)).
+- When devvm can't read a project folder, it names the folder and why, where it used to say the VM was made for an earlier folder ([details](https://devvm.dev/docs/releases/0.2.1/#a-project-folder-devvm-cant-read), [cb7177b](https://github.com/devvmhq/devvm/commit/cb7177b32c3f40c38848c8c5740073e245f79eca)).
+- A folder that moved while a restart renumbered its disk keeps its VM, once the VM has recorded its folder's volume at a launch ([a moved or renamed folder](https://devvm.dev/docs/using/vms/#a-moved-or-renamed-folder), [details](https://devvm.dev/docs/releases/0.2.1/#a-folder-moved-across-a-restart), [ba510ee](https://github.com/devvmhq/devvm/commit/ba510eec1f55a7cd656050eabe14c5b52ba5ed38)).
+- The shared Nix cache downloads each package once, even when two requests for it come close together ([details](https://devvm.dev/docs/releases/0.2.1/#a-nix-package-downloaded-twice), [90a64a4](https://github.com/devvmhq/devvm/commit/90a64a44d192dde1b413992925abba61bc41a6e5)).
+- devvm now refuses a VM's size that isn't a number, naming it, where the VM used to start with the image's size, so set it again with `devvm size` ([details](https://devvm.dev/docs/releases/0.2.1/#a-size-that-isnt-a-number), [0b85f5f](https://github.com/devvmhq/devvm/commit/0b85f5f557a8b7a6b83f89533746c7bac3ecb7b2)).
+- When devvm can't take base's packages out of its build VM, the run log now says why ([details](https://devvm.dev/docs/releases/0.2.1/#bases-packages-that-dont-come-out)).
+- devvm's Go is 1.27.5, mise is 2026.12.7, Cursor's CLI 2026.11.17-f532c45, the docker layer's Docker 29.10.2, containerd 2.4.3, compose 5.8.1, buildx 0.39.1 and model plugin 1.2.10, and the nix layer's Nix 2.36.0 ([details](https://devvm.dev/docs/releases/0.2.1/#pins), [details](https://devvm.dev/docs/releases/0.2.1/#pins-since-020-rc1), [c9005ae](https://github.com/devvmhq/devvm/commit/c9005ae4be13f6ebe337111bdba980c3f595c7fe), [01e837a](https://github.com/devvmhq/devvm/commit/01e837a164a2d751339e07197fe264b3e3804959)).
+- A release now builds to the same bytes on any machine, in one pinned container, so two builders can check each other's archives ([details](https://devvm.dev/docs/releases/0.2.1/#reproducible-release-builds)).
+- devvm upgrade and the install script can check a release against two of three new release keys once those keys are made, and the install script refuses a release's files signed for another version ([details](https://devvm.dev/docs/releases/0.2.1/#releases-signed-by-two-of-three-keys)).
+- A co-signer, a machine of the maintainer's, can now rebuild each release CI hands over and sign and publish it only when both builds match ([details](https://devvm.dev/docs/releases/0.2.1/#a-co-signer-for-releases)).
+- Releases can now be built and signed by GitHub's CI and published by the co-signer, each with both signatures, a GitHub attestation and the old key's signature, which devvm 0.1 and 0.2 check ([details](https://devvm.dev/docs/releases/0.2.1/#releases-through-ci-and-the-co-signer)).
+
+</details>
+
 ## 0.1.1-rc.3
 
 A release candidate for 0.1.1, adding to 0.1.1-rc.2. Install it with `devvm upgrade --to 0.1.1-rc.3`, the install script's `--version 0.1.1-rc.3`, or `brew install devvmhq/tap/devvm-rc`. Homebrew's `devvm` stays on 0.1.0.
@@ -111,177 +292,4 @@ The first release of devvm, which gives each project folder an isolated VM of it
 
 ## Unreleased
 
-These changes are on `main` and go out in 0.2.1, which takes the place of 0.2.0, never released, and holds everything 0.2.0-rc.1 brought. Its notes cover an upgrade from 0.1.0 and from 0.2.0-rc.1, and a step that only an upgrade from 0.1.0 needs says so. Each change links its section on [the 0.2.1 page](https://next.devvm.dev/docs/releases/0.2.1/), which has its full story.
-
-### Highlights
-
-- New VMs share one read-only base of about 380 MB, each keeping only what it writes, about 40 MB at first, and boot Ubuntu's own kernel, which `devvm update` keeps up to date ([details](https://next.devvm.dev/docs/releases/0.2.1/#the-slim-layout), [details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
-- Claude Code's plugins, MCP servers' logins, claude.ai connectors and `--setup-token` login all work in a VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-a-vm)).
-- The bugs you reported are fixed, among them 24-bit color, folder names such as `x--y`, and a folder's VM after your Mac restarts ([details](https://next.devvm.dev/docs/releases/0.2.1/#fixes)).
-- Your secrets are safer from VMs: the part of each VM's proxy that reads its traffic holds only that VM's secrets, in a sandbox ([details](https://next.devvm.dev/docs/releases/0.2.1/#each-vms-proxy-runs-as-two-processes)).
-- A first run downloads a base that two of devvm's builders built and signed, about 385 MB, when it can, in place of building one, and survives a network that cuts or stalls connections ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-faster-first-run), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-first-run-on-a-bad-network)).
-
-### What to do
-
-1. Upgrade only when you won't need to go back, because 0.2.1's first run changes devvm's folders so that 0.2.0-rc.1 and 0.1.0 refuse them ([a newer devvm changed devvm's folders](https://next.devvm.dev/docs/using/troubleshooting/#a-newer-devvm-changed-devvms-folders), [details](https://next.devvm.dev/docs/releases/0.2.1/#an-older-devvm-refuses-the-data-folder)).
-2. Coming from 0.1.0, run `devvm restart`, or `devvm stop`, in the folder of each VM that was running when you upgraded, and start Claude Code there in a new shell, so the VM gets the new proxy, ssh port and SSH agent relay ([the proxy runs without a sandbox](https://next.devvm.dev/docs/using/troubleshooting/#the-proxy-runs-without-a-sandbox), [agent forwarding](https://next.devvm.dev/docs/using/ssh/#agent-forwarding), [Claude Code's plugins](https://next.devvm.dev/docs/using/coding-agents/#claude-codes-plugins), [details](https://next.devvm.dev/docs/releases/0.2.1/#each-vms-proxy-runs-as-two-processes), [details](https://next.devvm.dev/docs/releases/0.2.1/#at-most-17-vms-run-at-once), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-vm-and-its-ssh-agent), [details](https://next.devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-a-vm), [aeea313](https://github.com/devvmhq/devvm/commit/aeea3135b27e0de898a449adb63b7742126b8ddb), [e4ea123](https://github.com/devvmhq/devvm/commit/e4ea123927cc90022b5333ab15e38f75c69c876a), [19f9900](https://github.com/devvmhq/devvm/commit/19f9900b8633108cf69b28ee7a253b08bafff70f), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
-3. Give the first VM you make, or move with `devvm update`, a few minutes, because devvm first downloads the new base, which takes under a minute on a fast link, or builds it on this machine, which takes a few minutes, and then builds your shared tools again ([where base comes from](https://next.devvm.dev/docs/using/images/#where-base-comes-from), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-first-runs-length), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
-4. Run `devvm update` in an existing VM's folder when you're ready to move it to the slim layout, which keeps its home folder but nothing you installed outside it, and keep `--force` off `devvm update` and `devvm layer` in scripts until then, because with it they move the VM without asking ([VMs on the legacy layout](https://next.devvm.dev/docs/using/images/#vms-on-the-legacy-layout), [details](https://next.devvm.dev/docs/releases/0.2.1/#moving-a-vm-to-the-slim-layout), [details](https://next.devvm.dev/docs/releases/0.2.1/#pins), [c9005ae](https://github.com/devvmhq/devvm/commit/c9005ae4be13f6ebe337111bdba980c3f595c7fe)).
-
-### Fixed
-
-- `devvm agent login claude --setup-token` now shows Claude Code's address and the prompt for its code, and Ctrl-C ends an agent's login ([details](https://next.devvm.dev/docs/releases/0.2.1/#claude-codes-setup-token-login), [details](https://next.devvm.dev/docs/releases/0.2.1/#ctrl-c-in-an-agents-login), [#57](https://github.com/devvmhq/devvm/issues/57), [6965efc](https://github.com/devvmhq/devvm/commit/6965efcc0a97f7f6334f00d0530007ecf459972c)).
-- Programs in a VM, such as coding agents, now get your terminal's 24-bit color in devvm's shell, `devvm agent login` and `ssh` to a VM by name ([details](https://next.devvm.dev/docs/releases/0.2.1/#24-bit-color-in-a-vm), [#54](https://github.com/devvmhq/devvm/issues/54), [947decb](https://github.com/devvmhq/devvm/commit/947decb301c609cb8eba59a92fa6fa2c373945a4)).
-- A login to an MCP server that you make in a VM now finishes and stays in that VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#mcp-servers-logins), [#62](https://github.com/devvmhq/devvm/issues/62), [ea3037b](https://github.com/devvmhq/devvm/commit/ea3037bc157903525be51c83aedfd72c37da3cbb)).
-- A plugin in a VM now keeps its data, and you can install plugins and update marketplaces there ([details](https://next.devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-a-vm), [#56](https://github.com/devvmhq/devvm/issues/56), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
-- A project folder keeps its VM after your Mac restarts, though a folder that moved before its VM started again needs `devvm adopt VM` ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-project-folder-after-your-mac-restarts), [#60](https://github.com/devvmhq/devvm/issues/60), [2c0a894](https://github.com/devvmhq/devvm/commit/2c0a894a1cb7347f3d6ebbcb3c39390d07ab4ed8)).
-- A plugin, marketplace or MCP server with a name such as `secret-scanner` no longer gets its settings redacted in a VM, so Claude Code stops refusing the VM's `settings.json` from the VM's next launch. Thanks to @jspiro for the report and @dhruv1220 for the tests' idea in [#58](https://github.com/devvmhq/devvm/pull/58) ([details](https://next.devvm.dev/docs/releases/0.2.1/#names-you-choose-in-an-agents-settings), [#55](https://github.com/devvmhq/devvm/issues/55), [f384829](https://github.com/devvmhq/devvm/commit/f3848294d8e1095f115ae13e224697484b38c47c)).
-- A folder whose name has separators in a row, such as `x--y`, `foo (copy)` or `C++ stuff`, now gets a VM when you run devvm there again. Thanks to @se6a for the report ([details](https://next.devvm.dev/docs/releases/0.2.1/#folder-names-with-separators-in-a-row), [#52](https://github.com/devvmhq/devvm/issues/52), [ba5613e](https://github.com/devvmhq/devvm/commit/ba5613e1ed9bc1c2592f1fa1af81a6e89f97f513)).
-- A warning now prints above the status line, so the status line no longer erases a question's prompt or what you typed ([details](https://next.devvm.dev/docs/releases/0.2.1/#warnings-and-the-status-line), [2b176c9](https://github.com/devvmhq/devvm/commit/2b176c92b3a4e44f83df5a94d8abc710ff5e8097)).
-- A plain `ws://` WebSocket now connects through the proxy, where it used to get `502` ([details](https://next.devvm.dev/docs/releases/0.2.1/#plain-websockets), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136)).
-- base keeps jq again, which bases built since Ubuntu's latest jq update lacked, and `devvm update` in a VM's folder gives the VM a base with jq ([details](https://next.devvm.dev/docs/releases/0.2.1/#jq-in-base)).
-- A first run no longer fails while a shared tool's newest release lacks a platform's download, such as Node 24.23.0's musl builds, because devvm uses that tool's newest older version with every download again ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-tool-release-without-every-download)).
-- With `ubuntu-mirror` set, base's first build now gets each package from your mirror first, as the docs said. Before, apt picked your mirror or Ubuntu's archive at random for each file ([details](https://next.devvm.dev/docs/releases/0.2.1/#your-ubuntu-mirror-first)).
-
-<details><summary>If you use Claude Code or devvm's agent store</summary>
-
-- Coming from 0.1.0, disconnect the claude.ai connectors you don't want VMs to use, or deny `mcp-proxy.anthropic.com` with `devvm network deny`, because a VM's code can act through them with your subscription's login ([details](https://next.devvm.dev/docs/releases/0.2.1/#your-claudeai-connectors), [#61](https://github.com/devvmhq/devvm/issues/61), [c1db911](https://github.com/devvmhq/devvm/commit/c1db911d1ba3856299bd59b1c4d74620b7d49408)).
-- If devvm 0.1.0 imported your Claude Code plugins, sign in again to each plugin that keeps a login of its own, because every VM with Claude Code could read it ([Claude Code's plugins](https://next.devvm.dev/docs/using/coding-agents/#claude-codes-plugins), [details](https://next.devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-the-agent-store), [details](https://next.devvm.dev/docs/releases/0.2.1/#your-plugins-data-stays-on-this-machine), [7cc0dd7](https://github.com/devvmhq/devvm/commit/7cc0dd76edc858fea9afc90d71cbba8ac6f50f37), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
-- Coming from 0.1.0, make a linked folder in devvm's agent store a folder of its own, because `devvm agent import` and `devvm agent save` refuse it, and a VM with Claude Code refuses a linked plugins folder ([devvm's agent store](https://next.devvm.dev/docs/using/coding-agents/#devvms-agent-store), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-linked-agent-store-is-refused), [details](https://next.devvm.dev/docs/releases/0.2.1/#claude-codes-plugins-in-the-agent-store), [d939d1d](https://github.com/devvmhq/devvm/commit/d939d1d870cc0216b5a3036636b13489a869b71e), [7cc0dd7](https://github.com/devvmhq/devvm/commit/7cc0dd76edc858fea9afc90d71cbba8ac6f50f37)).
-- devvm now warns when `devvm agent import` or `devvm agent save` copies a marketplace holding a credential, when a project folder is inside or holds an agent's folder, and when an import leaves out a link ([details](https://next.devvm.dev/docs/releases/0.2.1/#credentials-in-a-copied-marketplace), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-project-in-an-agents-folder), [details](https://next.devvm.dev/docs/releases/0.2.1/#links-inside-an-agents-folder), [c9d0fdb](https://github.com/devvmhq/devvm/commit/c9d0fdb270c3b348291d64333e12e4cef7856f07), [c901b92](https://github.com/devvmhq/devvm/commit/c901b920efb08d6fdf2edbaa7cfd15b1941f83ab), [d939d1d](https://github.com/devvmhq/devvm/commit/d939d1d870cc0216b5a3036636b13489a869b71e)).
-- A failed `devvm agent import` or `devvm agent save` now leaves the agent store as it was, and two of these commands at once, or a save and a VM's new Claude Code login, take turns ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-failed-import-changes-nothing), [details](https://next.devvm.dev/docs/releases/0.2.1/#two-devvms-at-the-agent-store), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-failed-save-changes-nothing), [details](https://next.devvm.dev/docs/releases/0.2.1/#devvm-agent-save-and-a-new-claude-code-login), [3101c85](https://github.com/devvmhq/devvm/commit/3101c85260b2b5f872c0e85c0287d2d08e13bbe1), [b04a1a9](https://github.com/devvmhq/devvm/commit/b04a1a9f1217cbf8069738b42d2072d4d84c53bd), [f80fd2d](https://github.com/devvmhq/devvm/commit/f80fd2df6031e1bb3ac86e5ec7d410cac0551104)).
-- On a Mac, `devvm agent save` and `devvm agent import` no longer delete a store file whose name differs from yours only in case, such as `Foo.md` ([details](https://next.devvm.dev/docs/releases/0.2.1/#names-that-differ-only-in-case), [888078c](https://github.com/devvmhq/devvm/commit/888078c9cd830a68b04665a5d3217d041624aefb)).
-- `devvm agent import` fails on an agent's folder past 20,000 entries, 128 MiB or 16 MiB in one file, and `devvm agent save` saves nothing past folders 128 deep or paths of 4,096 bytes ([details](https://next.devvm.dev/docs/releases/0.2.1/#devvm-agent-imports-bounds), [details](https://next.devvm.dev/docs/releases/0.2.1/#how-deep-a-save-goes), [c901b92](https://github.com/devvmhq/devvm/commit/c901b920efb08d6fdf2edbaa7cfd15b1941f83ab), [888078c](https://github.com/devvmhq/devvm/commit/888078c9cd830a68b04665a5d3217d041624aefb)).
-- While devvm can't read a VM's state, `devvm agent import` follows no links and warns, so run `devvm doctor` and import again ([details](https://next.devvm.dev/docs/releases/0.2.1/#an-import-while-a-vms-state-cant-be-read), [b04a1a9](https://github.com/devvmhq/devvm/commit/b04a1a9f1217cbf8069738b42d2072d4d84c53bd)).
-- `devvm agent save` no longer crashes on an agent's settings file that's a single JSON string ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-settings-file-thats-one-string), [1ecd1fa](https://github.com/devvmhq/devvm/commit/1ecd1faa735c32521c193b1b7ab710a2aea10906)).
-
-</details>
-<details><summary>If you use images built only on your own machines</summary>
-
-- Set `base-download = false` in `config.toml` to build base and its kernels on this machine, as devvm otherwise downloads devvm's published base and its kernels when it can ([downloading base](https://next.devvm.dev/docs/using/settings/#downloading-base), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
-- You can check that devvm builds a published base again with the same bytes, as devvm's maintainers check weekly on an arm64 Mac and an x86_64 Linux machine ([checking a published base yourself](https://next.devvm.dev/docs/safety/#checking-a-published-base-yourself), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
-
-</details>
-<details><summary>If you use a company proxy or network</summary>
-
-- Let `github.com` and GitHub's release files' hosts through your company proxy, as devvm downloads its published base from `github.com/devvmhq/base` through it, and builds base on this machine when it can't ([where base comes from](https://next.devvm.dev/docs/using/images/#where-base-comes-from), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
-- Let `cloud-images.ubuntu.com` through your company proxy, because devvm now downloads Ubuntu's cloud image through it, where Lima's download went around it ([details](https://next.devvm.dev/docs/releases/0.2.1/#ubuntus-cloud-image-in-devvms-folder)).
-- Coming from 0.1.0, use a host's full name, such as `jenkins.corp.example.com`, where a VM's tool used a short one, such as `jenkins`, as the proxy no longer adds this machine's DNS search domain ([a name that doesn't resolve](https://next.devvm.dev/docs/using/troubleshooting/#a-name-that-doesnt-resolve), [details](https://next.devvm.dev/docs/releases/0.2.1/#names-are-looked-up-as-theyre-written), [c872cfe](https://github.com/devvmhq/devvm/commit/c872cfe66c349533820c885b2ed11b5db617fc24)).
-- A launch, a `devvm network` change or a `devvm restart` that devvm refuses, such as for a missing `proxy` secret, now leaves a running VM running ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-refused-launch), [4a4aabe](https://github.com/devvmhq/devvm/commit/4a4aabe9a8dd4d85f08b8dbeaf4b3c0ec9aaf3a5)).
-- A `NO_PROXY` entry with an IPv6 zone, or with a port that's 0 or isn't plain decimal, now matches no host ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-no_proxy-address-with-a-zone), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-no_proxy-entrys-port), [#59](https://github.com/devvmhq/devvm/issues/59), [8afdec7](https://github.com/devvmhq/devvm/commit/8afdec7de4bc2fbb5fb02a2f92f7918eae4dd5c4), [a7cc125](https://github.com/devvmhq/devvm/commit/a7cc12521e8d5361a87f179348c3cedff42bac1d)).
-- Every VM on the allowlist tier can now reach `snapshot.ubuntu.com`, Ubuntu's archive as it was at a time, so a slim VM's DKMS modules build again after a kernel move ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
-
-</details>
-<details><summary>If you use more than 17 VMs at once</summary>
-
-- Coming from 0.1.0, stop one of your VMs before you start an 18th, because at most 17 run at once and that start fails, naming the running ones ([too many VMs at once](https://next.devvm.dev/docs/using/troubleshooting/#too-many-vms-at-once), [details](https://next.devvm.dev/docs/releases/0.2.1/#at-most-17-vms-run-at-once), [e4ea123](https://github.com/devvmhq/devvm/commit/e4ea123927cc90022b5333ab15e38f75c69c876a)).
-
-</details>
-<details><summary>If you use links or forwarded ports</summary>
-
-- A VM that forwards every port leaves out the 17 ports that VMs' ssh uses, so list a server's port on one of them, such as an X server's 6000, with `devvm ports` ([ports](https://next.devvm.dev/docs/using/ports-size/#ports), [details](https://next.devvm.dev/docs/releases/0.2.1/#at-most-17-vms-run-at-once), [e4ea123](https://github.com/devvmhq/devvm/commit/e4ea123927cc90022b5333ab15e38f75c69c876a)).
-- `devvm link rm` now ends a link's open connections within seconds, and a stopped port forwarder or link session no longer leaves its ssh running ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-removed-links-connections), [details](https://next.devvm.dev/docs/releases/0.2.1/#stopped-forwarders-and-link-sessions), [c63f9a3](https://github.com/devvmhq/devvm/commit/c63f9a3340c507430108eb9e806b189f09346fdf), [90a64a4](https://github.com/devvmhq/devvm/commit/90a64a44d192dde1b413992925abba61bc41a6e5)).
-- A forwarded port's or a link's connection now ends once its client has closed and the VM has sent nothing for 30 seconds, which can cut `nc -N` in front of a slow query ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-closed-connections-ssh-process), [c63f9a3](https://github.com/devvmhq/devvm/commit/c63f9a3340c507430108eb9e806b189f09346fdf)).
-- After this machine briefly runs out of open files, forwarded ports keep answering on both `::1` and `127.0.0.1`, and `devvm desktop` keeps running ([details](https://next.devvm.dev/docs/releases/0.2.1/#forwarded-ports-over-ipv6), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-forwarder-after-a-burst), [details](https://next.devvm.dev/docs/releases/0.2.1/#devvm-desktop-after-a-burst), [608ab43](https://github.com/devvmhq/devvm/commit/608ab43714354833cca7fb96f8ab89c53ef7f49d), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136), [df1d76b](https://github.com/devvmhq/devvm/commit/df1d76bbd9421a62901f424224dc2c64adf24ee6)).
-
-</details>
-<details><summary>If you use a copy of a disk or a Btrfs snapshot</summary>
-
-- When a folder at a VM's path is on another volume, such as a copy of the disk or, on Linux, a rolled-back Btrfs snapshot, run `devvm adopt` there to give it that VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-folder-on-another-volume), [4ccdbf8](https://github.com/devvmhq/devvm/commit/4ccdbf8125fe4a655980e77a7454c209e98ada70)).
-
-</details>
-<details><summary>If you use SSH agent forwarding</summary>
-
-- `ssh-add` in a VM can still list and use your SSH agent's keys, but it can no longer remove, lock or add them ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-vm-and-its-ssh-agent), [19f9900](https://github.com/devvmhq/devvm/commit/19f9900b8633108cf69b28ee7a253b08bafff70f)).
-
-</details>
-<details><summary>If you use a Linux host</summary>
-
-- devvm no longer warns that `.git/config` lost its pin when git replaces the file just as devvm pins it ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-pin-that-meets-gits-rename-on-linux), [90a64a4](https://github.com/devvmhq/devvm/commit/90a64a44d192dde1b413992925abba61bc41a6e5)).
-- In a VM confined to its proxy with transparent mode off, a lookup now fails at once from the VM's next launch, instead of waiting, as `wrangler dev` did for about 40 seconds ([details](https://next.devvm.dev/docs/releases/0.2.1/#lookups-with-transparent-mode-off), [63bb1ff](https://github.com/devvmhq/devvm/commit/63bb1ff9a8d9cec29400628acd2efbb75e99b8bf)).
-- When a VM's proxy can't get its whole sandbox, such as on a kernel whose Landlock is older than ABI 6, the VM keeps its network and `devvm doctor` warns, naming what's missing ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-child-without-its-whole-sandbox), [941c63c](https://github.com/devvmhq/devvm/commit/941c63c696b2315329028049b21fa70cdb1b2a0d)).
-
-</details>
-<details><summary>If you use Cursor</summary>
-
-- Cursor's CLI in a VM can no longer make some changes to your account, team or cloud agents, such as merging a cloud agent's pull request, so make those from Cursor on your machine ([details](https://next.devvm.dev/docs/releases/0.2.1/#cursors-cli-and-your-cursor-account), [872c2e2](https://github.com/devvmhq/devvm/commit/872c2e23c0c4edc28d690ce13a028d6b8b140d31)).
-
-</details>
-<details><summary>If you use opencode</summary>
-
-- `devvm history export` and `devvm history import` now leave out opencode 2.4's machine key and paired machines, its service's password and its terminals' access tokens, which a VM made again still keeps ([details](https://next.devvm.dev/docs/releases/0.2.1/#opencodes-machine-key-in-history-exports)).
-- If an export holds `.local/state/opencode/machine/home-key`, replace that key and pair again in the VM it came from and each VM that imported it, because every machine paired with that VM trusts the key ([history](https://next.devvm.dev/docs/using/coding-agents/#history), [details](https://next.devvm.dev/docs/releases/0.2.1/#opencodes-machine-key-in-history-exports)).
-- Each VM's opencode service now has a password of its own, which `opencode service get password` shows in the VM, and this machine's service settings and remote route never reach devvm's agent store or a VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#opencodes-service-settings-in-vms)).
-- If you ran `devvm agent import` or `devvm agent save` for opencode, restart each running VM with opencode, whose service took a password every VM shared, and turn this machine's remote access off and on if it's on ([opencode's service](https://next.devvm.dev/docs/using/coding-agents/#opencodes-service), [details](https://next.devvm.dev/docs/releases/0.2.1/#opencodes-service-settings-in-vms)).
-- `devvm rm`, and a remake with `--clean-home`, show the uncommitted changes in opencode's worktrees and ask before they go, so give a script `--no-worktree-check` where losing them is fine ([opencode's worktrees](https://next.devvm.dev/docs/using/coding-agents/#opencodes-worktrees), [details](https://next.devvm.dev/docs/releases/0.2.1/#opencodes-worktrees-before-a-vm-goes)).
-- `devvm agent save` no longer refuses a VM whose `~/.config/opencode` holds a `bun.lock` or another file the store doesn't keep, which stays in the VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#opencodes-lock-files-in-a-save)).
-
-</details>
-<details><summary>If you use --clone</summary>
-
-- `devvm rm` and `devvm clone off` now stop a `--clone` VM's clone check after 2 minutes or 8 MiB and keep the VM, where a VM that never finished answering kept them waiting until Ctrl+C ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-clone-check-that-never-ends)).
-- A `--clone` VM moves to the slim layout with `devvm clone off`, which offers to fetch the clone's work first, and then `devvm clone on` ([details](https://next.devvm.dev/docs/releases/0.2.1/#moving-a-vm-to-the-slim-layout)).
-- `devvm clone fetch` and `devvm rm`'s fetch no longer fail with `clone_fetch_failed` on a VM that forwards no ports ([details](https://next.devvm.dev/docs/releases/0.2.1/#host-keys-whatever-a-vms-ports), [c1cf96e](https://github.com/devvmhq/devvm/commit/c1cf96e4b6c757d17519c6796fbb6e49dd75d5f6)).
-
-</details>
-<details><summary>If you use DKMS, kernel modules or kernel features in a layer</summary>
-
-- A VM on the slim layout asks before it moves to a new kernel when it has DKMS modules, and names any module that doesn't build for it ([kernel updates](https://next.devvm.dev/docs/using/images/#kernel-updates), [details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-updates)).
-- VMs on the slim layout get a subset of the kernel's modules, so set `kernel-modules = "full"` in `config.toml`, or declare a layer's needs on a `# devvm-kernel:` line, for the rest ([details](https://next.devvm.dev/docs/releases/0.2.1/#kernel-modules)).
-- A layer whose build installs DKMS modules or kernel packages now fails on the slim base, so install them in the project's VM instead ([kernel features a layer needs](https://next.devvm.dev/docs/using/customizing/#kernel-features-a-layer-needs), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-layer-cant-install-kernel-modules)).
-
-</details>
-<details><summary>If you use --from</summary>
-
-- A VM made with `--from` stays on the legacy layout, as its base does, and `devvm update` makes it again on that base, never on the slim one ([details](https://next.devvm.dev/docs/releases/0.2.1/#bases-from-a-container-image-stay-legacy)).
-
-</details>
-<details><summary>If you use devvm rebuild base</summary>
-
-- On the slim layout, `devvm rebuild base` downloads devvm's newest published base when it's newer than this machine's base, and otherwise builds base, as `--local` always does ([rebuilding](https://next.devvm.dev/docs/using/images/#rebuilding), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-published-base-downloaded)).
-- On the slim layout, when `devvm rebuild base` builds base within the hour base was pinned in, it builds nothing new and says so, asking nothing, so run it again once the next hour starts ([rebuilding](https://next.devvm.dev/docs/internals/images/#rebuilding), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-first-runs-length)).
-
-</details>
-<details><summary>If you use devvm's --json output in scripts</summary>
-
-- `layout` in `devvm ls --json` and `devvm images --json` is now `slim` for new VMs and images, and stays `legacy` for those you had and for `--from` ones ([details](https://next.devvm.dev/docs/releases/0.2.1/#the-slim-layout)).
-
-</details>
-<details><summary>If you use tldr</summary>
-
-- `tldr` downloads its pages from GitHub the first time you run it in a VM on the slim layout, so that VM's network tier must reach GitHub then ([details](https://next.devvm.dev/docs/releases/0.2.1/#tldrs-pages)).
-
-</details>
-<details><summary>Security hardening: a VM that tries to attack your machine can now do much less</summary>
-
-- Each VM's proxy now runs as two processes, and the one that reads the VM's network holds only that VM's secrets and can't read your files, reach the Keychain or connect to local services ([details](https://next.devvm.dev/docs/releases/0.2.1/#each-vms-proxy-runs-as-two-processes), [details](https://next.devvm.dev/docs/releases/0.2.1/#the-childs-sandbox-on-macos), [details](https://next.devvm.dev/docs/releases/0.2.1/#the-childs-sandbox-on-linux), [details](https://next.devvm.dev/docs/releases/0.2.1/#the-child-connects-only-through-devvm-_proxy), [aeea313](https://github.com/devvmhq/devvm/commit/aeea3135b27e0de898a449adb63b7742126b8ddb), [941c63c](https://github.com/devvmhq/devvm/commit/941c63c696b2315329028049b21fa70cdb1b2a0d), [1793353](https://github.com/devvmhq/devvm/commit/1793353dd920a48cf4964b788a665c50cc208147), [3da3843](https://github.com/devvmhq/devvm/commit/3da38436a7f598dfe59711b0f64589e966bcb915)).
-- On a Mac, devvm refuses a project in its own folders whatever the case of their names, such as `~/.Config/devvm/layers`, so delete a VM already made there with `devvm rm` ([details](https://next.devvm.dev/docs/releases/0.2.1/#devvms-own-folders-in-another-case), [c41ca82](https://github.com/devvmhq/devvm/commit/c41ca82f6e98c2f41ce469de607ae0403c0ab4fc)).
-- `devvm history import` refuses an export with a name such as `.claude/./settings.json`, so an export can't put an agent's login or devvm's setup files into a VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-history-exports-names), [e97db05](https://github.com/devvmhq/devvm/commit/e97db057fd93873a14b075e7d46615dc2d020ac4)).
-- A VM can't fill a Linux host with processes, because devvm carries at most 256 of its connections to the proxy at once ([details](https://next.devvm.dev/docs/releases/0.2.1/#connections-to-the-proxy-on-linux-hosts), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136)).
-- A VM's proxy holds at most 2,048 of its connections, closes one that waits 10 minutes for its next request, and takes at most 64 KiB of headers ([details](https://next.devvm.dev/docs/releases/0.2.1/#what-a-vms-proxy-holds), [f37c70a](https://github.com/devvmhq/devvm/commit/f37c70a5cd9ea6dcb3f86ffcb6346bba0ee65136)).
-- A `devvm network` change never leaves a VM running without its proxy ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-vm-never-runs-without-its-proxy), [4a4aabe](https://github.com/devvmhq/devvm/commit/4a4aabe9a8dd4d85f08b8dbeaf4b3c0ec9aaf3a5)).
-- While a VM runs, Lima's console log and Lima's own logs for it each stay under 10 MiB, plus one older file of up to 10 MiB, so a VM can't fill your disk ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-vms-logs-and-their-caps), [9c74dac](https://github.com/devvmhq/devvm/commit/9c74dac11ea6100f3a583dd79fe3380b45573fab)).
-- While they run, the port forwarder's and link session's logs stay under 1 MiB and the build proxy's under 10 MiB, and the run logs take at most 256 MiB together ([details](https://next.devvm.dev/docs/releases/0.2.1/#devvms-other-logs), [9c74dac](https://github.com/devvmhq/devvm/commit/9c74dac11ea6100f3a583dd79fe3380b45573fab)).
-- Lima's console logs no longer keep a VM's proxy password ([details](https://next.devvm.dev/docs/releases/0.2.1/#passwords-in-limas-console-logs), [4d40958](https://github.com/devvmhq/devvm/commit/4d409589bbd0050c29deb4110b35326abcb9e7ba)).
-- devvm now reads every host as the proxy does, so `devvm secret set`, `NO_PROXY`, MCP servers' URLs and `--from` no longer take a host with a letter such as the Kelvin sign as plain ASCII ([details](https://next.devvm.dev/docs/releases/0.2.1/#every-host-in-one-form), [4e92549](https://github.com/devvmhq/devvm/commit/4e925492ca22a58aab631675de76d3ca497251d6)).
-- `devvm history export` and `devvm history import` leave out opencode's automations, approvals, allow rules, resumable turns, project commands, git repositories and approved plugins, so make again any automation you want in the new VM ([details](https://next.devvm.dev/docs/releases/0.2.1/#opencodes-automations-and-permissions-in-history)).
-- devvm's shell or command in a VM that just shut itself down now fails, where Lima asked whether to start the VM, yes by default, and started it unconfined and past devvm's checks ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-stopped-vms-shell)).
-
-</details>
-<details><summary>Internal changes</summary>
-
-- devvm keeps Ubuntu's cloud image in its own folder, so Lima's cache no longer grows with each release, and `devvm space` and `devvm gc --caches` show and free devvm's copies ([details](https://next.devvm.dev/docs/releases/0.2.1/#ubuntus-cloud-image-in-devvms-folder)).
-- `devvm doctor` now warns once of each VM whose state devvm can't read, naming the VM, the file and why, and it changes nothing ([details](https://next.devvm.dev/docs/releases/0.2.1/#devvm-doctor-checks-every-vms-state), [5924a37](https://github.com/devvmhq/devvm/commit/5924a373f07a6c550d9696d6332e546559d9650f)).
-- In a terminal, a status line now says what devvm waits for during its slow steps and while another devvm changes the same thing ([details](https://next.devvm.dev/docs/releases/0.2.1/#status-lines-for-slow-steps), [details](https://next.devvm.dev/docs/releases/0.2.1/#status-lines-while-devvm-waits), [2b176c9](https://github.com/devvmhq/devvm/commit/2b176c92b3a4e44f83df5a94d8abc710ff5e8097), [cb7177b](https://github.com/devvmhq/devvm/commit/cb7177b32c3f40c38848c8c5740073e245f79eca)).
-- When devvm can't read a project folder, it names the folder and why, where it used to say the VM was made for an earlier folder ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-project-folder-devvm-cant-read), [cb7177b](https://github.com/devvmhq/devvm/commit/cb7177b32c3f40c38848c8c5740073e245f79eca)).
-- A folder that moved while a restart renumbered its disk keeps its VM, once the VM has recorded its folder's volume at a launch ([a moved or renamed folder](https://next.devvm.dev/docs/using/vms/#a-moved-or-renamed-folder), [details](https://next.devvm.dev/docs/releases/0.2.1/#a-folder-moved-across-a-restart), [ba510ee](https://github.com/devvmhq/devvm/commit/ba510eec1f55a7cd656050eabe14c5b52ba5ed38)).
-- The shared Nix cache downloads each package once, even when two requests for it come close together ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-nix-package-downloaded-twice), [90a64a4](https://github.com/devvmhq/devvm/commit/90a64a44d192dde1b413992925abba61bc41a6e5)).
-- devvm now refuses a VM's size that isn't a number, naming it, where the VM used to start with the image's size, so set it again with `devvm size` ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-size-that-isnt-a-number), [0b85f5f](https://github.com/devvmhq/devvm/commit/0b85f5f557a8b7a6b83f89533746c7bac3ecb7b2)).
-- When devvm can't take base's packages out of its build VM, the run log now says why ([details](https://next.devvm.dev/docs/releases/0.2.1/#bases-packages-that-dont-come-out)).
-- devvm's Go is 1.27.5, mise is 2026.12.7, Cursor's CLI 2026.11.17-f532c45, the docker layer's Docker 29.10.2, containerd 2.4.3, compose 5.8.1, buildx 0.39.1 and model plugin 1.2.10, and the nix layer's Nix 2.36.0 ([details](https://next.devvm.dev/docs/releases/0.2.1/#pins), [details](https://next.devvm.dev/docs/releases/0.2.1/#pins-since-020-rc1), [c9005ae](https://github.com/devvmhq/devvm/commit/c9005ae4be13f6ebe337111bdba980c3f595c7fe), [01e837a](https://github.com/devvmhq/devvm/commit/01e837a164a2d751339e07197fe264b3e3804959)).
-- A release now builds to the same bytes on any machine, in one pinned container, so two builders can check each other's archives ([details](https://next.devvm.dev/docs/releases/0.2.1/#reproducible-release-builds)).
-- devvm upgrade and the install script can check a release against two of three new release keys once those keys are made, and the install script refuses a release's files signed for another version ([details](https://next.devvm.dev/docs/releases/0.2.1/#releases-signed-by-two-of-three-keys)).
-- A co-signer, a machine of the maintainer's, can now rebuild each release CI hands over and sign and publish it only when both builds match ([details](https://next.devvm.dev/docs/releases/0.2.1/#a-co-signer-for-releases)).
-- Releases can now be built and signed by GitHub's CI and published by the co-signer, each with both signatures, a GitHub attestation and the old key's signature, which devvm 0.1 and 0.2 check ([details](https://next.devvm.dev/docs/releases/0.2.1/#releases-through-ci-and-the-co-signer)).
-
-</details>
+These changes are on `main` and go out in the next release.
