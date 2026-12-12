@@ -365,10 +365,13 @@ func (t Versions) Resolve(ctx context.Context, out string) (Lock, error) {
 	if lock, err = t.stepBack(ctx, mise, lock, names, specs); err != nil {
 		return Lock{}, err
 	}
-	if err := state.WriteFile(out+".toml", LockSource(config)); err != nil {
+	// The lock first, its record last: a run killed between them leaves
+	// the new lock under the old record, which is resolved again, never
+	// the old lock under a record that says it's today's.
+	if err := state.WriteFile(out, lock.Bytes()); err != nil {
 		return Lock{}, err
 	}
-	return lock, state.WriteFile(out, lock.Bytes())
+	return lock, state.WriteFile(out+".toml", LockSource(config))
 }
 
 // LockSource is what a tools lock records it was resolved from, in the

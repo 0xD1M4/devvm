@@ -281,10 +281,11 @@ func (t Versions) Refresh(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	if err := os.Rename(next+".toml", t.Dirs.ToolLockConfig()); err != nil {
+	// The lock first, its record last, as Resolve writes them.
+	if err := os.Rename(next, t.Dirs.ToolLock()); err != nil {
 		return err
 	}
-	if err := os.Rename(next, t.Dirs.ToolLock()); err != nil {
+	if err := os.Rename(next+".toml", t.Dirs.ToolLockConfig()); err != nil {
 		return err
 	}
 	return t.touchChecked()

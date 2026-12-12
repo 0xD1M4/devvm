@@ -285,6 +285,36 @@ func TestLockResolvesAgainForAnotherMise(t *testing.T) {
 	}
 }
 
+// A resolve whose lock can't be written leaves the old lock's record as
+// it was, so the next Lock resolves again: a record that said today's
+// mise resolved the old lock would keep that lock.
+func TestLockRecordAfterLock(t *testing.T) {
+	e := newEnv(t)
+	e.locked(t, fixture(t))
+	config := read(t, e.configFile())
+	write(t, e.Dirs.ToolLockConfig(), config)
+	// The lock's place is a folder, which no lock can be written over.
+	if err := os.Remove(e.Dirs.ToolLock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(e.Dirs.ToolLock(), "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Lock(t.Context()); err == nil {
+		t.Fatal("a lock written over a folder")
+	}
+	if !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), config) {
+		t.Error("the record names today's mise, for a lock it didn't write")
+	}
+	// Refresh, which swaps both in, the same.
+	if err := e.Refresh(t.Context()); err == nil {
+		t.Fatal("a lock swapped in over a folder")
+	}
+	if !bytes.Equal(read(t, e.Dirs.ToolLockConfig()), config) {
+		t.Error("Refresh: the record names today's mise, for a lock it didn't swap in")
+	}
+}
+
 // Offline with no lock yet, it says what's needed, with the details in
 // the run log (tools.txtar shows them).
 func TestLockOffline(t *testing.T) {
