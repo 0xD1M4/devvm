@@ -142,6 +142,15 @@ stderr '^bump: devvm''s host mise 2099\.1\.1 doesn''t match its pinned SHA-256$'
 ! exists host-mise.calls
 cmp repo/tests/e2e-mise.lock e2e-lock.want
 cp mise.tar.gz.good up/mise.tar.gz
+# One run that moves mise resolves the e2e lock with the new mise, staged
+# but not yet written, as a newer mise can refuse an older one's lock.
+exec bash repo.sh
+exec bash host-mise.sh
+rm host-mise.calls curl.calls
+exec repo/scripts/bump.sh mise e2e-tools
+grep 'releases/download/v2099\.1\.1/mise-v2099\.1\.1-[a-z]*-[a-z0-9]*\.tar\.gz' curl.calls
+grep '^host mise lock --platform linux-arm64,linux-arm64-musl,linux-x64,linux-x64-musl$' host-mise.calls
+cmp repo/tests/e2e-mise.lock e2e-lock.want
 
 # A newest version that mise lock stops on with a 404, as Node's musl
 # builds are for days after a release: --check says e2e-tools waits for

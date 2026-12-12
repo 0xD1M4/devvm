@@ -598,19 +598,25 @@ dotnet_downloads() {
 # stops. Its first line is the SHA-256 of the mise.toml it was resolved from, which e2e checks
 # before it runs.
 e2e_lock=""
-# host_mise: devvm's host mise as internal/tools/mise.go pins it now, its path in host_mise_bin,
-# downloaded once for each version a run meets. The pin is the SHA-256 of mise's .tar.gz, as devvm
-# downloads it (miseURL): checked before its mise/bin/mise is taken out and run.
+# host_mise: devvm's host mise as internal/tools/mise.go pins it, as this run leaves it (a mise this
+# run moved, staged but not yet written, included: a lock is read by the mise that wrote it, and a
+# newer mise can refuse an older one's entries), its path in host_mise_bin, downloaded once for each
+# version a run meets. The pin is the SHA-256 of mise's .tar.gz, as devvm downloads it (miseURL):
+# checked before its mise/bin/mise is taken out and run.
 host_mise_bin=""
 host_mise() {
-  local g=internal/tools/mise.go os a v sum
+  local g=internal/tools/mise.go os a v sum i
+  case $(uname -s) in Darwin) os=macos ;; Linux) os=linux ;; *) echo "bump: devvm has no host mise for $(uname -s)" >&2; exit 1 ;; esac
+  case $(uname -m) in arm64|aarch64) a=arm64 ;; *) a=x64 ;; esac
   v=$(get_const $g miseVersion)
+  sum=$(sed -n "s/^[[:space:]]*\"$os-$a\": *\"\([0-9a-f]\{64\}\)\",\$/\1/p" "$root/$g")
+  for (( i = 0; i < ${#staged[@]}; i += 3 )); do
+    [[ ${staged[i]} == "$g" ]] || continue
+    case ${staged[i + 1]} in miseVersion) v=${staged[i + 2]} ;; "$os-$a") sum=${staged[i + 2]} ;; esac
+  done
   valid mise_version "$v"
   host_mise_bin=$tmp/host-mise-$v/mise/bin/mise
   [[ ! -x $host_mise_bin ]] || return 0
-  case $(uname -s) in Darwin) os=macos ;; Linux) os=linux ;; *) echo "bump: devvm has no host mise for $(uname -s)" >&2; exit 1 ;; esac
-  case $(uname -m) in arm64|aarch64) a=arm64 ;; *) a=x64 ;; esac
-  sum=$(sed -n "s/^[[:space:]]*\"$os-$a\": *\"\([0-9a-f]\{64\}\)\",\$/\1/p" "$root/$g")
   valid mise_sha256 "$sum"
   fetch -o "$tmp/mise.tar.gz" "https://github.com/jdx/mise/releases/download/v$v/mise-v$v-$os-$a.tar.gz"
   [[ $(sha256 "$tmp/mise.tar.gz") == "$sum" ]] ||
