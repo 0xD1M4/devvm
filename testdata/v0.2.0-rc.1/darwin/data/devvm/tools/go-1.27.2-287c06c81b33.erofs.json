@@ -1,0 +1,8 @@
+{
+  "sha256": "73a9e9daadb98336f939bcc9c24000a20755810061341324d8bbe51172411063",
+  "libc": "gnu",
+  "format": "",
+  "backend": "lima",
+  "built": "2026-12-12T23:03:45Z",
+  "made_by": "0.2.0-rc.1"
+}

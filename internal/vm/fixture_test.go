@@ -46,7 +46,7 @@ type stateFixture struct {
 
 // stateFixtures are the releases with a frozen state, oldest first: one
 // for each release that changed what devvm leaves on disk.
-func stateFixtures() []stateFixture { return []stateFixture{v010Fixture()} }
+func stateFixtures() []stateFixture { return []stateFixture{v010Fixture(), v020rc1Fixture()} }
 
 // fixtureCopy is one system's copy of a release's state, in a folder of
 // the test's own, so nothing a reader writes (the layout's lock) lands in
@@ -140,6 +140,7 @@ func fixtureSections() map[string]func(*state.VM) (any, error) {
 		secrets.Section:    read(secrets.Of),
 		tools.Section:      read(tools.Of),
 		sizeSection:        read(func(st *state.VM) (Size, error) { return state.Section[Size](st, sizeSection) }),
+		mountSection:       read(readMount),
 		cloneSection:       read(func(st *state.VM) (cloneInVM, error) { return state.Section[cloneInVM](st, cloneSection) }),
 		linksSection:       read(func(st *state.VM) (linksInVM, error) { return state.Section[linksInVM](st, linksSection) }),
 	}
@@ -212,6 +213,10 @@ func checkFixtureCore(t *testing.T, f stateFixture, st *state.VM, raw map[string
 		"version": float64(f.stateVersion), "id": st.ID, "name": st.Name().String(), "alias": st.Alias, "image": st.Image,
 		"chain": st.Chain, "dir": st.Dir, "folder": st.Folder(), "backend": st.Backend,
 		"backend_at": st.BackendAt, "made_by": st.MadeBy,
+	}
+	// A folder's volume, which 0.2.0-rc.1 records where it can tell it.
+	if _, ok := raw["folder_volume"]; ok {
+		core["folder_volume"] = st.FolderVolume()
 	}
 	for k, want := range core {
 		var got any
@@ -292,7 +297,7 @@ func checkFixtureSections(t *testing.T, st *state.VM, raw map[string]json.RawMes
 	t.Helper()
 	readers := fixtureSections()
 	for k, b := range raw {
-		if slices.Contains([]string{"version", "id", "name", "alias", "image", "chain", "from", "dir", "folder", "backend", "backend_at", "created", "made_by"}, k) {
+		if slices.Contains([]string{"version", "id", "name", "alias", "image", "chain", "from", "dir", "folder", "folder_volume", "backend", "backend_at", "created", "made_by"}, k) {
 			continue
 		}
 		of, ok := readers[k]

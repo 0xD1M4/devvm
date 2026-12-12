@@ -1,0 +1,9 @@
+{
+  "name": "base",
+  "chain": "base=38d091938119",
+  "from": "",
+  "digest": "file:///tmp/dvt.3043462984/ubuntu/release-20261016/ubuntu-26.04-server-cloudimg-amd64.img sha256:5645d0318ad21f643ebb1ac4567514620e9893380b07b0201fda163baa5b7eb5",
+  "libc": "gnu",
+  "built": "2026-12-12T23:04:16Z",
+  "made_by": "0.2.0-rc.1"
+}

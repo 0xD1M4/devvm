@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -36,7 +37,9 @@ type fixtureVM struct {
 	Name      vmname.VM `json:"name"`
 	Dir       string    `json:"dir"`
 	Folder    string    `json:"folder"`
+	Volume    string    `json:"folder_volume"`
 	BackendAt string    `json:"backend_at"`
+	MadeBy    string    `json:"made_by"`
 	Git       struct {
 		Made struct {
 			GitID string `json:"git_id"`
@@ -113,7 +116,7 @@ func fixtureReplacer(ts *testscript.TestScript, src, root string) fixtureRewrite
 	pairs := []string{lines[1], physical, lines[0], root}
 	where := func(dir string) string { return strings.NewReplacer(pairs...).Replace(dir) }
 	lima := ts.Getenv("DEVVM_LIMA_HOME")
-	var ports []string
+	var ports, ssh []string
 	states, err := filepath.Glob(filepath.Join(src, "data", "devvm", "vms", "*", "vm.json"))
 	ts.Check(err)
 	for _, s := range states {
@@ -128,6 +131,9 @@ func fixtureReplacer(ts *testscript.TestScript, src, root string) fixtureRewrite
 		if vm.Folder != "" {
 			pairs = append(pairs, vm.Folder, folderID(ts, dir))
 		}
+		if vm.Volume != "" {
+			pairs = append(pairs, vm.Volume, folderVolume(ts, dir))
+		}
 		if id := vm.Git.Made.GitID; id != "" {
 			pairs = append(pairs, id, folderID(ts, filepath.Join(dir, ".git")))
 		}
@@ -137,7 +143,11 @@ func fixtureReplacer(ts *testscript.TestScript, src, root string) fixtureRewrite
 			}
 			pairs = append(pairs, vm.BackendAt, locationHash(lima))
 		}
-		for _, p := range vm.Ports.Host {
+		for k, p := range vm.Ports.Host {
+			if k == "ssh" && vm.MadeBy != "0.1.0" {
+				ssh = append(ssh, strconv.Itoa(p))
+				continue
+			}
 			ports = append(ports, strconv.Itoa(p))
 		}
 		ports = append(ports, forwarded(ts, s, vm.Ports.Forward)...)
@@ -149,6 +159,7 @@ func fixtureReplacer(ts *testscript.TestScript, src, root string) fixtureRewrite
 	ts.Check(json.Unmarshal([]byte(ts.ReadFile(settings)), &set))
 	ports = append(ports, forwarded(ts, settings, set.Ports)...)
 	m := portsFreeHere(ts, ports)
+	sshPortsHere(ts, ssh, m)
 	for _, p := range ports {
 		// A script names a forwarded port by what it is here.
 		ts.Setenv("FIXTURE_PORT_"+p, m[p])
@@ -195,6 +206,26 @@ func portsFreeHere(ts *testscript.TestScript, had []string) map[string]string {
 	return m
 }
 
+// sshPortsHere maps each of the VMs' ssh ports a fixture had, which a
+// release since 0.2.0-rc.1 chose from the ports browsers refuse (its
+// sandbox's DEVVM_SSH_PORTS), to one of this sandbox's list, in m, as a
+// user's VM keeps one of the same 17 ports after an upgrade. 0.1.0 chose
+// them from the whole range, so its stay with the other host ports.
+func sshPortsHere(ts *testscript.TestScript, had []string, m map[string]string) {
+	list := strings.Split(ts.Getenv("DEVVM_SSH_PORTS"), ",")
+	i := 0
+	for _, p := range had {
+		if _, ok := m[p]; ok {
+			continue
+		}
+		if i == len(list) {
+			ts.Fatalf("the fixture's ssh ports %q outnumber DEVVM_SSH_PORTS %q", had, list)
+		}
+		m[p] = list[i]
+		i++
+	}
+}
+
 // A fixtureRewrite changes a fixture's file, or a path in it, from where
 // it was made to the sandbox: the paths, identities and hashes (where),
 // then each host port, a number on its own (ports), not a part of a hash.
@@ -228,6 +259,22 @@ func folderID(ts *testscript.TestScript, dir string) string {
 		ts.Fatalf("the fixture's folder %s: %v (make it first)", dir, err)
 	}
 	return id
+}
+
+// folderVolume is a folder's volume here, bound to it as a state records
+// it (platform.VolumeOf), or "" where this machine can't tell its volume,
+// as on Linux's tmpfs: the folder must exist.
+func folderVolume(ts *testscript.TestScript, dir string) string {
+	fs, err := platform.StatFolder(dir)
+	if err != nil {
+		ts.Fatalf("the fixture's folder %s: %v (make it first)", dir, err)
+	}
+	vol := fs.Volume
+	if vol == "" {
+		// None on Linux, where StatFolder gave it.
+		vol, _ = platform.VolumeUUID(context.Background(), fs) //nolint:forbidigo // a script's command, which testscript gives no context
+	}
+	return platform.VolumeOf(vol, fs.ID)
 }
 
 // jsonSuperset [-shape] WANT GOT checks that the JSON file GOT has all

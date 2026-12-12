@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "name": "base",
+      "from": "ubuntu 26.04 (20261016)",
+      "digest": "sha256:8eb876c2ccc4b6ff89e4a65d511815923b285e04503ba465809bf587f763da24",
+      "key": "a5f504c27e40",
+      "state": "current",
+      "size": 4096,
+      "sized": true,
+      "backend": "lima"
+    }
+  ],
+  "tools": [
+    {
+      "name": "node",
+      "tool": "node",
+      "version": "24.21.0",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    },
+    {
+      "name": "node",
+      "tool": "pnpm",
+      "version": "12.10.1",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    },
+    {
+      "name": "node",
+      "tool": "bun",
+      "version": "1.4.2",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    },
+    {
+      "name": "python",
+      "tool": "",
+      "version": "",
+      "built": false,
+      "size": 0,
+      "vms": 0,
+      "state": "not installed"
+    },
+    {
+      "name": "rust",
+      "tool": "",
+      "version": "",
+      "built": false,
+      "size": 0,
+      "vms": 0,
+      "state": "not installed"
+    },
+    {
+      "name": "go",
+      "tool": "go",
+      "version": "1.27.2",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    },
+    {
+      "name": "dotnet",
+      "tool": "",
+      "version": "",
+      "built": false,
+      "size": 0,
+      "vms": 0,
+      "state": "not installed"
+    },
+    {
+      "name": "claude",
+      "tool": "claude",
+      "version": "2.1.295",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 3,
+      "state": "current"
+    },
+    {
+      "name": "codex",
+      "tool": "codex",
+      "version": "0.162.0",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    },
+    {
+      "name": "opencode",
+      "tool": "opencode",
+      "version": "1.18.35",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    },
+    {
+      "name": "pi",
+      "tool": "pi",
+      "version": "1.5.0",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    },
+    {
+      "name": "cursor",
+      "tool": "cursor",
+      "version": "2026.11.11-b912975",
+      "built": true,
+      "backend": "lima",
+      "libc": "gnu",
+      "size": 4096,
+      "vms": 1,
+      "state": "current"
+    }
+  ],
+  "total": 40960,
+  "unused_tools": 0,
+  "nix_cache": {
+    "files": 0,
+    "size": 0,
+    "cap": 10737418240
+  }
+}

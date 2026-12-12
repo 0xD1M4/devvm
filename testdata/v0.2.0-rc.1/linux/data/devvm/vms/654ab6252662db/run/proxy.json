@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "listen": "127.0.0.1:17830",
+  "vm": "devvm-web-654ab6252662db",
+  "password": "34451dba463c9de2d49784669b132929ffc96f7d546924d91af8271fc282d547",
+  "open": true,
+  "log": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/logs/network.jsonl",
+  "proxy_log": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/logs/proxy.log",
+  "vm_logs": [
+    "/tmp/dvt.3043462984/lima/devvm-web-654ab6252662db/serial.log",
+    "/tmp/dvt.3043462984/lima/devvm-web-654ab6252662db/serialv.log",
+    "/tmp/dvt.3043462984/lima/devvm-web-654ab6252662db/serialp.log",
+    "/tmp/dvt.3043462984/lima/devvm-web-654ab6252662db/ha.stdout.log",
+    "/tmp/dvt.3043462984/lima/devvm-web-654ab6252662db/ha.stderr.log"
+  ],
+  "lifeline": "/tmp/dvt.3043462984/lima/devvm-web-654ab6252662db/ha.pid",
+  "ca": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/run/ca/ca.pem",
+  "ca_key": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/run/ca/ca.key",
+  "ca_next": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/run/ca/next.pem",
+  "ca_next_key": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/run/ca/next.key",
+  "secrets": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/run/secrets.json",
+  "captures": [
+    {
+      "agent": "claude",
+      "host": "platform.claude.com",
+      "path": "/v1/oauth/token"
+    },
+    {
+      "agent": "claude",
+      "host": "console.anthropic.com",
+      "path": "/v1/oauth/token"
+    },
+    {
+      "agent": "codex",
+      "host": "auth.openai.com",
+      "path": "/oauth/token"
+    },
+    {
+      "agent": "opencode",
+      "host": "auth.openai.com",
+      "path": "/oauth/token"
+    },
+    {
+      "agent": "cursor",
+      "host": "api2.cursor.sh",
+      "path": "/auth/poll",
+      "method": "GET",
+      "guard": "/auth/",
+      "token_keys": [
+        "accessToken",
+        "refreshToken",
+        "xaiAccessToken",
+        "xaiRefreshToken",
+        "sessionToken",
+        "authToken",
+        "apiKey",
+        "jwt",
+        "token"
+      ]
+    }
+  ],
+  "links": "/tmp/dvt.3043462984/data/devvm/vms/654ab6252662db/run/links.json",
+  "link_sockets": "/tmp/dvt.3043462984/data/devvm/run",
+  "devvm_sha256": "81fc8944325de33d1c76d9535b1104b6edcbae285740c888329ef0577a061b79",
+  "ca_sha256": "8c60486867d93d8b3510e367f6d05daf925c38a75d43dec8d15cb4daea076c62",
+  "ca_next_sha256": "d487c038826d298bcd60bb8884c1d1520d2fad2351c1fe68f2772e127ffed6bf"
+}

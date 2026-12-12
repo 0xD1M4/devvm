@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "id": "a020bb16932a910da43e11ffc4707581",
+  "name": "devvm-db-27c84c6c235e1d",
+  "alias": "devvm-db",
+  "image": "base",
+  "chain": "base=38d091938119",
+  "dir": "/tmp/dvt.3043462984/home/src/db",
+  "folder": "44:96705724:1797116656.337897095",
+  "backend": "lima",
+  "backend_at": "3e62951c2951778e",
+  "created": "2026-12-12T23:04:16.367374575Z",
+  "made_by": "0.2.0-rc.1",
+  "agent": {
+    "mode": "off",
+    "made": {
+      "started": "off_63e264a35bd9f0384689625572a9ef73"
+    }
+  },
+  "clone": {
+    "on": false
+  },
+  "git": {
+    "mode": "off",
+    "chosen": true,
+    "made": {
+      "protected": true,
+      "nested": true
+    },
+    "watched": {
+      "scanned": true
+    }
+  },
+  "links": {
+    "publish": "5432",
+    "group": "backend"
+  },
+  "mount": {
+    "cache": "none"
+  },
+  "net": {
+    "tier": "allowlist",
+    "made": {
+      "check": "ok",
+      "proxy_key": "007e82c2f5d343edda581976eb9f7eab30e639d6ee5200d8252c5882f1d65564",
+      "proxy_salt": "b8be1aeeda493b4b5cad90ce3112cba3"
+    }
+  },
+  "ports": {
+    "forward": "3000,5173",
+    "host": {
+      "ssh": 17680,
+      "proxy": 17784
+    }
+  },
+  "size": {
+    "cpus": "4",
+    "memory": "8"
+  },
+  "tools": {
+    "made": {
+      "libc": "gnu"
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "id": "617f5dd71291510a5d5734f081d65bfd",
+  "name": "devvm-scratch-7a82f7581ac8d9",
+  "alias": "devvm-scratch",
+  "image": "base",
+  "chain": "base=38d091938119",
+  "dir": "/tmp/dvt.3043462984/home/src/scratch",
+  "folder": "44:96705727:1797116656.338061908",
+  "backend": "lima",
+  "backend_at": "3e62951c2951778e",
+  "created": "2026-12-12T23:04:20.078299136Z",
+  "made_by": "0.2.0-rc.1",
+  "agent": {
+    "mode": "devvm",
+    "made": {
+      "started": "off_aa0be3a1ecf935340773fea7c5397ef5"
+    }
+  },
+  "clone": {
+    "on": false
+  },
+  "git": {
+    "mode": "off",
+    "chosen": true,
+    "made": {
+      "protected": true,
+      "git_id": "44:96706339:1797116660.058737819",
+      "delegations": "e3b0c44298fc1c14",
+      "nested": true
+    },
+    "watched": {
+      "scanned": true,
+      "sums": {
+        ".git/config": "sha256 cfe7ba1238c9a78be7535d7c63bcaf5a4d5011d46b07c9b45d3bbf7d6c312dfe"
+      }
+    }
+  },
+  "mount": {
+    "cache": "none"
+  },
+  "net": {
+    "tier": "none",
+    "made": {
+      "check": "ok",
+      "proxy_key": "14ea7227a13f3543c91c55641edeee5a928e4db773e47d690db49416dcb38b7d",
+      "proxy_salt": "7e6aca5cd8043e3b56f228d0d4b72a99"
+    }
+  },
+  "ports": {
+    "forward": "3000,5173",
+    "host": {
+      "ssh": 17683,
+      "proxy": 17758
+    }
+  },
+  "size": {
+    "cpus": "4",
+    "memory": "8"
+  },
+  "tools": {
+    "names": [
+      "claude"
+    ],
+    "made": {
+      "files": [
+        "claude-2.1.295-95bcb25a3f0d.erofs"
+      ],
+      "libc": "gnu"
+    }
+  }
+}

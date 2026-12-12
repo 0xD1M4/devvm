@@ -19,12 +19,16 @@ type storeFixture struct {
 	release, vmHash, secret, value string
 }
 
-// storeFixtures are every release's: one for each release with a frozen
-// state.
+// storeFixtures are every release's: at least one for each release with a
+// frozen state.
 func storeFixtures() []storeFixture {
 	return []storeFixture{
 		// 0.1.0's app VM and its github secret.
 		{release: "0.1.0", vmHash: "6a14d8553d070e", secret: "github", value: "ghp_testfakev010"},
+		// 0.2.0-rc.1's app VM, its github secret and stripe, a secret of
+		// the user's own.
+		{release: "0.2.0-rc.1", vmHash: "888e4a66d84e06", secret: "github", value: "ghp_testfakev020rc1"},
+		{release: "0.2.0-rc.1", vmHash: "888e4a66d84e06", secret: "stripe", value: "sk_test_fakev020rc1"},
 	}
 }
 
@@ -49,7 +53,7 @@ func TestStoreFixturesListed(t *testing.T) {
 // release left them (the fixture's modes, which git doesn't keep).
 func TestFixtureStoreGet(t *testing.T) {
 	for _, f := range storeFixtures() {
-		t.Run("v"+f.release, func(t *testing.T) { checkStoreFixture(t, f) })
+		t.Run("v"+f.release+"/"+f.secret, func(t *testing.T) { checkStoreFixture(t, f) })
 	}
 }
 
@@ -65,8 +69,15 @@ func checkStoreFixture(t *testing.T, f storeFixture) {
 		Home: filepath.Join(dst, "home"), Data: filepath.Join(dst, "data", "devvm"),
 		Config: filepath.Join(dst, "config", "devvm"),
 	}
+	s := NewStore(d, &msg.Fake{OnWarn: func(m msg.M) { t.Log(m.Names()) }})
+	s.Keychain = false
+	s.Getenv = func(string) string { return "" }
 	bindings := filepath.Join(d.Data, "vms", f.vmHash, "run", "secrets.json")
-	for _, file := range []string{filepath.Join(d.Secrets(), f.secret), bindings} {
+	files := []string{s.File(f.secret), bindings}
+	if _, err := os.Stat(d.CustomSecrets()); err == nil {
+		files = append(files, d.CustomSecrets())
+	}
+	for _, file := range files {
 		if err := os.Chmod(file, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -75,9 +86,6 @@ func checkStoreFixture(t *testing.T, f storeFixture) {
 	if err != nil {
 		t.Fatalf("ReadBindings(%s) = %v", f.vmHash, err)
 	}
-	s := NewStore(d, &msg.Fake{OnWarn: func(m msg.M) { t.Log(m.Names()) }})
-	s.Keychain = false
-	s.Getenv = func(string) string { return "" }
 	var found bool
 	for _, b := range list.Bindings {
 		if b.Name != f.secret {
@@ -91,21 +99,41 @@ func checkStoreFixture(t *testing.T, f storeFixture) {
 	if !found {
 		t.Fatalf("%s's bindings have no %s: %+v", f.vmHash, f.secret, list.Bindings)
 	}
-	// The secret's file, read and saved again, has the release's bytes.
-	file := filepath.Join(d.Secrets(), f.secret)
-	before, err := os.ReadFile(file) //nolint:gosec // the test's own copy of the fixture
+	checkStoreSavedAgain(t, s, f.secret, files)
+}
+
+// checkStoreSavedAgain checks that name's value, read and saved again, a
+// known secret as Save saves one and one of yours as Yours.Save does,
+// leaves files, its value's and its definitions', with the release's bytes.
+func checkStoreSavedAgain(t *testing.T, s *Store, name string, files []string) {
+	t.Helper()
+	before := map[string]string{}
+	for _, file := range files {
+		b, err := os.ReadFile(file) //nolint:gosec // the test's own copy of the fixture
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[file] = string(b)
+	}
+	v, err := s.Value(t.Context(), name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := s.Value(t.Context(), f.secret)
+	if _, known := Lookup(name); known {
+		err = s.Save(t.Context(), name, v)
+	} else {
+		sec, ok, lerr := YoursOf(s).Lookup(name)
+		if !ok || lerr != nil {
+			t.Fatalf("Lookup(%s) = %v, %v", name, ok, lerr)
+		}
+		err = YoursOf(s).Save(t.Context(), sec, v)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Save(t.Context(), f.secret, v); err != nil {
-		t.Fatal(err)
-	}
-	after, _ := os.ReadFile(file) //nolint:gosec // the test's own copy of the fixture
-	if string(after) != string(before) {
-		t.Errorf("%s saved again as %q, the release wrote %q", f.secret, after, before)
+	for _, file := range files {
+		if after, _ := os.ReadFile(file); string(after) != before[file] { //nolint:gosec // the test's own copy of the fixture
+			t.Errorf("%s: %s saved again as %q, the release wrote %q", name, file, after, before[file])
+		}
 	}
 }

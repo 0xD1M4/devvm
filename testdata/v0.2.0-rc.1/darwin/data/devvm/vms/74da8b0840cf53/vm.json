@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "id": "fc4b99d5e343a4fe05aa6058f261475d",
+  "name": "devvm-web-74da8b0840cf53",
+  "alias": "devvm-web",
+  "image": "base",
+  "chain": "base=a5f504c27e40",
+  "dir": "/private/tmp/dvt.1150339954/home/src/web",
+  "folder": "16777233:225150135:1797116621.105375023",
+  "folder_volume": "uuid:E3B22E8A-49CD-46EF-AB5B-4F661E8F35E5:225150135:1797116621.105375023",
+  "backend": "lima",
+  "backend_at": "2ce146a6329f9fab",
+  "created": "2026-12-12T23:03:45.264302Z",
+  "made_by": "0.2.0-rc.1",
+  "agent": {
+    "mode": "off",
+    "made": {
+      "started": "off_a826799b86346eda5c515d50ea893505"
+    }
+  },
+  "clone": {
+    "on": true,
+    "made": {
+      "remote": "devvm",
+      "seeded": true
+    }
+  },
+  "git": {
+    "mode": "clone"
+  },
+  "net": {
+    "tier": "open",
+    "made": {
+      "proxy_key": "c5cdad212c16f9cf43920ef65311a8b0d9c23a8a27d5f1216805e752888d8945",
+      "proxy_salt": "4849b801f96f01905ff5ca9cbcab1336"
+    }
+  },
+  "ports": {
+    "forward": "3000,5173",
+    "host": {
+      "ssh": 13522,
+      "proxy": 13593
+    }
+  },
+  "size": {
+    "cpus": "4",
+    "memory": "8"
+  },
+  "tools": {
+    "names": [
+      "go",
+      "claude",
+      "opencode",
+      "pi"
+    ],
+    "made": {
+      "files": [
+        "go-1.27.2-287c06c81b33.erofs",
+        "claude-2.1.295-95bcb25a3f0d.erofs",
+        "opencode-1.18.35-67396b4385db.erofs",
+        "pi-1.5.0-d419d626b4a9.erofs"
+      ],
+      "libc": "gnu"
+    }
+  }
+}

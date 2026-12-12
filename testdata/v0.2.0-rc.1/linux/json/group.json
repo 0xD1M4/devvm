@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "group": "backend",
+  "members": [
+    {
+      "name": "app",
+      "vm": "devvm-app-888e4a66d84e06",
+      "folder": "/tmp/dvt.3043462984/home/src/app",
+      "published": "none"
+    },
+    {
+      "name": "db",
+      "vm": "devvm-db-27c84c6c235e1d",
+      "folder": "/tmp/dvt.3043462984/home/src/db",
+      "published": "5432"
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "policy": "allowlist",
+  "allowlist": [
+    {
+      "builtin": "layers/base.policy",
+      "rules": [
+        "ports.ubuntu.com",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "esm.ubuntu.com",
+        "deb.debian.org",
+        "security.debian.org",
+        "dl-cdn.alpinelinux.org",
+        "mise-versions.jdx.dev",
+        "tuf-repo-cdn.sigstore.dev",
+        "tuf-repo.github.com",
+        "nodejs.org",
+        "unofficial-builds.nodejs.org",
+        "github.com",
+        "github.com:22",
+        "api.github.com",
+        "codeload.github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "lfs.github.com"
+      ],
+      "not_rules": []
+    },
+    {
+      "builtin": "shared-tools/node.policy",
+      "rules": [
+        "registry.npmjs.org",
+        "registry.yarnpkg.com",
+        "repo.yarnpkg.com",
+        "nodejs.org",
+        "bun.sh"
+      ],
+      "not_rules": []
+    },
+    {
+      "builtin": "shared-tools/claude.policy",
+      "rules": [
+        "api.anthropic.com",
+        "claude.ai",
+        "downloads.claude.ai",
+        "platform.claude.com",
+        "mcp-proxy.anthropic.com"
+      ],
+      "not_rules": []
+    },
+    {
+      "builtin": "shared-tools/codex.policy",
+      "rules": [
+        "api.openai.com",
+        "chatgpt.com",
+        "auth.openai.com"
+      ],
+      "not_rules": []
+    },
+    {
+      "builtin": "shared-tools/cursor.policy",
+      "rules": [
+        "api2.cursor.sh",
+        "api5.cursor.sh",
+        "*.api5.cursor.sh",
+        "repo42.cursor.sh"
+      ],
+      "not_rules": [],
+      "quiet": [
+        "api3.cursor.sh"
+      ]
+    },
+    {
+      "file": "/tmp/dvt.1150339954/data/devvm/vms/63eb5a7222737d/policy",
+      "rules": [
+        "example.com GET,HEAD"
+      ],
+      "not_rules": []
+    },
+    {
+      "file": "/tmp/dvt.1150339954/data/devvm/vms/63eb5a7222737d/run/secrets.policy",
+      "rules": [
+        "api.github.com:443",
+        "github.com:443",
+        "codeload.github.com:443",
+        "raw.githubusercontent.com:443",
+        "api.stripe.com:443",
+        "api.anthropic.com:443",
+        "api.openai.com:443",
+        "api2.cursor.sh:443",
+        "api5.cursor.sh:443",
+        "*.api5.cursor.sh:443",
+        "repo42.cursor.sh:443",
+        "platform.claude.com:443",
+        "console.anthropic.com:443",
+        "auth.openai.com:443"
+      ],
+      "not_rules": []
+    }
+  ],
+  "transparent": {
+    "on": false,
+    "from": "vm"
+  }
+}

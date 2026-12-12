@@ -1,0 +1,140 @@
+# devvm update on devvm 0.2.0-rc.1's state (testdata/v0.2.0-rc.1/GOOS,
+# which 0.2.0-rc.1 itself made: see fixture_v020rc1.txtar). 0.2.0-rc.1's
+# base isn't today's, so devvm update makes app again from today's base,
+# after asking, through the remake: the history exported, the home folder
+# saved and put back, the old machine set aside, then deleted. app keeps
+# its ID, folder, tier, transparent mode, ports, shared tools, both
+# secrets, links, .git protection and, on Linux, the cache mode
+# 0.2.0-rc.1 chose. Its shared tools' lock, which 0.2.0-rc.1 resolved with
+# its own mise, is resolved again with today's before a tool is built
+# from it. app stays legacy under the sandbox's DEVVM_LAYOUT=legacy, and
+# then devvm's own layout builds a slim base and moves app to it. web, a
+# --clone VM, is refused before anything changes, so its clone's work
+# stays, and devvm layer add moves scratch to a slim layer of its own.
+[!darwin] [!linux] skip 'a fixture for macOS and Linux only'
+env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+mkdir $HOME/src/db $HOME/src/app $HOME/src/web $HOME/src/scratch
+cd $HOME/src/app
+exec git init -q -b main
+exec git commit -q --allow-empty -m one
+cd $HOME/src/web
+exec git init -q -b main
+exec git commit -q --allow-empty -m one
+cd $HOME/src/scratch
+exec git init -q
+fixture v0.2.0-rc.1
+vm_name APP app
+vm_name WEB web
+vm_name SCRATCH scratch
+
+# The shared tools' lock 0.2.0-rc.1 resolved names no mise.
+! grep 'resolved with mise' $DATA/mise.lock.toml
+cp $DATA/mise.lock $WORK/lock-before
+
+# web: refused as every remake refuses a --clone VM, before anything runs.
+cd $HOME/src/web
+stub_reset
+! exec devvm update --force
+stderr '^devvm: remake_clone vm=devvm-web-[0-9a-f]{14}$'
+stub_calls
+! stdout 'limactl (stop|rename|clone|delete)'
+vm_state $WEB_dir/vm.json
+stdout '^clone\.on=true$'
+
+cd $HOME/src/app
+exec sh -c 'sed -n "s/^  \"id\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
+stdout '^[0-9a-f]{32}$'
+cp stdout $WORK/id
+exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
+stdout '^base=[0-9a-f]{12}$'
+cp stdout $WORK/chain
+
+# Without a terminal it names what changed and refuses, changing nothing.
+stub_reset
+! exec devvm update
+stdout '^==> vm_changed changed=base vm=devvm-app-[0-9a-f]{14}$'
+stderr '^devvm: no_input answer=--force$'
+stub_calls
+! stdout 'limactl (stop|rename|clone|delete)'
+exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
+cmp stdout $WORK/chain
+
+# --force: made again from today's base by the remake.
+stub_reset
+exec devvm update --force
+stdout '==> exported '
+stdout '==> saving_home vm=devvm-app-[0-9a-f]{14}$'
+stdout '==> remade image=base vm=devvm-app-[0-9a-f]{14}$'
+! stderr 'unreadable|corrupt|layout_|refused|failed|remake_undone|mount_cache_unchosen'
+stub_calls
+stdout 'limactl stop devvm-app-[0-9a-f]{14}\n(.*\n)*limactl rename --tty=false devvm-app-[0-9a-f]{14} devvm-[0-9a-f]{14}-old\n(.*\n)*limactl clone --tty=false devvm-img-[0-9a-f]+ devvm-app-[0-9a-f]{14} .*\n(.*\n)*.*tar -xzf - --skip-old-files.*\n(.*\n)*limactl delete -f devvm-[0-9a-f]{14}-old\n'
+
+# The tools' lock was resolved again, with today's mise, before the tools
+# were built from it.
+grep 'resolved with mise' $DATA/mise.lock.toml
+
+# What it kept, and the new image.
+vm_state $APP_dir/vm.json
+stdout '^image=base$'
+stdout '^net\.tier=allowlist$'
+stdout '^net\.transparent=off$'
+stdout '^ports\.forward='$FIXTURE_PORT_3000','$FIXTURE_PORT_8080'$'
+stdout '^tools\.names=node claude codex cursor$'
+stdout '^secrets\.names=github stripe$'
+stdout '^secrets\.yours\.0\.name=stripe$'
+stdout '^links\.group=backend$'
+[darwin] stdout '^git\.mode=on$'
+[linux] stdout '^git\.mode=off$'
+[linux] stdout '^mount\.cache=none$'
+[darwin] ! stdout '^mount\.cache='
+! stdout '^remake'
+exec sh -c 'sed -n "s/^  \"id\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
+cmp stdout $WORK/id
+exec sh -c 'sed -n "s/^  \"chain\": \"\(.*\)\",$/\1/p" "$1"' sh $APP_dir/vm.json
+! cmp stdout $WORK/chain
+! grep '"layout"' $APP_dir/vm.json
+
+# Transparent mode stays off, as 0.2.0-rc.1 set it.
+exec tar -xOf $STUB_DIR/sync.tar vm
+! stdout 'DEVVM_TRANSPARENT_ADDR=''198'
+
+# devvm's own layout, with DEVVM_LAYOUT unset, asks for base in the slim
+# layout and devvm update moves app to it with the remake: app is slim,
+# its old machine gone, and its next launch makes its disks again.
+exec devvm stop
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=
+stub_reset
+exec devvm update --force
+stdout '^==> image_ready image=base$'
+! stderr 'refused|failed|remake_undone|mount_cache_unchosen'
+grep '"layout": "slim"' $APP_dir/vm.json
+stub_calls
+stdout '^limactl delete -f devvm-[0-9a-f]{14}-old$'
+vm_state $APP_dir/vm.json
+stdout '^secrets\.names=github stripe$'
+stdout '^net\.transparent=off$'
+[linux] stdout '^mount\.cache=none$'
+exec devvm stop
+stub_reset
+exec devvm
+stub_calls
+stdout '^limactl disk delete --tty=false --force devvm-[0-9a-f]{14}-[0-9a-f]{8}-root devvm-[0-9a-f]{14}-[0-9a-f]{8}-mods\n(qemu-img create .*\n)?limactl disk import '
+
+# devvm layer add moves 0.2.0-rc.1's scratch, legacy, to a slim layer of
+# its own, with its home folder and devvm's own SSH agent.
+mkdir $XDG_CONFIG_HOME/devvm/layers
+cp $WORK/foo.sh $XDG_CONFIG_HOME/devvm/layers/foo.sh
+cd $HOME/src/scratch
+! grep '"layout"' $SCRATCH_dir/vm.json
+exec devvm layer add foo --force --no-export
+stdout '^==> remade image=foo vm=devvm-scratch-[0-9a-f]{14}$'
+grep '"layout": "slim"' $SCRATCH_dir/vm.json
+vm_state $SCRATCH_dir/vm.json
+stdout '^agent\.mode=devvm$'
+exec limactl list --json
+! stdout '-old"'
+
+-- foo.sh --
+#!/bin/bash
+echo foo

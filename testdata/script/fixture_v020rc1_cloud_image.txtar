@@ -1,0 +1,170 @@
+# devvm 0.2.0-rc.1's state (testdata/v0.2.0-rc.1/GOOS, which 0.2.0-rc.1 itself made:
+# see fixture_v020rc1.txtar) with today's store of Ubuntu's cloud images.
+# 0.2.0-rc.1 gave Lima the pinned image's address, so its image is in Lima's
+# download cache alone, under the SHA-256 of that address, which its
+# base's record keeps. Today's devvm looks there first, under that same
+# name, and takes the image only once it checks out against the pin:
+# the pin's digest is Ubuntu's real image's, which no test holds, so here
+# it finds 0.2.0-rc.1's entry, refuses its stand-in and leaves it as it was.
+# With devvm's own copy of the pinned image, base builds from it, and
+# devvm gc --caches keeps that copy, frees Lima's entry for it, which
+# 0.2.0-rc.1's record names, and devvm's own copies, a stopped download's and
+# a killed import's, that nothing names. It keeps Lima's entries that no
+# record names, which may be the user's own Lima's. A test build's slim
+# base then builds beside 0.2.0-rc.1's images, keeping the pin and them as they
+# are, and a tool 0.2.0-rc.1's app lacks builds in it, keeping 0.2.0-rc.1's tool
+# images as they are.
+[!darwin] [!linux] skip 'a fixture for macOS and Linux only'
+env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+mkdir $HOME/src/db $HOME/src/app $HOME/src/web $HOME/src/scratch
+cd $HOME/src/app
+exec git init -q -b main
+exec git commit -q --allow-empty -m one
+cd $HOME/src/web
+exec git init -q -b main
+exec git commit -q --allow-empty -m one
+cd $HOME/src/scratch
+exec git init -q
+cd $HOME
+fixture v0.2.0-rc.1
+[darwin] env LIMACACHE=$HOME/Library/Caches/lima/download/by-url-sha256
+[linux] env LIMACACHE=$HOME/.cache/lima/download/by-url-sha256
+env OWN=$DATA/images/ubuntu
+
+# The address 0.2.0-rc.1 gave Lima and the digest it pinned, as its base's
+# record keeps them, and Lima's entry for that address.
+exec sh -c 'sed -n "s/^  \"digest\": \"\([^ ]*\) sha256:\([0-9a-f]*\)\",$/\1/p" "$DATA"/images/*/record.json'
+stdout '^file://\S+/release-20261016/ubuntu-26\.04-server-cloudimg-(arm64|amd64)\.img\n$'
+cp stdout $WORK/url
+exec sh -c 'sed -n "s/^  \"digest\": \"[^ ]* sha256:\([0-9a-f]*\)\",$/\1/p" "$DATA"/images/*/record.json'
+stdout '^[0-9a-f]{64}\n$'
+cp stdout $WORK/sum
+exec sh -c 'grep -q "\"digest\": \"sha256:$(cat "$WORK/sum")\"" "$DATA/images/ubuntu.json"'
+exec sh $WORK/entry.sh $WORK/url
+cp stdout $WORK/entry
+
+# Without devvm's own copy: 0.2.0-rc.1's entry is found and checked, never
+# changed, and as it isn't the pin's image, base downloads it, which
+# finds the release gone here (the sandbox's release has no image).
+exec sh -c 'rm -f "$OWN"/*.img'
+! exec devvm build base
+stderr '^devvm: ubuntu_release_gone release=release-20261016 url=file://'
+exec sh -c 'grep -h "not taking Ubuntu.s cloud image from Lima.s cache ($(cat "$WORK/entry")/data)" "$DATA"/logs/runs/*.log'
+stdout 'its SHA-256 is [0-9a-f]{64}, not the pin.s'
+exec sh -c 'cmp "$(cat "$WORK/entry")/data" "$WORK/standin"'
+exec sh -c 'ls "$OWN"'
+! stdout .
+
+# With devvm's own copy, as its download leaves it: base builds from it,
+# Lima given that file and the pin's digest.
+exec sh -c 'cp "$WORK/standin" "$OWN/$(cat "$WORK/sum").img"'
+stub_reset
+exec devvm build base
+stdout '^==> image_ready image=base$'
+stub_calls
+stdout '^limactl create .*"location":"\S*/data/devvm/images/ubuntu/[0-9a-f]{64}\.img","arch":"(aarch64|x86_64)","digest":"sha256:[0-9a-f]{64}"'
+exec sh -c 'grep -c "\"location\":\"[^\"]*/images/ubuntu/$(cat "$WORK/sum")\.img\"" "$STUB_LOG"'
+! stdout '^0$'
+
+# devvm gc --caches: devvm's own copy of the pinned image stays; Lima's
+# entry for it goes now devvm has its own, as Lima's own templates don't
+# name it; an older release in Lima's cache that no record names stays;
+# devvm's own copies no record or pin names go, a stopped download and a
+# killed import, each unchanged for an hour.
+mkdir $WORK/templates/_images
+cp $WORK/template.yaml $WORK/templates/_images/ubuntu.yaml
+env DEVVM_LIMA_TEMPLATES=$WORK/templates
+exec sh -c 'u=$(cat "$WORK/url"); printf %s "${u%/release-*}/release-20250101/${u##*/}" >"$WORK/old-url"'
+exec sh $WORK/entry.sh $WORK/old-url
+cp stdout $WORK/old-entry
+exec sh -c 'cd "$OWN" && for f in $(printf "a%.0s" $(seq 64)).img $(printf "b%.0s" $(seq 64)).img.part $(printf "c%.0s" $(seq 64)).img.import; do echo x >"$f"; done'
+exec sh -c 'touch -t 202001010000 "$OWN"/aaaa*.img "$OWN"/bbbb*.img.part "$OWN"/cccc*.img.import "$(cat "$WORK/entry")" "$(cat "$WORK/old-entry")"'
+exec devvm gc --caches --force
+! stderr 'unreadable|corrupt|failed'
+exec sh -c 'test "$(ls "$OWN")" = "$(cat "$WORK/sum").img"'
+exec sh -c 'test ! -e "$(cat "$WORK/entry")" && test -e "$(cat "$WORK/old-entry")"'
+
+# The slim base, devvm's own layout (from slim_archive's made-up
+# archive), builds from the same pinned cloud image, which stays
+# pinned as it was, and the fixture's legacy images and their records
+# stay as they are beside it. 0.2.0-rc.1's data folder has no snapshot until
+# then.
+! exists $DATA/images/snapshot.json
+cp $DATA/images/ubuntu.json $WORK/ubuntu.json
+exec sh -c 'cd "$DATA/images" && for k in ????????????; do echo "$k"; cat "$k/record.json"; done'
+cp stdout $WORK/legacy
+exec sh -c 'stub vms | sort'
+cp stdout $WORK/vms
+slim_archive $WORK/archive
+env DEVVM_LAYOUT=
+exec devvm build base
+stdout '^==> snapshot_pinned time=\d{8}T\d{6}Z$'
+stdout '^==> image_ready image=base$'
+! stdout origin_pinned
+cmp $DATA/images/ubuntu.json $WORK/ubuntu.json
+exists $DATA/images/snapshot.json
+exec sh -c 'cd "$DATA/images" && for k in $(grep -E "^[0-9a-f]{12}$" "$WORK/legacy"); do echo "$k"; cat "$k/record.json"; done'
+cmp stdout $WORK/legacy
+exec sh -c 'stub vms | sort | grep -vxF -f "$WORK/vms"'
+stdout -count=1 '^devvm-img-[0-9a-f]{12} Stopped$'
+
+# A tool that 0.2.0-rc.1's app lacks builds in the slim base, in a slim build
+# VM whose disks go with it, and 0.2.0-rc.1's tool images and their records
+# stay as they are.
+exec sh -c 'cd "$DATA/tools" && cat *.json'
+cp stdout $WORK/tools
+cd $HOME/src/app
+stub_reset
+exec devvm tools add rust
+stdout '^==> building_tools tools=rust \S+$'
+! stderr 'refused|corrupt|unreadable'
+stub_calls
+stdout '^limactl clone .* devvm-tools-build --set \.param\.devvm_vm_id="[0-9a-f]{32}" --set \.additionalDisks = \[\{"name":"devvm-build-'
+stdout '^limactl disk delete --tty=false --force devvm-build-[0-9a-f]{8}-root devvm-build-[0-9a-f]{8}-mods$'
+exec sh -c 'cd "$DATA/tools" && for f in *.erofs.json; do case $f in rust-*) ;; *) cat "$f" ;; esac; done'
+cmp stdout $WORK/tools
+exec sh -c 'ls "$DEVVM_LIMA_HOME"/_disks 2>/dev/null | wc -l'
+stdout '^ *0$'
+
+# devvm gc and devvm space with the slim base beside 0.2.0-rc.1's state: the
+# slim base, its kernel bundle, the pins and every fixture VM stay, and
+# gc deletes no VM's disk; space reads every state.
+exec sh -c 'sed -n "s/.*\"current\": \"\([0-9a-f]*\)\".*/\1/p" "$DATA/images/kernel.json"'
+cp stdout $WORK/cur
+stub_reset
+exec devvm gc --orphans --force
+! stderr 'unreadable|corrupt|failed'
+! stdout 'gc_kernels|gc_unnamed_disks'
+exec sh -c 'test -d "$DATA/images/kernels/$(cat "$WORK/cur")" && test -f "$DATA/images/kernel.json" && test -f "$DATA/images/snapshot.json"'
+exec sh -c 'ls "$DATA"/images/*/root.erofs | wc -l'
+stdout '^ *1$'
+cmp $DATA/images/ubuntu.json $WORK/ubuntu.json
+exec sh -c 'stub vms | grep -c "^devvm-\(app\|db\|web\|scratch\)-"'
+stdout '^4$'
+stub_calls
+! stdout 'limactl (delete|disk delete).* devvm-(app|db|web|scratch)-'
+! stdout 'limactl disk delete'
+exec devvm space --json
+stdout '"what": "kernels",\n\s+"count": 1,'
+! stderr 'unreadable|corrupt'
+env DEVVM_LAYOUT=legacy
+
+-- template.yaml --
+# One of Lima's own templates: an image of Ubuntu's devvm never pins here.
+images:
+- location: "https://cloud-images.ubuntu.com/releases/resolute/release-20200101/ubuntu-26.04-server-cloudimg-arm64.img"
+  arch: "aarch64"
+
+-- entry.sh --
+# entry.sh URLFILE: makes Lima's download cache's entry for the address
+# in URLFILE, as Lima keeps one (by-url-sha256/<SHA-256 of the address>,
+# with url and data), its data a stand-in, and prints its folder.
+set -e
+url=$(cat "$1")
+name=$(printf %s "$url" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)
+mkdir -p "$LIMACACHE/$name"
+printf %s "$url" >"$LIMACACHE/$name/url"
+cp "$WORK/standin" "$LIMACACHE/$name/data"
+printf %s "$LIMACACHE/$name"
+-- standin --
+a stand-in for Ubuntu's cloud image

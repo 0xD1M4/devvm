@@ -1,0 +1,97 @@
+{
+  "instances": {
+    "devvm-app-63eb5a7222737d": {
+      "status": "Stopped",
+      "cpus": 4,
+      "memory": 8589934592,
+      "disk": 107374182400,
+      "config": {
+        "dns": "[\"127.0.0.1\"]",
+        "hostResolver.enabled": "false",
+        "images": "[{\"location\":\"file:///tmp/dvt.1150339954/ubuntu/release-20261016/ubuntu-26.04-server-cloudimg-arm64.img\",\"arch\":\"aarch64\",\"digest\":\"sha256:8eb876c2ccc4b6ff89e4a65d511815923b285e04503ba465809bf587f763da24\"}]",
+        "mounts": "[{\"location\":\"/private/tmp/dvt.1150339954/home/src/app\",\"writable\":true},{\"location\":\"/tmp/dvt.1150339954/config/devvm/agents/claude/.claude/skills\",\"writable\":false},{\"location\":\"/tmp/dvt.1150339954/data/devvm/tools\",\"mountPoint\":\"/mnt/devvm-tools\",\"writable\":false}]",
+        "portForwards": "[{\"guestIP\":\"127.0.0.1\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"0.0.0.0\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"::\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true}]",
+        "propagateProxyEnv": "false",
+        "ssh.forwardAgent": "false",
+        "ssh.localPort": "13521"
+      }
+    },
+    "devvm-db-053fb464a8f934": {
+      "status": "Stopped",
+      "cpus": 4,
+      "memory": 8589934592,
+      "disk": 107374182400,
+      "config": {
+        "dns": "[\"127.0.0.1\"]",
+        "hostResolver.enabled": "false",
+        "images": "[{\"location\":\"file:///tmp/dvt.1150339954/ubuntu/release-20261016/ubuntu-26.04-server-cloudimg-arm64.img\",\"arch\":\"aarch64\",\"digest\":\"sha256:8eb876c2ccc4b6ff89e4a65d511815923b285e04503ba465809bf587f763da24\"}]",
+        "mounts": "[{\"location\":\"/private/tmp/dvt.1150339954/home/src/db\",\"writable\":true},{\"location\":\"/tmp/dvt.1150339954/data/devvm/tools\",\"mountPoint\":\"/mnt/devvm-tools\",\"writable\":false}]",
+        "portForwards": "[{\"guestIP\":\"127.0.0.1\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"0.0.0.0\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"::\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true}]",
+        "propagateProxyEnv": "false",
+        "ssh.forwardAgent": "false",
+        "ssh.localPort": "13520"
+      }
+    },
+    "devvm-img-a5f504c27e40": {
+      "status": "Stopped",
+      "cpus": 4,
+      "memory": 8589934592,
+      "disk": 107374182400,
+      "config": {
+        "images": "[{\"location\":\"file:///tmp/dvt.1150339954/ubuntu/release-20261016/ubuntu-26.04-server-cloudimg-arm64.img\",\"arch\":\"aarch64\",\"digest\":\"sha256:8eb876c2ccc4b6ff89e4a65d511815923b285e04503ba465809bf587f763da24\"}]",
+        "portForwards": "[{\"guestIP\":\"127.0.0.1\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"0.0.0.0\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"::\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true}]",
+        "propagateProxyEnv": "false",
+        "ssh.localPort": "13520"
+      }
+    },
+    "devvm-scratch-aa47310592ccbe": {
+      "status": "Stopped",
+      "cpus": 4,
+      "memory": 8589934592,
+      "disk": 107374182400,
+      "config": {
+        "dns": "[\"127.0.0.1\"]",
+        "hostResolver.enabled": "false",
+        "images": "[{\"location\":\"file:///tmp/dvt.1150339954/ubuntu/release-20261016/ubuntu-26.04-server-cloudimg-arm64.img\",\"arch\":\"aarch64\",\"digest\":\"sha256:8eb876c2ccc4b6ff89e4a65d511815923b285e04503ba465809bf587f763da24\"}]",
+        "mounts": "[{\"location\":\"/private/tmp/dvt.1150339954/home/src/scratch\",\"writable\":true},{\"location\":\"/tmp/dvt.1150339954/config/devvm/agents/claude/.claude/skills\",\"writable\":false},{\"location\":\"/tmp/dvt.1150339954/data/devvm/tools\",\"mountPoint\":\"/mnt/devvm-tools\",\"writable\":false}]",
+        "portForwards": "[{\"guestIP\":\"127.0.0.1\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"0.0.0.0\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"::\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true}]",
+        "propagateProxyEnv": "false",
+        "ssh.forwardAgent": "false",
+        "ssh.localPort": "13523"
+      }
+    },
+    "devvm-web-74da8b0840cf53": {
+      "status": "Stopped",
+      "cpus": 4,
+      "memory": 8589934592,
+      "disk": 107374182400,
+      "config": {
+        "images": "[{\"location\":\"file:///tmp/dvt.1150339954/ubuntu/release-20261016/ubuntu-26.04-server-cloudimg-arm64.img\",\"arch\":\"aarch64\",\"digest\":\"sha256:8eb876c2ccc4b6ff89e4a65d511815923b285e04503ba465809bf587f763da24\"}]",
+        "mounts": "[{\"location\":\"/tmp/dvt.1150339954/config/devvm/agents/claude/.claude/skills\",\"writable\":false},{\"location\":\"/tmp/dvt.1150339954/data/devvm/tools\",\"mountPoint\":\"/mnt/devvm-tools\",\"writable\":false}]",
+        "portForwards": "[{\"guestIP\":\"127.0.0.1\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"0.0.0.0\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true},{\"guestIP\":\"::\",\"guestPortRange\":[1,65535],\"proto\":\"any\",\"ignore\":true}]",
+        "propagateProxyEnv": "false",
+        "ssh.forwardAgent": "false",
+        "ssh.localPort": "13522"
+      }
+    }
+  },
+  "toolsOut": "/private/tmp/dvt.1150339954/data/devvm/tools-build.2792014518",
+  "keychain": {
+    "custom.stripe": "sk_test_fakev020rc1",
+    "github": "ghp_testfakev020rc1"
+  },
+  "agent": {
+    "socket": "/tmp/dvt.1150339954/data/devvm/agent.sock"
+  },
+  "excluded": [
+    "/tmp/dvt.1150339954/data/devvm/logins/claude",
+    "/tmp/dvt.1150339954/data/devvm/logins/codex",
+    "/tmp/dvt.1150339954/data/devvm/logins/opencode",
+    "/tmp/dvt.1150339954/data/devvm/logins/pi",
+    "/tmp/dvt.1150339954/data/devvm/logins/cursor",
+    "/tmp/dvt.1150339954/data/devvm/vms/053fb464a8f934/run/ca",
+    "/tmp/dvt.1150339954/data/devvm/vms/63eb5a7222737d/run/ca",
+    "/tmp/dvt.1150339954/data/devvm/vms/74da8b0840cf53/run/ca",
+    "/tmp/dvt.1150339954/data/devvm/vms/aa47310592ccbe/run/ca"
+  ]
+}

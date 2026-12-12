@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "id": "153e316018fbac829832a988d4f4f19e",
+  "name": "devvm-app-63eb5a7222737d",
+  "alias": "devvm-app",
+  "image": "base",
+  "chain": "base=a5f504c27e40",
+  "dir": "/private/tmp/dvt.1150339954/home/src/app",
+  "folder": "16777233:225150134:1797116621.105345190",
+  "folder_volume": "uuid:E3B22E8A-49CD-46EF-AB5B-4F661E8F35E5:225150134:1797116621.105345190",
+  "backend": "lima",
+  "backend_at": "2ce146a6329f9fab",
+  "created": "2026-12-12T23:03:43.147256Z",
+  "made_by": "0.2.0-rc.1",
+  "agent": {
+    "mode": "off",
+    "made": {
+      "started": "off_5cbd87c173038b0774e440841ad7871a"
+    }
+  },
+  "clone": {
+    "on": false
+  },
+  "git": {
+    "mode": "on",
+    "made": {
+      "protected": true,
+      "git_id": "16777233:225150238:1797116622.612818267",
+      "delegations": "e3b0c44298fc1c14",
+      "nested": true
+    }
+  },
+  "links": {
+    "links": [
+      {
+        "name": "db",
+        "port": 5432,
+        "target": "devvm-db-053fb464a8f934",
+        "target_id": "d179c27946e1f0856716dc863183fd9c",
+        "addr": "127.77.0.1"
+      }
+    ],
+    "group": "backend"
+  },
+  "net": {
+    "tier": "allowlist",
+    "transparent": "off",
+    "made": {
+      "check": "ok",
+      "proxy_key": "1d221e43ad5f1fe64d367729c8ef33d8d78bea77838d2fccd485281ecd0d77a1",
+      "proxy_salt": "e0b08b6fce81e47350b66b7985549086"
+    }
+  },
+  "ports": {
+    "forward": "3000,8080",
+    "host": {
+      "ssh": 13521,
+      "proxy": 13672
+    }
+  },
+  "secrets": {
+    "names": [
+      "github",
+      "stripe"
+    ],
+    "yours": [
+      {
+        "name": "stripe",
+        "id": "a14f3d92d563174d3e2402e7e010a473",
+        "hosts": [
+          "api.stripe.com"
+        ]
+      }
+    ]
+  },
+  "size": {
+    "cpus": "4",
+    "memory": "8"
+  },
+  "tools": {
+    "names": [
+      "node",
+      "claude",
+      "codex",
+      "cursor"
+    ],
+    "made": {
+      "files": [
+        "node-24.21.0-c6d9289ddba0.erofs",
+        "pnpm-12.10.1-d911f47f421e.erofs",
+        "bun-1.4.2-f30a854e048f.erofs",
+        "claude-2.1.295-95bcb25a3f0d.erofs",
+        "codex-0.162.0-7426de57119b.erofs",
+        "cursor-2026.11.11-b912975-1f83e6b9cfb5.erofs"
+      ],
+      "libc": "gnu"
+    }
+  }
+}

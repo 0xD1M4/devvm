@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "listen": "127.0.0.1:17831",
+  "vm": "devvm-app-888e4a66d84e06",
+  "password": "714f2556803e5838a88f5125475be6c52d99486c970ec6bb6b36a1cdc6e011e1",
+  "builtin_policies": [
+    "layers/base.policy",
+    "shared-tools/node.policy",
+    "shared-tools/claude.policy",
+    "shared-tools/codex.policy",
+    "shared-tools/cursor.policy"
+  ],
+  "policies": [
+    "/tmp/dvt.3043462984/config/devvm/policy",
+    "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/policy",
+    "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/run/secrets.policy"
+  ],
+  "log": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/logs/network.jsonl",
+  "proxy_log": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/logs/proxy.log",
+  "vm_logs": [
+    "/tmp/dvt.3043462984/lima/devvm-app-888e4a66d84e06/serial.log",
+    "/tmp/dvt.3043462984/lima/devvm-app-888e4a66d84e06/serialv.log",
+    "/tmp/dvt.3043462984/lima/devvm-app-888e4a66d84e06/serialp.log",
+    "/tmp/dvt.3043462984/lima/devvm-app-888e4a66d84e06/ha.stdout.log",
+    "/tmp/dvt.3043462984/lima/devvm-app-888e4a66d84e06/ha.stderr.log"
+  ],
+  "lifeline": "/tmp/dvt.3043462984/lima/devvm-app-888e4a66d84e06/ha.pid",
+  "ca": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/run/ca/ca.pem",
+  "ca_key": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/run/ca/ca.key",
+  "ca_next": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/run/ca/next.pem",
+  "ca_next_key": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/run/ca/next.key",
+  "secrets": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/run/secrets.json",
+  "captures": [
+    {
+      "agent": "claude",
+      "host": "platform.claude.com",
+      "path": "/v1/oauth/token"
+    },
+    {
+      "agent": "claude",
+      "host": "console.anthropic.com",
+      "path": "/v1/oauth/token"
+    },
+    {
+      "agent": "codex",
+      "host": "auth.openai.com",
+      "path": "/oauth/token"
+    },
+    {
+      "agent": "opencode",
+      "host": "auth.openai.com",
+      "path": "/oauth/token"
+    },
+    {
+      "agent": "cursor",
+      "host": "api2.cursor.sh",
+      "path": "/auth/poll",
+      "method": "GET",
+      "guard": "/auth/",
+      "token_keys": [
+        "accessToken",
+        "refreshToken",
+        "xaiAccessToken",
+        "xaiRefreshToken",
+        "sessionToken",
+        "authToken",
+        "apiKey",
+        "jwt",
+        "token"
+      ]
+    }
+  ],
+  "links": "/tmp/dvt.3043462984/data/devvm/vms/888e4a66d84e06/run/links.json",
+  "link_sockets": "/tmp/dvt.3043462984/data/devvm/run",
+  "devvm_sha256": "81fc8944325de33d1c76d9535b1104b6edcbae285740c888329ef0577a061b79",
+  "ca_sha256": "c8383a2459c43cf099d6791e634de2f149e74e6accf9ab82ee8b25c03d5b0160",
+  "ca_next_sha256": "9028e54dfc4dce9d944052f7d9979904549cf47fe4a818d407724f9f33518a10"
+}

@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "id": "c4281c890a7194d9cb4f506fe4404162",
+  "name": "devvm-app-888e4a66d84e06",
+  "alias": "devvm-app",
+  "image": "base",
+  "chain": "base=38d091938119",
+  "dir": "/tmp/dvt.3043462984/home/src/app",
+  "folder": "44:96705725:1797116656.337897095",
+  "backend": "lima",
+  "backend_at": "3e62951c2951778e",
+  "created": "2026-12-12T23:04:17.525038585Z",
+  "made_by": "0.2.0-rc.1",
+  "agent": {
+    "mode": "off",
+    "made": {
+      "started": "off_814e4c44a6315a9ea9496246b125e9a2"
+    }
+  },
+  "clone": {
+    "on": false
+  },
+  "git": {
+    "mode": "off",
+    "made": {
+      "protected": true,
+      "git_id": "44:96705831:1797116657.425862414",
+      "delegations": "e3b0c44298fc1c14",
+      "nested": true
+    },
+    "watched": {
+      "scanned": true,
+      "sums": {
+        ".git/config": "sha256 cfe7ba1238c9a78be7535d7c63bcaf5a4d5011d46b07c9b45d3bbf7d6c312dfe"
+      }
+    }
+  },
+  "links": {
+    "links": [
+      {
+        "name": "db",
+        "port": 5432,
+        "target": "devvm-db-27c84c6c235e1d",
+        "target_id": "a020bb16932a910da43e11ffc4707581",
+        "addr": "127.77.0.1"
+      }
+    ],
+    "group": "backend"
+  },
+  "mount": {
+    "cache": "none"
+  },
+  "net": {
+    "tier": "allowlist",
+    "transparent": "off",
+    "made": {
+      "check": "ok",
+      "proxy_key": "714f2556803e5838a88f5125475be6c52d99486c970ec6bb6b36a1cdc6e011e1",
+      "proxy_salt": "14fe59e4838c361386f3a7a90a216785"
+    }
+  },
+  "ports": {
+    "forward": "3000,8080",
+    "host": {
+      "ssh": 17681,
+      "proxy": 17831
+    }
+  },
+  "secrets": {
+    "names": [
+      "github",
+      "stripe"
+    ],
+    "yours": [
+      {
+        "name": "stripe",
+        "id": "e7d1104ff9c6a8bba232f52f85553d92",
+        "hosts": [
+          "api.stripe.com"
+        ]
+      }
+    ]
+  },
+  "size": {
+    "cpus": "4",
+    "memory": "8"
+  },
+  "tools": {
+    "names": [
+      "node",
+      "claude",
+      "codex",
+      "cursor"
+    ],
+    "made": {
+      "files": [
+        "node-24.21.0-c6d9289ddba0.erofs",
+        "pnpm-12.10.1-d911f47f421e.erofs",
+        "bun-1.4.2-f30a854e048f.erofs",
+        "claude-2.1.295-95bcb25a3f0d.erofs",
+        "codex-0.162.0-7426de57119b.erofs",
+        "cursor-2026.11.11-b912975-1f83e6b9cfb5.erofs"
+      ],
+      "libc": "gnu"
+    }
+  }
+}

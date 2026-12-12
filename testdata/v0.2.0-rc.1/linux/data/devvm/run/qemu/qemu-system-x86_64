@@ -1,0 +1,3 @@
+#!/bin/sh
+# Written by devvm: QEMU with devvm's network restrictions and pins.
+exec '/tmp/TestScript409405183/001/devvm' _qemu exec "$0" "$@"

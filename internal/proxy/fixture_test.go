@@ -19,6 +19,10 @@ func fixtureBinaries() map[string]map[string]string {
 			"darwin": "f8016a61f83f96d6ace74a381630be63d56979eeab3e789d29e4b09106d5d3a6",
 			"linux":  "f6e713e44d65ca81d6d035e6f2fedf4534acc1ee72391702ff302dcd3ae53029",
 		},
+		"0.2.0-rc.1": {
+			"darwin": "54e75bea92df1195bf86dad39b872878f55e49d37eeb20514804736ba3f843fc",
+			"linux":  "81fc8944325de33d1c76d9535b1104b6edcbae285740c888329ef0577a061b79",
+		},
 	}
 }
 
@@ -43,16 +47,17 @@ func fixtureFiles(t *testing.T, name string) []fixtureFile {
 	return out
 }
 
-// Every bindings file a release wrote reads as it was, of version 1, and writing its bindings again
-// gives the same bytes: a version 1 file, which that release's proxy reads alike, so a launch after
-// an upgrade, or a proxy still running from before it, keeps the VM's secrets.
+// Every bindings file a release wrote reads as it was, and writing its bindings again gives the same
+// bytes, of the same version: 0.1.0's are all of version 1, and 0.2.0-rc.1's of version 2 when they
+// bind a path version 1 can't say, as Cursor's login does. That release's proxy reads the file alike,
+// so a launch after an upgrade, or a proxy still running from before it, keeps the VM's secrets.
 func TestFixtureBindings(t *testing.T) {
 	t.Parallel()
 	for _, f := range fixtureFiles(t, "secrets.json") {
 		b, err := os.ReadFile(f.path)
 		must(t, err)
 		l, err := parseBindings(f.path, b)
-		if err != nil || l.Version != 1 {
+		if err != nil || l.Version != 1 && (f.release == "0.1.0" || l.Version != BindingListVersion) {
 			t.Errorf("%s: version %d, %v", f.path, l.Version, err)
 			continue
 		}

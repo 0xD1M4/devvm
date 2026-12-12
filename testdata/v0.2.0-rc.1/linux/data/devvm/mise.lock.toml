@@ -1,0 +1,38 @@
+# The shared tools (the docs' images page, "Shared tools"). devvm resolves each, per user, to upstream's newest
+# release matching its version here, into ~/.local/share/devvm/mise.lock with each download's checksum
+# per platform. A version here is a hold (node = "24"), but for cursor, which publishes neither a
+# version list nor checksums: devvm pins its release and each platform's SHA-256 here, and the lock
+# takes them as they are.
+
+# Where each tool that isn't one of mise's own (core:) comes from, named here so that mise's registry
+# can't move it to another source: its first choice can change between mise releases (opencode 2
+# moved to npm, which has no download per platform). VMs' mise gets the same list.
+[tool_alias]
+claude = "aqua:anthropics/claude-code"
+codex = "aqua:openai/codex"
+opencode = "github:anomalyco/opencode"   # its GitHub releases: a musl build of its own, attested
+pi = "github:earendil-works/pi"          # its GitHub releases: one Bun-built program per platform, glibc only
+cursor = "http:cursor"                   # Cursor's CLI package: its bundled node and programs, glibc only
+pnpm = "aqua:pnpm/pnpm"
+uv = "aqua:astral-sh/uv"
+
+[tools]
+node = "24"            # Node 25+ drops corepack
+pnpm = "latest"
+bun = "latest"
+python = "latest"
+uv = "latest"
+go = "latest"
+rust = "latest"        # installed with the rustup pinned in build.sh; rustup checks the toolchain
+dotnet = "latest"      # the SDK; devvm adds its downloads and their SHA-512 from Microsoft's releases
+claude = "latest"
+codex = "latest"
+opencode = "2"         # upstream marks its 1.x releases as GitHub's latest, which "latest" resolves to
+pi = "latest"
+# The address and checksums are those of the package Cursor's install script (cursor.com/install) fetches for
+# this version; the musl platforms get the same, which their VMs refuse (glibc only).
+cursor = { version = "2026.11.17-f532c45", platforms = { linux-x64 = { url = "https://downloads.cursor.com/lab/2026.11.17-f532c45/linux/x64/agent-cli-package.tar.gz", checksum = "sha256:189ed41d8963cd22dcdafbbd62f072cc55ac08374c922dbd04aee525f4018ab6" }, linux-arm64 = { url = "https://downloads.cursor.com/lab/2026.11.17-f532c45/linux/arm64/agent-cli-package.tar.gz", checksum = "sha256:dff929e5e5ace2ced880290095df5938545267d73fd1d84be669be75dbdc1558" } } }
+
+[settings]
+experimental = true
+python.compile = false   # prebuilt python-build-standalone, no compiler

@@ -1,0 +1,60 @@
+# devvm 0.2.0-rc.1's state (testdata/v0.2.0-rc.1/GOOS: see fixture_v020rc1.txtar)
+# with devvm's published base (base_server, from slim_archive's made-up
+# archive): devvm update in app's folder downloads base rather than
+# building one, and moves app to it, while db stays legacy and still
+# launches. Then gc and space, with a stalled download's part beside
+# them, delete nothing of the fixture's and keep the downloaded base,
+# its bundle and the pins.
+[!darwin] [!linux] skip 'a fixture for macOS and Linux only'
+env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+mkdir $HOME/src/db $HOME/src/app $HOME/src/web $HOME/src/scratch
+cd $HOME/src/app
+exec git init -q -b main
+exec git commit -q --allow-empty -m one
+cd $HOME/src/scratch
+exec git init -q
+cd $HOME/src/app
+fixture v0.2.0-rc.1
+vm_name APP app
+vm_name DB db
+vm_name WEB web
+vm_name SCRATCH scratch
+slim_archive $WORK/archive
+base_server
+env DEVVM_LAYOUT=
+json_set $DATA/settings.json 'features:=["cli-tools","fzf","omb"]'
+
+cd $HOME/src/app
+stub_reset
+exec devvm update --force
+stdout '^==> base_downloaded tag=base-\d{14}$'
+stdout '^==> remade image=base vm=devvm-app-[0-9a-f]{14}$'
+! stdout 'building_image image=base'
+! stderr 'unreadable|corrupt|refused|failed|remake_undone|base_download'
+grep '"layout": "slim"' $APP_dir/vm.json
+exec sh -c 'grep -l "\"download\"" "$DATA"/images/*/record.json | wc -l'
+stdout '^ *1$'
+
+# db, 0.2.0-rc.1's, is still legacy and still launches.
+cd $HOME/src/db
+exec devvm --network open
+! stderr 'unreadable|corrupt|refused|failed'
+! grep '"layout"' $DB_dir/vm.json
+
+# gc and space with a stalled download's part there: nothing of the
+# fixture's goes, and the downloaded base, its bundle and the pins stay.
+exec devvm stop
+cd $HOME/src/app
+exec devvm stop
+exec sh -c 'printf part > "$DATA/images/.downloads/$(printf %064d 1).part"'
+stub_reset
+exec devvm gc --orphans --force
+! stderr 'unreadable|corrupt|failed'
+! stdout 'gc_kernels|gc_full_sets|gc_unnamed_disks|gc_downloads'
+exec devvm space --json
+! stderr 'unreadable|corrupt'
+exec sh -c 'ls "$DATA"/images/*/root.erofs "$DATA"/images/kernels/*/kernel "$DATA/images/kernel.json" "$DATA/images/snapshot.json" "$DATA/images/published.json" | wc -l'
+stdout '^ *5$'
+stub_calls
+! stdout 'limactl (delete|disk delete).* devvm-(app|db|web|scratch)-'
+exec sh -c 'for h in $(basename "$APP_dir") $(basename "$DB_dir") $(basename "$WEB_dir") $(basename "$SCRATCH_dir"); do test -f "$VMS/$h/vm.json" && test -d "$VMS/$h/run" || exit 1; done'

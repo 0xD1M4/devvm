@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "id": "a25e43af33daff879a0f4b8d9cd68394",
+  "name": "devvm-scratch-aa47310592ccbe",
+  "alias": "devvm-scratch",
+  "image": "base",
+  "chain": "base=a5f504c27e40",
+  "dir": "/private/tmp/dvt.1150339954/home/src/scratch",
+  "folder": "16777233:225150136:1797116621.105404648",
+  "folder_volume": "uuid:E3B22E8A-49CD-46EF-AB5B-4F661E8F35E5:225150136:1797116621.105404648",
+  "backend": "lima",
+  "backend_at": "2ce146a6329f9fab",
+  "created": "2026-12-12T23:03:47.40044Z",
+  "made_by": "0.2.0-rc.1",
+  "agent": {
+    "mode": "devvm",
+    "made": {
+      "started": "off_7178267152de8349926630a339493870"
+    }
+  },
+  "clone": {
+    "on": false
+  },
+  "git": {
+    "mode": "off",
+    "chosen": true
+  },
+  "net": {
+    "tier": "none",
+    "made": {
+      "check": "ok",
+      "proxy_key": "241bd553c1ce0d4839db69976bb6a64baead5c9eff0342c544baa5c42455bf1e",
+      "proxy_salt": "38fffd75507be2acc12f98095775e2ca"
+    }
+  },
+  "ports": {
+    "forward": "3000,5173",
+    "host": {
+      "ssh": 13523,
+      "proxy": 13627
+    }
+  },
+  "size": {
+    "cpus": "4",
+    "memory": "8"
+  },
+  "tools": {
+    "names": [
+      "claude"
+    ],
+    "made": {
+      "files": [
+        "claude-2.1.295-95bcb25a3f0d.erofs"
+      ],
+      "libc": "gnu"
+    }
+  }
+}

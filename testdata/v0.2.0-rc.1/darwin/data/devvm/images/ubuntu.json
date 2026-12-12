@@ -1,0 +1,6 @@
+{
+  "release": "release-20261016",
+  "file": "ubuntu-26.04-server-cloudimg-arm64.img",
+  "digest": "sha256:8eb876c2ccc4b6ff89e4a65d511815923b285e04503ba465809bf587f763da24",
+  "pinned": "2026-12-12T23:03:41Z"
+}
