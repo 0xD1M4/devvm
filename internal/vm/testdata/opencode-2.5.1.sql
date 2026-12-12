@@ -1,9 +1,10 @@
--- opencode v2.4.1's database, opencode.db, as its release's
+-- opencode v2.5.1's database, opencode.db, as its release's
 -- packages/core/src/database/schema.gen.ts makes it, then its migration
 -- table (no rows; columns reindented). That's what sqlite3's .schema
 -- prints in a VM: v2.2.5's schema as printed in an e2e VM matched
--- v2.2.5's schema.gen.ts line for line. TestOpencodeCleanSchema builds a
--- database from it. Refresh it when
+-- v2.2.5's schema.gen.ts line for line, and v2.4.1's file, made the same
+-- way, matches this one's conversion of v2.4.1's schema.gen.ts.
+-- TestOpencodeCleanSchema builds a database from it. Refresh it when
 -- opencode's major version or its migrations change (Maintaining's
 -- Updating pinned versions).
 CREATE TABLE `account_state` (
@@ -33,6 +34,22 @@ CREATE TABLE `control_account` (
   `time_updated` integer NOT NULL,
   CONSTRAINT `control_account_pk` PRIMARY KEY(`email`, `url`)
 );
+CREATE TABLE `artifact` (
+  `id` text PRIMARY KEY,
+  `project_id` text NOT NULL,
+  `session_id` text,
+  `directory` text NOT NULL,
+  `provider` text NOT NULL,
+  `title` text NOT NULL,
+  `entry` text NOT NULL,
+  `url` text NOT NULL,
+  `visibility` text,
+  `destination` text,
+  `manifest` text DEFAULT '{"spa":false,"bindings":[],"crons":[]}' NOT NULL,
+  `receipt` text,
+  `time_created` integer NOT NULL,
+  `time_updated` integer NOT NULL
+);
 CREATE TABLE `automation` (
   `id` text PRIMARY KEY,
   `project_id` text NOT NULL,
@@ -57,6 +74,40 @@ CREATE TABLE `automation` (
   `time_created` integer NOT NULL,
   `time_updated` integer NOT NULL
 );
+CREATE TABLE `blob_v2` (
+  `id` text PRIMARY KEY,
+  `session_id` text,
+  `hash` text NOT NULL,
+  `mime` text NOT NULL,
+  `bytes` integer NOT NULL,
+  `name` text,
+  `width` integer,
+  `height` integer,
+  `duration_ms` integer,
+  `metadata` text,
+  `time_created` integer NOT NULL,
+  `time_updated` integer NOT NULL
+);
+CREATE TABLE `codemode_repl_blob_ref` (
+  `session_id` text NOT NULL,
+  `hash` text NOT NULL,
+  CONSTRAINT `codemode_repl_blob_ref_pk` PRIMARY KEY(`session_id`, `hash`),
+  CONSTRAINT `fk_codemode_repl_blob_ref_session_id_session_v2_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session_v2`(`id`) ON DELETE CASCADE
+);
+CREATE TABLE `codemode_repl_blob` (
+  `hash` text PRIMARY KEY,
+  `bytes` integer NOT NULL,
+  `data` blob NOT NULL
+);
+CREATE TABLE `codemode_repl_session` (
+  `session_id` text PRIMARY KEY,
+  `visible_seq` integer NOT NULL,
+  `root_blob` blob NOT NULL,
+  `bytes` integer NOT NULL,
+  `metadata` text,
+  `time_updated` integer NOT NULL,
+  CONSTRAINT `fk_codemode_repl_session_session_id_session_v2_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session_v2`(`id`) ON DELETE CASCADE
+);
 CREATE TABLE `credential` (
   `id` text PRIMARY KEY,
   `integration_id` text,
@@ -67,6 +118,17 @@ CREATE TABLE `credential` (
   `active` integer,
   `time_created` integer NOT NULL,
   `time_updated` integer NOT NULL
+);
+CREATE TABLE `env_secret` (
+  `id` text PRIMARY KEY,
+  `name` text NOT NULL,
+  `scope` text NOT NULL,
+  `scope_key` text NOT NULL,
+  `project_id` text,
+  `value` text NOT NULL,
+  `time_created` integer NOT NULL,
+  `time_updated` integer NOT NULL,
+  CONSTRAINT `fk_env_secret_project_id_project_id_fk` FOREIGN KEY (`project_id`) REFERENCES `project`(`id`) ON DELETE CASCADE
 );
 CREATE TABLE `event_sequence` (
   `aggregate_id` text PRIMARY KEY,
@@ -187,6 +249,7 @@ CREATE TABLE `session_inbox` (
   `type` text NOT NULL,
   `payload` text NOT NULL,
   `delivery` text NOT NULL,
+  `wake_on_restart` integer DEFAULT false NOT NULL,
   `enqueued_seq` integer NOT NULL,
   `time_created` integer NOT NULL,
   CONSTRAINT `fk_session_inbox_session_id_session_v2_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session_v2`(`id`) ON DELETE CASCADE
@@ -254,6 +317,13 @@ CREATE TABLE `session_v2` (
   `resume_attempts` integer DEFAULT 0 NOT NULL,
   CONSTRAINT `fk_session_v2_project_id_project_id_fk` FOREIGN KEY (`project_id`) REFERENCES `project`(`id`) ON DELETE CASCADE
 );
+CREATE TABLE `space` (
+  `space` text NOT NULL,
+  `key` text NOT NULL,
+  `value` text,
+  `revision` integer NOT NULL,
+  CONSTRAINT `space_pk` PRIMARY KEY(`space`, `key`)
+);
 CREATE TABLE `workspace` (
   `id` text PRIMARY KEY,
   `provider` text NOT NULL,
@@ -269,9 +339,15 @@ CREATE TABLE `worktree` (
   CONSTRAINT `worktree_pk` PRIMARY KEY(`project_id`, `directory`),
   CONSTRAINT `fk_worktree_project_id_project_id_fk` FOREIGN KEY (`project_id`) REFERENCES `project`(`id`) ON DELETE CASCADE
 );
+CREATE INDEX `artifact_project_idx` ON `artifact` (`project_id`,`time_updated`);
+CREATE INDEX `artifact_session_idx` ON `artifact` (`session_id`);
 CREATE INDEX `automation_project_idx` ON `automation` (`project_id`);
 CREATE INDEX `automation_session_idx` ON `automation` (`session_id`);
 CREATE INDEX `automation_active_idx` ON `automation` (`next_due_at`) WHERE "automation"."status" = 'active';
+CREATE INDEX `blob_v2_hash_idx` ON `blob_v2` (`hash`);
+CREATE INDEX `blob_v2_session_idx` ON `blob_v2` (`session_id`,`time_created`) WHERE "blob_v2"."session_id" is not null;
+CREATE INDEX `codemode_repl_blob_ref_hash_idx` ON `codemode_repl_blob_ref` (`hash`);
+CREATE UNIQUE INDEX `env_secret_scope_key_name_idx` ON `env_secret` (`scope_key`,`name`);
 CREATE UNIQUE INDEX `event_aggregate_seq_idx` ON `event` (`aggregate_id`,`seq`);
 CREATE INDEX `event_aggregate_type_seq_idx` ON `event` (`aggregate_id`,`type`,`seq`);
 CREATE INDEX `job_session_idx` ON `job` (`session_id`);
@@ -290,6 +366,9 @@ CREATE INDEX `session_message_time_created_idx` ON `session_message` (`time_crea
 CREATE INDEX `session_part_session_message_idx` ON `session_part` (`session_id`,`message_id`,`ordinal`);
 CREATE INDEX `session_v2_project_idx` ON `session_v2` (`project_id`);
 CREATE INDEX `session_v2_workspace_idx` ON `session_v2` (`workspace_id`);
-CREATE INDEX `session_v2_parent_idx` ON `session_v2` (`parent_id`);
+CREATE INDEX `session_v2_parent_time_updated_idx` ON `session_v2` (`parent_id`,`time_updated`);
 CREATE INDEX `session_v2_time_suspended_idx` ON `session_v2` (`time_suspended`) WHERE "session_v2"."time_suspended" is not null;
+CREATE INDEX `space_revision_idx` ON `space` (`space`,`revision`);
+CREATE INDEX `space_live_idx` ON `space` (`space`,`revision`) WHERE "space"."value" is not null;
+CREATE INDEX `space_tombstone_idx` ON `space` (`space`,`revision`,`value`) WHERE "space"."value" is null;
 CREATE TABLE IF NOT EXISTS "migration" (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL);

@@ -262,9 +262,9 @@ func TestOpencodeCleanFailsClosed(t *testing.T) {
 	}
 }
 
-// opencodeFixture is opencode 2.4.1's own schema, as its release makes a
+// opencodeFixture is opencode 2.5.1's own schema, as its release makes a
 // new database; Maintaining says when to refresh it.
-const opencodeFixture = "testdata/opencode-2.4.1.sql"
+const opencodeFixture = "testdata/opencode-2.5.1.sql"
 
 // The secrets of the kv rows plantSchemaRows adds: an organization's
 // remote config, which opencode fetched with its well-known login.
@@ -335,7 +335,7 @@ func plantSchemaRows(t *testing.T, db string, emptied, kept []string) []string {
 	return append(keptValues, "devvm-kept-org.example", "devvm-kept-manifest")
 }
 
-// opencodeClean's copy of a database made from opencode 2.4.1's own
+// opencodeClean's copy of a database made from opencode 2.5.1's own
 // schema, a row planted in each table: no byte of it holds a value of a
 // table that holds logins or the remote config a well-known login
 // fetched, and every other table's row, the session's among them, is
@@ -348,7 +348,11 @@ func plantSchemaRows(t *testing.T, db string, emptied, kept []string) []string {
 // session_inbox, a session's queued messages, are emptied
 // (opencodeUnattended); a session's permission rules lose their allow
 // rules, a suspended session no longer resumes on its own, and a project
-// loses its commands (opencodeNulled).
+// loses its commands (opencodeNulled). opencode 2.5's env_secret, the
+// values you typed for its request_secret tool, and space, the store its
+// server's clients write what they like into, are emptied; its
+// artifacts, its media's catalog (blob_v2) and each session's Code Mode
+// state are a session's, kept.
 func TestOpencodeCleanSchema(t *testing.T) {
 	needSqlite(t)
 	schema, err := os.ReadFile(opencodeFixture)
@@ -356,11 +360,12 @@ func TestOpencodeCleanSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	emptied := []string{
-		"account", "account_state", "automation", "control_account", "credential", "job", "machine", "permission", "session_inbox",
+		"account", "account_state", "automation", "control_account", "credential", "env_secret", "job", "machine", "permission",
+		"session_inbox", "space",
 	}
 	kept := []string{
-		"blob", "blob_ref", "event", "event_sequence", "instruction_blob", "instruction_entry",
-		"instruction_state", "project", "project_directory",
+		"artifact", "blob", "blob_ref", "blob_v2", "codemode_repl_blob", "codemode_repl_blob_ref", "codemode_repl_session",
+		"event", "event_sequence", "instruction_blob", "instruction_entry", "instruction_state", "project", "project_directory",
 		"session_message", "session_part", "session_v2", "workspace", "worktree",
 	}
 	dir := t.TempDir()

@@ -56,12 +56,16 @@ var opencodeDBs = []string{"opencode*.db", "opencode*.db-wal", "opencode*.db-shm
 // access and refresh tokens) and account_state, an earlier opencode's
 // session_share (each share's secret), opencode 2.4's machine (the public
 // key each machine it paired logs in to its home with, the VM's own as
-// a machine, as its home key is: agents.Def's HistoryOwn), and any other
-// table whose name or a column's says it holds one, so a table a later
-// opencode adds for its logins is picked too. testdata/opencode-2.4.1.sql
-// is opencode's own schema, which TestOpencodeCleanSchema checks it
-// against.
-const opencodeLogins = `type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\' AND (name = 'machine' OR ` +
+// a machine, as its home key is: agents.Def's HistoryOwn), opencode 2.5's
+// space (a store that any client of its server writes values of its own
+// into, which opencode never reads, so they can be a client's tokens; a
+// copy of it also carries its database's epoch, which opencode says a
+// restored database must reset), and any other table whose name or a
+// column's says it holds one, such as opencode 2.5's env_secret, so a
+// table a later opencode adds for its logins is picked too.
+// testdata/opencode-2.5.1.sql is opencode's own schema, which
+// TestOpencodeCleanSchema checks it against.
+const opencodeLogins = `type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\' AND (name IN ('machine', 'space') OR ` +
 	`name LIKE '%credential%' OR name LIKE '%account%' OR name LIKE '%auth%' OR name LIKE '%secret%' ` +
 	`OR name LIKE '%token%' OR name LIKE '%share%' OR name IN (SELECT m.name FROM sqlite_master m ` +
 	`JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND lower(c.name) IN ('secret', 'access_token', ` +

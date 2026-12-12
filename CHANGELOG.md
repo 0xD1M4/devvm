@@ -140,6 +140,7 @@ Each change links its section on [the 0.2.1 page](https://devvm.dev/docs/release
 - `devvm agent save` no longer refuses a VM whose `~/.config/opencode` holds a `bun.lock` or another file the store doesn't keep, which stays in the VM ([details](https://devvm.dev/docs/releases/0.2.1/#opencodes-lock-files-in-a-save)).
 - opencode in a VM gets no API key that its proxy doesn't put in, unless you list the provider in `config.toml`'s `[pass-keys]` ([Codex and opencode logins](https://devvm.dev/docs/using/coding-agents/#codex-and-opencode-logins), [details](https://devvm.dev/docs/releases/0.2.1/#what-a-vms-copy-of-a-login-holds), [#30](https://github.com/devvmhq/devvm/pull/30), [77d2b20](https://github.com/devvmhq/devvm/commit/77d2b202aba574c076402e4e240bf6a25118b475)).
 - `devvm agent import` now copies or names opencode's links, as it does the other agents', where it dropped them without a word ([details](https://devvm.dev/docs/releases/0.2.1/#opencodes-links-at-import), [a992eea](https://github.com/devvmhq/devvm/commit/a992eea85061e890bd94dbca8196a5eb7146f13a)).
+- History exports and imports now empty opencode 2.5's `space` table, a store any client of opencode's server can keep its tokens in, as they empty the values you typed for its `request_secret` tool ([details](https://devvm.dev/docs/releases/0.2.1/#opencode-25s-tables-in-history-exports)).
 
 </details>
 <details><summary>If you use --clone</summary>
