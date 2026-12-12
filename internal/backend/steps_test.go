@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"slices"
@@ -178,17 +179,22 @@ func TestTakeSlim(t *testing.T) {
 	}
 }
 
-// procSteps runs Exec as a real process that writes "files" and ends, with
-// the short grace for its output after it ends that a backend gives
-// (Lima's is a second), and closes ran once it has.
+// procSteps runs Exec as a real process that writes "files" and ends, or
+// runs script, with the short grace for its output after it ends that a
+// backend gives (Lima's is a second), and closes ran once it has.
 type procSteps struct {
 	fakeSteps
-	ran chan struct{}
+	ran    chan struct{}
+	script string
 }
 
 func (p *procSteps) Exec(ctx context.Context, _ []string, o ExecOpts) error {
 	defer close(p.ran)
-	cmd := exec.CommandContext(ctx, "sh", "-c", "printf files")
+	script := p.script
+	if script == "" {
+		script = "printf files"
+	}
+	cmd := exec.CommandContext(ctx, "sh", "-c", script) //nolint:gosec // the test's own scripts
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = o.Stdout, o.Stderr, time.Millisecond
 	return cmd.Run()
 }
@@ -213,6 +219,63 @@ func TestTakeOutSlowTake(t *testing.T) {
 	}, msg.SlimTakeFailed(p.VM()))
 	if err != nil || took != "files" {
 		t.Errorf("took %q, %v; logged %q", took, err, p.log.String())
+	}
+}
+
+// takeFiles is a take that reads the five bytes of "files", the whole of
+// the tar procSteps' scripts give back, and is done.
+func takeFiles(r io.Reader) error {
+	b := make([]byte, 5)
+	if _, err := io.ReadFull(r, b); err != nil || string(b) != "files" {
+		return fmt.Errorf("took %q, %w", b, err)
+	}
+	return nil
+}
+
+// takeWithin runs takeOut on p with drain and take, and fails the test
+// when it takes longer than within: the real-process tests of each bound
+// on the take. (Their kind's one real-process test: a child holding the
+// pipe is a process's.)
+func takeWithin(ctx context.Context, t *testing.T, p *procSteps, drain, within time.Duration, take func(io.Reader) error) error {
+	t.Helper()
+	start := time.Now()
+	err := takeOut(ctx, p, []string{"tar"}, take, msg.SlimTakeFailed(p.VM()), drain)
+	if d := time.Since(start); d > within {
+		t.Errorf("took %v, want at most %v: %v; logged %q", d, within, err, p.log.String())
+	}
+	return err
+}
+
+// A child the build's command leaves holding its output, as limactl
+// shell's ssh can, holds the take's drain only for the drain's bound once
+// the command has ended: the take still gets what came back.
+func TestTakeOutDrainBound(t *testing.T) {
+	p := &procSteps{ran: make(chan struct{}), script: "(sleep 5 2>/dev/null &); printf files"}
+	if err := takeWithin(t.Context(), t, p, 300*time.Millisecond, 3*time.Second, takeFiles); err != nil {
+		t.Errorf("%v; logged %q", err, p.log.String())
+	}
+}
+
+// A VM that gives back its tar and then never stops writing holds the
+// take only for the drain's bound: then the read end closes, and its
+// command gets a broken pipe and fails.
+func TestTakeOutEndlessWriter(t *testing.T) {
+	p := &procSteps{ran: make(chan struct{}), script: "printf files; while printf x; do :; done"}
+	if err := takeWithin(t.Context(), t, p, 300*time.Millisecond, 3*time.Second, takeFiles); msg.IDOf(err) != "slim_take_failed" {
+		t.Errorf("a VM that never ends its tar: %v; logged %q", err, p.log.String())
+	}
+}
+
+// An interrupted take ends at once, though a child of the command, which
+// the interrupt doesn't kill, as it doesn't kill limactl shell's ssh,
+// still writes: the drain's minute never starts.
+func TestTakeOutInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	p := &procSteps{ran: make(chan struct{}), script: "(while printf x; do sleep 0.01; done &); sleep 30"}
+	time.AfterFunc(300*time.Millisecond, cancel)
+	err := takeWithin(ctx, t, p, time.Minute, 5*time.Second, func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
+	if msg.IDOf(err) != "slim_take_failed" {
+		t.Errorf("an interrupted take: %v", err)
 	}
 }
 

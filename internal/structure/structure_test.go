@@ -388,7 +388,7 @@ func devvmGoroutineSites() map[string]string {
 		"internal/backend/lima/buildproxy.go: buildProxy":   detached + "the build VM's logs' keeper (vmlog.KeepVM), which the build's done or the end of its context stops",
 		"internal/vmlog/rotate.go: Keep":                    "Keep's wg.Wait, each log's look ending with ctx",
 		"internal/backend/steps.go: SendPackages":           "SendPackages, on sent, once the build's tar has stopped reading and the pipe is closed",
-		"internal/backend/steps.go: TakeOut":                "TakeOut, on taken, once the build's tar has ended and the pipe is closed, or takeDrain after",
+		"internal/backend/steps.go: takeOut":                "takeOut, on taken, once the build's tar has ended and the pipe is closed, or drain after the take or the command ends, or at once when ctx ends (the AfterFunc, which takeOut's deferred stop ends)",
 		"internal/backend/lima/qemu.go: Connect":            detached + "QEMU's side to the connection, which ends as Connect closes it; devvm _qemu connect exits once Connect returns",
 		"internal/cli/release.go: releaseNotice":            detached + "the release check's refresh, which the run waits for up to releaseWait and then leaves: the run's context and the fetch client's timeout bound it",
 		"internal/cli/kernel.go: kernelNotice":              detached + "the daily kernel check's refresh, which the run waits for up to releaseWait and then leaves: the run's context and the check's own timeout bound it",

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/devvmhq/devvm/internal/image"
@@ -184,9 +185,11 @@ func TakeSlim(ctx context.Context, r Steps, s *Slim) (SlimFiles, error) {
 }
 
 // takeDrain is how long take may still read the command's output once
-// the command has ended: what's left then is what the pipe holds, but a
-// child the command left behind, such as limactl shell's ssh, can hold
-// the pipe open, and the take ends at most this long after.
+// the command has ended, and how long what take leaves unread is drained
+// once it returns: what's left then is what the pipe holds, but a child
+// the command left behind, such as limactl shell's ssh, can hold the pipe
+// open, or the VM can go on writing past its tar's end, and the take ends
+// at most this long after.
 const takeDrain = time.Minute
 
 // TakeOut hands take the standard output of argv, a command of the
@@ -198,23 +201,47 @@ const takeDrain = time.Minute
 // command's output after it ends (Lima's Exec gives a second) would cut a
 // slow take's last bytes off.
 func TakeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) error, failed msg.M) error {
+	return takeOut(ctx, r, argv, take, failed, takeDrain)
+}
+
+// takeOut is TakeOut, with drain for takeDrain. The read end's deadline
+// only ever moves closer: drain after the command ends, drain after take
+// returns, and now once ctx ends, so an interrupted build stops reading
+// at once though a child of the command still writes.
+func takeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) error, failed msg.M, drain time.Duration) error {
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return failed.Because(err)
 	}
 	defer func() { _ = pr.Close() }()
+	var mu sync.Mutex
+	var deadline time.Time
+	until := func(at time.Time) {
+		mu.Lock()
+		defer mu.Unlock()
+		if deadline.IsZero() || at.Before(deadline) {
+			deadline = at
+			_ = pr.SetReadDeadline(at)
+		}
+	}
+	stop := context.AfterFunc(ctx, func() { until(time.Now()) })
+	defer stop()
 	taken := make(chan error, 1)
 	go func() {
 		err := take(pr)
-		// What's left unread is drained, so the build's tar ends.
+		// What's left unread is drained, so the build's tar ends, for at
+		// most drain: then the read end closes, and a VM still writing
+		// gets a broken pipe, which ends its command.
+		until(time.Now().Add(drain))
 		_, _ = io.Copy(io.Discard, pr)
+		_ = pr.Close()
 		taken <- err
 	}()
 	// The tar's own error output goes to the run log, and so does either
 	// side's failure.
 	err = r.Exec(ctx, argv, ExecOpts{Stdout: pw, Stderr: r.Log()})
 	_ = pw.Close()
-	_ = pr.SetReadDeadline(time.Now().Add(takeDrain))
+	until(time.Now().Add(drain))
 	terr := <-taken
 	if err != nil || terr != nil {
 		_, _ = fmt.Fprintf(r.Log(), "taking what the build gave back out of %s: the VM's tar: %v; reading it: %v\n", r.VM(), err, terr)
