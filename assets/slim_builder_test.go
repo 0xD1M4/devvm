@@ -131,6 +131,26 @@ esac`)
 	}
 }
 
+// build.sh finish fails when apt has a version of a kernel at any
+// priority but -1 in the root, a phased update's included, which apt-cache
+// policy marks after its priority, even when apt-get wouldn't install it.
+func TestSlimFinishPhasedKernel(t *testing.T) {
+	h := newSlimHarness(t)
+	h.lend(t, "rm", "mkdir", "find", "awk", "sed")
+	h.fake(t, "chroot", `case $* in
+*"apt-cache policy"*) printf '  Candidate: 1.0\n  Version table:\n     2.0 500 (phased 70%%)\n     1.0 -1\n' ;;
+*"apt-get install -s"*) exit 1 ;;
+esac`)
+	must(t, os.MkdirAll(filepath.Join(h.dir, "files"), 0o750))
+	must(t, os.WriteFile(filepath.Join(h.dir, "files", "install.sh"), []byte("exit 0\n"), 0o600))
+	h.lend(t, "bash")
+	must(t, os.MkdirAll(filepath.Join(h.dir, "out"), 0o750))
+	must(t, os.WriteFile(filepath.Join(h.dir, "out", "bundle.txt"), []byte("release 7.0.0-44-generic\n"), 0o600))
+	if out, code := h.exit(t, slimBash(t), "build.sh", "finish"); code == 0 || !strings.Contains(out, "linux-image-generic 2.0 has priority 500 in the root, not -1") {
+		t.Errorf("a phased kernel at 500: exit %d: %s", code, out)
+	}
+}
+
 // devvm's sources files name Ubuntu's archive for their architecture,
 // each suite the build's, signed by the root's own keyring.
 func TestSlimSourcesFiles(t *testing.T) {
@@ -160,8 +180,11 @@ func TestSlimSourcesFiles(t *testing.T) {
 type toolsMachine struct {
 	installed             map[string]string
 	none, stuck, unlisted []string
-	uris                  string
-	replay                bool
+	// phased are the packages whose source's version is a phased update,
+	// which apt-cache policy marks after its priority.
+	phased []string
+	uris   string
+	replay bool
 }
 
 // snapshotURIs is the snapshot's address in toolsMachine's source.
@@ -222,7 +245,8 @@ policy) echo "$2:"
   if [ -n "$have" ] && [ "$have" != "$listed" ]; then echo " *** $have 100"; echo "        100 /var/lib/dpkg/status"; fi
   if [ -n "$listed" ]; then
     mark="    "; [ "$have" = "$listed" ] && mark=" ***"
-    echo "$mark $listed $pin"; printf '       %4s %s resolute/main amd64 Packages\n' "$pin" `+shellQuote(src)+`
+    ph=; case " `+strings.Join(m.phased, " ")+` " in *" $2 "*) ph=" (phased 70%)" ;; esac
+    echo "$mark $listed $pin$ph"; printf '       %4s %s resolute/main amd64 Packages\n' "$pin" `+shellQuote(src)+`
   fi ;;
 esac`)
 	h.fake(t, "dpkg-query", `f=$T/installed/$3; [ -f "$f" ] || exit 1; IFS= read -r v < "$f"; printf %s "$v"`)
@@ -298,6 +322,21 @@ func TestSlimTools(t *testing.T) {
 		h := toolsHarness(t, c.m)
 		if out, code := h.exit(t, slimBash(t), "build.sh", "tools"); code == 0 || !strings.Contains(out, c.want) {
 			t.Errorf("%s: exit %d: %s", c.name, code, out)
+		}
+	}
+}
+
+// A package whose snapshot version is a phased update, which apt-cache
+// policy prints as "2.0 1001 (phased 70%)", is the snapshot's all the
+// same: the tools move to it, whatever the build VM's phase.
+func TestSlimToolsPhased(t *testing.T) {
+	h := toolsHarness(t, toolsMachine{installed: map[string]string{"libfoo": "3.0"}, phased: []string{"libfoo", "mmdebstrap"}, uris: snapshotURIs})
+	if out, code := h.exit(t, slimBash(t), "build.sh", "tools"); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	for _, p := range []string{"libfoo", "mmdebstrap"} {
+		if v, err := os.ReadFile(filepath.Join(h.dir, "installed", p)); err != nil || string(v) != "2.0" { //nolint:gosec // G304: the harness's own folder
+			t.Errorf("%s at %q, %v", p, v, err)
 		}
 	}
 }

@@ -153,6 +153,8 @@ candidate() {
   local replay=
   replaying && replay=1
   apt-cache policy "$1" | awk -v src="$2" -v replay="$replay" '
+    # A phased update is a version of the snapshot like any other: apt marks it after its priority.
+    { sub(/ \(phased [0-9]+%\)$/, "") }
     /^  Candidate: / { want = $2; next }
     /^ \*\*\* / || /^     [^ ]/ {
       cur = $(NF - 1) == want && $NF == 1001
@@ -400,6 +402,7 @@ finish() {
   # lists hold only what was recorded, which the first two always are.
   for p in linux-image-generic "linux-image-unsigned-$rel" "linux-image-$rel" linux-generic; do
     chroot "$ROOT" apt-cache policy "$p" | awk -v p="$p" -v need="$([[ $p == linux-image-generic || $p == linux-image-unsigned-* ]] && echo 1)" '
+      { sub(/ \(phased [0-9]+%\)$/, "") }
       /^ +(\*\*\* )?[0-9][^ ]* -?[0-9]+$/ { n++; if ($NF != "-1") { print "devvm: " p " " $(NF-1) " has priority " $NF " in the root, not -1" > "/dev/stderr"; bad = 1 } }
       END { if (need && !n) print "devvm: apt has no version of " p > "/dev/stderr"; exit bad || (need && !n) }'
     ! chroot "$ROOT" apt-get install -s -q "$p" >/dev/null 2>&1 || die "apt could install $p in the root"
