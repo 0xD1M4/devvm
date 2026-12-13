@@ -6,8 +6,8 @@
 # its ID, folder, tier, transparent mode, ports, shared tools, both
 # secrets, links, .git protection and, on Linux, the cache mode
 # 0.2.0-rc.1 chose. Its shared tools' lock, which 0.2.0-rc.1 resolved with
-# its own mise, is resolved again with today's before a tool is built
-# from it. app stays legacy under the sandbox's DEVVM_LAYOUT=legacy, and
+# its own mise, is resolved again with today's at app's first launch,
+# before any update and with no daily check. app stays legacy under the sandbox's DEVVM_LAYOUT=legacy, and
 # then devvm's own layout builds a slim base and moves app to it. web, a
 # --clone VM, is refused before anything changes, so its clone's work
 # stays, and devvm layer add moves scratch to a slim layer of its own.
@@ -27,9 +27,28 @@ vm_name APP app
 vm_name WEB web
 vm_name SCRATCH scratch
 
-# The shared tools' lock 0.2.0-rc.1 resolved names no mise.
+# The shared tools' lock 0.2.0-rc.1 resolved names no mise, so app's
+# first launch, before any update and with no daily check, resolves it
+# again with today's mise before it uses it.
 ! grep 'resolved with mise' $DATA/mise.lock.toml
-cp $DATA/mise.lock $WORK/lock-before
+cd $HOME/src/app
+env DEVVM_NO_TOOL_CHECK=1
+stub_reset
+exec devvm
+stdout '^==> resolving_tools$'
+! stdout checking_tools
+stub_calls
+stdout '^mise lock --platform '
+grep 'resolved with mise' $DATA/mise.lock.toml
+# Once resolved, the next launch uses it as it is.
+exec devvm stop
+stub_reset
+exec devvm
+! stdout 'resolving_tools|checking_tools'
+stub_calls
+! stdout '^mise lock '
+exec devvm stop
+env DEVVM_NO_TOOL_CHECK=
 
 # web: refused as every remake refuses a --clone VM, before anything runs.
 cd $HOME/src/web
@@ -69,8 +88,7 @@ stdout '==> remade image=base vm=devvm-app-[0-9a-f]{14}$'
 stub_calls
 stdout 'limactl stop devvm-app-[0-9a-f]{14}\n(.*\n)*limactl rename --tty=false devvm-app-[0-9a-f]{14} devvm-[0-9a-f]{14}-old\n(.*\n)*limactl clone --tty=false devvm-img-[0-9a-f]+ devvm-app-[0-9a-f]{14} .*\n(.*\n)*.*tar -xzf - --skip-old-files.*\n(.*\n)*limactl delete -f devvm-[0-9a-f]{14}-old\n'
 
-# The tools' lock was resolved again, with today's mise, before the tools
-# were built from it.
+# The tools' lock still names today's mise.
 grep 'resolved with mise' $DATA/mise.lock.toml
 
 # What it kept, and the new image.
