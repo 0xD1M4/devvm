@@ -74,7 +74,7 @@ A link stays with the VM it was made for, because devvm records the target VM's 
 
 ### A link joins the two VMs' trust
 
-Code in the client can often run code in the target through the target's own service, such as Postgres's `COPY … TO PROGRAM`. It then has whatever the target has: its network, the secrets it may use and its project folder. devvm doesn't stop that, because it's what the service itself allows. So add a link only between VMs you'd trust with each other's reach, and publish only the ports that you mean other VMs to use. [Network tiers](../safety/network.md#links-between-vms) explains what this means for each tier.
+Code in the client can often run code in the target through the target's own service, such as Postgres's `COPY … TO PROGRAM`. It then has whatever the target has, which is its network, the secrets it may use and its project folder. devvm doesn't stop that, because it's what the service itself allows. So add a link only between VMs you'd trust with each other's reach, and publish only the ports that you mean other VMs to use. [Network tiers](../safety/network.md#links-between-vms) explains what this means for each tier.
 
 ## Links and network tiers
 

@@ -56,7 +56,7 @@ devvm turns the first two off in each editor's settings for the VM, which are `~
 
 Those settings only cover ordinary use:
 
-- The VM can turn the three back on, and setting them in your own settings on this machine doesn't stop it: in VS Code, the settings on the remote machine and the opened folder's `.vscode/settings.json`, both of which the VM can write, take precedence over yours for all three. Only a policy that an administrator sets takes precedence over the VM's.
+- The VM can turn the three back on, and setting them in your own settings on this machine doesn't stop it. In VS Code, the settings on the remote machine and the opened folder's `.vscode/settings.json`, both of which the VM can write, take precedence over yours for all three. Only a policy that an administrator sets takes precedence over the VM's.
 - Even with port forwarding off, an extension or a URL that the editor opens can still forward a port.
 - Cursor is built on VS Code, so it most likely works the same way, though devvm hasn't checked it.
 

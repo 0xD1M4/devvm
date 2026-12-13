@@ -98,7 +98,7 @@ check=$(mktemp -d /var/tmp/check.XXXXXX)                 # short, as Lima's sock
 chmod -R u+w "$check" && rm -rf "$check"                   # once you're done
 ```
 
-The build here builds the kernel too, and it refuses to keep a kernel whose files differ from the downloaded one's, so a build that finishes has the published kernel's bytes ([downloading the published base](../internals/images.md#downloading-the-published-base)).
+The build here also builds the kernel, and it refuses to keep a kernel whose files differ from the downloaded one's, so a build that finishes has the published kernel's bytes ([downloading the published base](../internals/images.md#downloading-the-published-base)).
 
 ## More on staying safe
 

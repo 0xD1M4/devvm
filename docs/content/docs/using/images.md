@@ -159,7 +159,7 @@ base is built in the slim layout, which [building the slim base](../internals/im
 
 ### Where base comes from
 
-The first time devvm needs base on this machine, it downloads devvm's published base when it can: base's root and its kernel, built from your devvm's own recipe by two builders of devvm's, GitHub's CI and a machine of the maintainer's, and signed by two of devvm's three base keys. That's about 385 MB, less than half of what a build downloads, and devvm checks every file before it uses any of it ([what a downloaded base trusts](../safety/_index.md#a-downloaded-base)). When devvm can't download it, it says why in one line and builds base on this machine instead:
+The first time devvm needs base on this machine, it downloads devvm's published base when it can. That's base's root and its kernel, which two builders of devvm's, GitHub's CI and a machine of the maintainer's, built from your devvm's own recipe, and which two of devvm's three base keys signed. That's about 385 MB, less than half of what a build downloads, and devvm checks every file before it uses any of it ([what a downloaded base trusts](../safety/_index.md#a-downloaded-base)). When devvm can't download it, it says why in one line and builds base on this machine instead:
 
 | devvm says | Why |
 | --- | --- |
@@ -189,7 +189,7 @@ devvm clone off; devvm clone on  # a --clone VM: clone off offers to fetch the c
 devvm ls --json               # each VM's layout, legacy or slim
 ```
 
-A VM that a devvm older than 0.2.1 made is on the legacy layout: a disk of its own copied from Ubuntu's cloud image with base's packages, booted through GRUB and cloud-init. It keeps working as it is until you move it, and the first launch of such a VM on this machine says once that new VMs get the slim layout and how to move it. Its image is outdated from then on, so `devvm update` asks to make it again on the slim layout, as for any [outdated VM](#outdated-vms):
+A VM that a devvm older than 0.2.1 made is on the legacy layout, which gives it a disk of its own copied from Ubuntu's cloud image with base's packages, booted through GRUB and cloud-init. It keeps working as it is until you move it, and the first launch of such a VM on this machine says once that new VMs get the slim layout and how to move it. Its image is outdated from then on, so `devvm update` asks to make it again on the slim layout, as for any [outdated VM](#outdated-vms):
 
 - It keeps the VM's home folder, the project folder and its settings, and it keeps the old VM aside until the new one has started, so a step that fails puts the old one back ([what a VM made again keeps](#what-a-vm-made-again-keeps)).
 - Everything else on the VM's disk is lost, such as the packages you installed with apt, programs installed outside your home, and Docker's images. A script that runs `devvm update --force` moves each legacy VM the first time it runs, so leave `--force` out until you're ready.

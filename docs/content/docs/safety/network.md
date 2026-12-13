@@ -41,7 +41,7 @@ devvm network none         # give this folder's VM the none tier
 devvm network              # show its tier and its allowlist
 ```
 
-`--network TIER` chooses a new VM's tier, and `devvm network` with a tier changes an existing VM's ([choosing a tier](#choosing-a-tier)). A higher tier is stricter, and a VM on any tier but open is confined: it reaches nothing but its proxy, and a direct connection from it fails. A VM can also start on the internet tier while it [learns the hosts it needs](#learning-the-hosts-a-vm-needs), and then go to the allowlist tier with the ones you choose.
+`--network TIER` chooses a new VM's tier, and `devvm network` with a tier changes an existing VM's ([choosing a tier](#choosing-a-tier)). A higher tier is stricter, and a VM on any tier but open is confined, which means it reaches only its proxy and a direct connection from it fails. A VM can also start on the internet tier while it [learns the hosts it needs](#learning-the-hosts-a-vm-needs), and then go to the allowlist tier with the ones you choose.
 
 An open VM runs on its backend's own network, so it reaches this machine and your LAN directly, as a VM without a proxy would. It still gets only a placeholder for each secret it may use, so a request that goes around its proxy carries no secret, and every launch checks that its proxy is set in the VM and answers it ([an open VM](../internals/network.md#starting-a-vm-on-its-tier)).
 
@@ -77,7 +77,7 @@ devvm network -g        # show what new VMs get, and where it came from
 - devvm reads the saved tier only when it creates a VM, so the VMs you already have keep their own tier, and `--network` still chooses for one new VM.
 - You can also set it with `network` in [`config.toml`](../using/settings.md#configtoml), which wins over the saved tier, and then `devvm network -g` refuses to change it and names the file ([where a default comes from](../using/settings.md#where-a-default-comes-from)).
 
-Lima confines every VM to its proxy, so every VM can be on any tier, the docker layer's included. devvm never starts a VM on a confined tier with an open network, so if a VM's backend couldn't confine it, the VM could only be open: devvm would refuse to make it on any other tier unless you give `--network open`, and it would refuse to give it any other tier with `devvm network` ([when a backend lacks something](../backends/_index.md#when-a-backend-lacks-something)).
+Lima confines every VM to its proxy, so every VM can be on any tier, the docker layer's included. devvm never starts a VM on a confined tier with an open network, so if a VM's backend couldn't confine it, the VM could only be open. devvm would refuse to make it on any other tier unless you give `--network open`, and it would refuse to give it any other tier with `devvm network` ([when a backend lacks something](../backends/_index.md#when-a-backend-lacks-something)).
 
 | | |
 | --- | --- |
@@ -155,9 +155,9 @@ A host starts ticked only when it's on port 443 and belongs to a package registr
 - Docker Hub's and GitHub's container registries
 - the agents' APIs, `api.anthropic.com` and `api.openai.com`
 
-A registry's packages are its users', but they only get there through the registry's own upload, with a token. Nothing else makes a host start ticked: not a domain where anyone can get a subdomain or a page, such as `github.io`, `googleapis.com`, `amazonaws.com` or `pypi.org`, which takes uploads, not a host beside one your rules or your secrets name, and not one beside a host an earlier lock added. So `files.pythonhosted.org:443` starts ticked, while `files.pythonhosted.org:8080`, `docs.google.com` and `evil.github.io` don't. Every other host starts unticked, and so does every host when the list has more than 30, so read the list, or `devvm network lock --json`, before you tick them.
+A registry's packages are its users', but they only get there through the registry's own upload, with a token. Nothing else makes a host start ticked. A domain where anyone can get a subdomain or a page, such as `github.io`, `googleapis.com`, `amazonaws.com` or `pypi.org`, which takes uploads, starts unticked, and so does a host beside one your rules or your secrets name, or beside a host an earlier lock added. So `files.pythonhosted.org:443` starts ticked, while `files.pythonhosted.org:8080`, `docs.google.com` and `evil.github.io` don't. Every other host starts unticked, and so does every host when the list has more than 30, so read the list, or `devvm network lock --json`, before you tick them.
 
-A host that's an easy way to send data out is risky, and it always starts unticked. devvm's own rules leave all of them out too, so tick one only when the project needs it. These are risky:
+A host that's an easy way to send data out is risky, and it always starts unticked. devvm's own rules also leave all of them out, so tick one only when the project needs it. These are risky:
 
 - an address rather than a host name
 - a name with a punycode (`xn--`) label, which can look like another name
@@ -253,7 +253,7 @@ The VM's proxy reads devvm's built-in policies first and then your policy files,
 - `~/.local/share/devvm/vms/<hash>/policy`, the rules for that VM only, in the VM's own folder, which is named by the hash that the VM's name ends with, which [`devvm network allow`, `deny` and `rm`](#changing-rules) change;
 - the hosts of the VM's secrets and logins, and the host its agents log in at, such as Codex's and opencode's `auth.openai.com` and Claude Code's `platform.claude.com` and `console.anthropic.com`, on port 443, which devvm adds.
 
-The first three are built in: they come with devvm, inside its binary, so you can't edit them, and an upgrade of devvm is what changes them. To change what a VM reaches, add your own rules, and to keep a VM from a host that devvm's rules allow, add a deny, which beats any allow. devvm leaves storage and paste sites out of its defaults on purpose, because they're easy ways to send data out. Rules never come from the project folder, because the VM can write it. The proxy reads each of your files again when it changes, so an edit applies at once, from the next connection. [How it works](../internals/network.md#policy-files) lists where each policy comes from.
+The first three are built in. They come with devvm, inside its binary, so you can't edit them, and an upgrade of devvm is what changes them. To change what a VM reaches, add your own rules, and to keep a VM from a host that devvm's rules allow, add a deny, which beats any allow. devvm leaves storage and paste sites out of its defaults on purpose, because they're easy ways to send data out. Rules never come from the project folder, because the VM can write it. The proxy reads each of your files again when it changes, so an edit applies at once, from the next connection. [How it works](../internals/network.md#policy-files) lists where each policy comes from.
 
 ### Rules
 
@@ -393,7 +393,7 @@ And on this machine, `devvm network log` shows both:
 
 Learning stays by host: `devvm network lock` adds whole hosts, and you can narrow them afterwards with these flags ([learning the hosts a VM needs](#learning-the-hosts-a-vm-needs)). A line with a method that devvm doesn't know, such as `!api.github.com PSOT`, isn't a rule, so as a deny it makes the proxy deny everything until you fix it ([rules](#rules)). The shared Nix cache's own downloads from `cache.nixos.org` meet these rules too, as `GET`s of the paths the VM asked the cache for ([Nix](#nix)).
 
-A VM's proxy is the devvm binary that started it, which is the one from before an upgrade until the VM's next launch. A proxy from before rules by method and path reads such a rule as a line that isn't a rule: it skips an allow by method and path, and a deny by method and path makes it deny the VM everything, until it starts again. Likewise, once one of a VM's secrets goes in by method or by a path pattern, such a proxy puts none of the VM's secrets in. So when you add or remove such a rule, or change such a secret, while a VM's proxy runs from another devvm binary, or from one devvm can't tell, devvm warns you and names the VM, and running `devvm` in the VM's folder starts its proxy again.
+A VM's proxy is the devvm binary that started it, which is the one from before an upgrade until the VM's next launch. A proxy from before rules by method and path reads such a rule as a line that isn't a rule. It skips an allow by method and path, and a deny by method and path makes it deny the VM everything, until it starts again. Likewise, once one of a VM's secrets goes in by method or by a path pattern, such a proxy puts none of the VM's secrets in. So when you add or remove such a rule, or change such a secret, while a VM's proxy runs from another devvm binary, or from one devvm can't tell, devvm warns you and names the VM, and running `devvm` in the VM's folder starts its proxy again.
 
 ### devvm network --json
 
@@ -514,7 +514,7 @@ In a VM with the [`nix` layer](../using/images.md#nix), Nix's daemon makes most 
 Nix asks the proxy's shared cache, `http://devvm.proxy/nix`, before cache.nixos.org, so every VM with the layer shares the packages that any of them downloaded ([shared downloads](../using/toolchains.md#nix-projects), [the shared Nix cache](../internals/network.md#the-shared-nix-cache)):
 
 - The proxy fetches what the cache doesn't have from cache.nixos.org alone, and only while the VM's tier and rules let it reach `cache.nixos.org`. It keeps a package only when cache.nixos.org's signature on it checks, and the VM's Nix checks that signature again.
-- A VM can only make the proxy fetch from cache.nixos.org: the proxy refuses anything a VM sends to store, and every request that isn't for one of Nix's cache files.
+- A VM can only make the proxy fetch from cache.nixos.org, because the proxy refuses anything a VM sends to store, and every request that isn't for one of Nix's cache files.
 - Each request shows in `devvm network log` as `cache`, with whether it was a `hit`, `fetched`, or why it wasn't found. What one VM can learn of another through the cache is under [Attack vectors](attack-vectors.md#network).
 - An open VM has its proxy too, so it shares the cache as well, and its proxy fetches from cache.nixos.org for it.
 

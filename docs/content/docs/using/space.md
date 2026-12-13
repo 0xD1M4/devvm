@@ -157,7 +157,7 @@ Once a VM's state is gone, `devvm gc` treats its shared tools like any others. `
 
 ### VMs devvm has no state for
 
-A VM can also be the other way around: the backend has it, with devvm's label, but devvm has no state for it. Usually it belongs to another devvm, such as one run with another `XDG_DATA_HOME` for a test or a sandbox. `devvm space` names each one, with the data folder its label names. devvm never deletes one, because the other devvm may still use it, but the next tools build and `devvm gc` delete the build VMs that a killed or failed tools build left, `devvm-tools-build` to `devvm-tools-build-4`. To delete any other yourself:
+A VM can also be the other way around, when the backend has it, with devvm's label, but devvm has no state for it. Usually it belongs to another devvm, such as one run with another `XDG_DATA_HOME` for a test or a sandbox. `devvm space` names each one, with the data folder its label names. devvm never deletes one, because the other devvm may still use it, but the next tools build and `devvm gc` delete the build VMs that a killed or failed tools build left, `devvm-tools-build` to `devvm-tools-build-4`. To delete any other yourself:
 
 ```sh
 devvm limactl delete NAME   # delete the VM named NAME from devvm's Lima home

@@ -38,4 +38,4 @@ The `--json` output of `devvm ls`, `devvm images` and `devvm space` names each V
 
 When a VM needs something its backend can't do, devvm stops and says so in one line, naming the VM and what to do. It never falls back to something weaker, so a VM on a confined tier never starts with an open network.
 
-That holds for a new VM's tier too, though allowlist is the default. When a backend can't confine a new VM to its proxy, the VM can only be open, so devvm refuses to make it unless you give `--network open`, and it says so in one line ([network tiers](../safety/network.md#network-tiers)).
+That also holds for a new VM's tier, though allowlist is the default. When a backend can't confine a new VM to its proxy, the VM can only be open, so devvm refuses to make it unless you give `--network open`, and it says so in one line ([network tiers](../safety/network.md#network-tiers)).

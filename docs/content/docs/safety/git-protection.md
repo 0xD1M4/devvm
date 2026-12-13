@@ -115,7 +115,7 @@ The VM gets a clone of each repo you choose, at the same path, and mounts nothin
 
 devvm can't protect a repo before it has found it, so when you run git in a folder of a VM's project while the VM runs, the protection holds only for the repos devvm has already found:
 
-- A repo the VM makes in the folder while it runs, by cloning one or by making a `.git` in a folder of yours, is git's repo for that folder from the moment it's there: your `git status` in the folder, and the shell prompts and editors that run git as you open it, run what its config says.
+- A repo the VM makes in the folder while it runs, by cloning one or by making a `.git` in a folder of yours, is git's repo for that folder from the moment it's there. Your `git status` in the folder, and the shell prompts and editors that run git as you open it, run what its config says.
 - devvm names such a repo only at the next launch that finds the VM stopped, or at `devvm stop`, with the settings in its config and the hooks that run programs, and then locks it as it is, so check what it names before you run git there.
 - A repo the VM makes more than four folders down, or in a folder devvm doesn't look in, is never named, only counted where devvm walks the folder for set-id files on Linux.
 - On Linux the VM can also move a nested repo's folder aside and put another repo in its place while it runs, which devvm names only if it's still in place when the VM stops ([Linux hosts](#linux-hosts)).
@@ -178,7 +178,7 @@ A lock in the VM's view covers one name of a file, and macOS's flag covers the f
 
 Two more things work differently in the VM. The VM sees `.git` as a file system of its own, so renaming a file between the working tree and `.git` fails with `Invalid cross-device link`, which `mv` handles by copying the file, and git never does. And the VM can't remove or rename a submodule's git folder, so `git submodule absorbgitdirs`, or `rm -rf` on a submodule, fails while the VM runs.
 
-A VM that a devvm without these locks made on this machine stays off, and each launch says that devvm can lock it now: run `devvm git-protect on` to lock it, or `devvm git-protect off` to keep it off and stop the warning.
+A VM that a devvm without these locks made on this machine stays off, and each launch says that devvm can lock it now. Run `devvm git-protect on` to lock it, or `devvm git-protect off` to keep it off and stop the warning.
 
 ### When Linux can't lock
 
