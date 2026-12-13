@@ -7,8 +7,9 @@
 # secrets, links, .git protection and, on Linux, the cache mode
 # 0.2.0-rc.1 chose. Its shared tools' lock, which 0.2.0-rc.1 resolved with
 # its own mise, is resolved again with today's at app's first launch,
-# before any update and with no daily check. app stays legacy under the sandbox's DEVVM_LAYOUT=legacy, and
-# then devvm's own layout builds a slim base and moves app to it. web, a
+# before any update and with no daily check. app stays legacy under the
+# sandbox's DEVVM_LAYOUT=legacy, and then devvm's own layout builds a slim
+# base and moves app to it. web, a
 # --clone VM, is refused before anything changes, so its clone's work
 # stays, and devvm layer add moves scratch to a slim layer of its own.
 [!darwin] [!linux] skip 'a fixture for macOS and Linux only'

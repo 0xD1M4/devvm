@@ -286,6 +286,17 @@ func TestTakeOutRefusedWhileWriting(t *testing.T) {
 	}
 }
 
+// A command that fails on its own, its tar cut short, is the step's
+// failure, though the take then refuses the short tar: the command's
+// failure explains it, and only a refusal while the command still ran
+// wins.
+func TestTakeOutCommandFailsFirst(t *testing.T) {
+	p := &procSteps{ran: make(chan struct{}), script: "printf fil; exit 1"}
+	if err := takeWithin(t.Context(), t, p, 300*time.Millisecond, 3*time.Second, takeFiles); msg.IDOf(err) != "slim_take_failed" {
+		t.Errorf("a short tar: %v; logged %q", err, p.log.String())
+	}
+}
+
 // A VM that gives back its tar and then never stops writing holds the
 // take only for the drain's bound: then the read end closes, and its
 // command gets a broken pipe and fails.

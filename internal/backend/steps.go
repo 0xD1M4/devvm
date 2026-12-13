@@ -187,18 +187,17 @@ func TakeSlim(ctx context.Context, r Steps, s *Slim) (SlimFiles, error) {
 
 // takeDrain is how long take may still read the command's output once
 // the command has ended, and how long what take leaves unread is drained
-// once it returns without refusing: what's left then is what the pipe holds, but a child
-// the command left behind, such as limactl shell's ssh, can hold the pipe
-// open, or the VM can go on writing past its tar's end, and the take ends
-// at most this long after.
+// once it returns without refusing: what's left then is what the pipe
+// holds, but a child the command left behind, such as limactl shell's
+// ssh, can hold the pipe open, or the VM can go on writing past its tar's
+// end, and the take ends at most this long after.
 const takeDrain = time.Minute
 
 // TakeOut hands take the standard output of argv, a command of the
 // build's that writes a tar stream of what it gives back: failed when the
 // command fails, and take's own error when it refuses what came back,
 // which wins when take refused while the command still ran, because
-// closing the pipe on a refusal fails the command.
-// The output goes through an OS pipe, which the command writes itself, so
+// closing the pipe on a refusal fails the command. The output goes through an OS pipe, which the command writes itself, so
 // it waits for take however slowly take writes and checks the files. An
 // io.Pipe would leave exec copying into it, and the backend's grace for a
 // command's output after it ends (Lima's Exec gives a second) would cut a
@@ -209,8 +208,9 @@ func TakeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) e
 
 // takeOut is TakeOut, with drain for takeDrain. The read end's deadline
 // only ever moves closer: drain after the command ends, drain after take
-// returns, and now once ctx ends; a refusal closes it at once, so an interrupted build stops reading
-// at once though a child of the command still writes.
+// returns, and now once ctx ends, so an interrupted build stops reading
+// at once though a child of the command still writes. A refusal closes
+// the read end at once.
 func takeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) error, failed msg.M, drain time.Duration) error {
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -253,8 +253,11 @@ func takeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) e
 	// The tar's own error output goes to the run log, and so does either
 	// side's failure.
 	err = r.Exec(ctx, argv, ExecOpts{Stdout: pw, Stderr: r.Log()})
-	_ = pw.Close()
+	// Read before pw closes: a take still reading gets its end only then,
+	// so a refusal of a tar cut short, which the command's own failure
+	// explains, is never early.
 	early := refused.Load()
+	_ = pw.Close()
 	until(time.Now().Add(drain))
 	terr := <-taken
 	if err != nil || terr != nil {
