@@ -304,8 +304,9 @@ func plantSchemaRows(t *testing.T, db string, emptied, kept []string) []string {
 				continue
 			}
 			v := "devvm-planted-" + table + "-" + c[0]
-			if c[0] == "commands" {
-				// A project's commands, its start command among them, which the copy
+			if c[0] == "commands" || c[0] == "receipt" {
+				// A project's commands, its start command among them, and an artifact's
+				// receipt, which a provider's plugin can keep a credential in, which the copy
 				// sets to NULL.
 				values = append(values, "'"+v+"'")
 				continue
@@ -352,7 +353,8 @@ func plantSchemaRows(t *testing.T, db string, emptied, kept []string) []string {
 // values you typed for its request_secret tool, and space, the store its
 // server's clients write what they like into, are emptied; its
 // artifacts, its media's catalog (blob_v2) and each session's Code Mode
-// state are a session's, kept.
+// state are a session's, kept, but an artifact loses its receipt
+// (opencodeNulled).
 func TestOpencodeCleanSchema(t *testing.T) {
 	needSqlite(t)
 	schema, err := os.ReadFile(opencodeFixture)
@@ -395,9 +397,11 @@ func TestOpencodeCleanSchema(t *testing.T) {
 		t.Errorf("migrations and kv keys: %q", got)
 	}
 	// The session, which plantSchemaRows suspended (time_suspended 1), stays, but no longer
-	// resumes on its own, and the project stays without its commands.
-	if got := sqlite(t, copied, "SELECT count(*), count(time_suspended) FROM session_v2;\nSELECT count(*), count(commands) FROM project;\n"); got != "1|0\n1|0\n" {
-		t.Errorf("sessions suspended and projects with commands: %q", got)
+	// resumes on its own, the project stays without its commands, and the artifact without
+	// its receipt.
+	if got := sqlite(t, copied, "SELECT count(*), count(time_suspended) FROM session_v2;\nSELECT count(*), count(commands) FROM project;\n"+
+		"SELECT count(*), count(receipt) FROM artifact;\n"); got != "1|0\n1|0\n1|0\n" {
+		t.Errorf("sessions suspended, projects with commands and artifacts with receipts: %q", got)
 	}
 }
 

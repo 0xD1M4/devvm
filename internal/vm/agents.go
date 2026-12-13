@@ -92,10 +92,14 @@ const opencodeUnattended = `type = 'table' AND (name LIKE 'automation%' OR name 
 // marks a session whose turn opencode's service resumes on its own when it
 // starts (session_v2), and commands, a project's commands, whose start
 // command opencode runs with bash -lc for each worktree it makes
-// (core/src/worktree.ts). Names are compared in lower case, as SQLite
-// reads them.
+// (core/src/worktree.ts), and receipt, what an artifact's provider gave
+// back when it published it (opencode 2.5's artifact). opencode's own
+// providers keep only the names and IDs of what they made there, but a
+// provider is a plugin's, and its receipt is any JSON it likes, which
+// opencode passes back to it to update or delete the artifact, so it can
+// hold a credential. Names are compared in lower case, as SQLite reads them.
 const opencodeNulled = `FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' ` +
-	`AND lower(c.name) IN ('time_suspended', 'commands')`
+	`AND lower(c.name) IN ('time_suspended', 'commands', 'receipt')`
 
 // opencodeAllowRules is the SQL that keeps only the deny and ask rules of
 // the permission column of a table, a printf format that names the table
