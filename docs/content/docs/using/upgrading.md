@@ -15,7 +15,7 @@ devvm upgrade                 # install the newest release, asking first
 devvm upgrade --check         # say whether a newer release is out, and install nothing
 devvm upgrade --force         # install it without asking, as a script must
 devvm upgrade --to 0.1.0      # install that release, even one older than the devvm you have
-devvm upgrade --to 0.2.0-rc.1 # install a prerelease, which only --to installs
+devvm upgrade --to VERSION    # install a prerelease by its version, which only --to installs
 ```
 
 It says which release it will install in place of the devvm you have, and asks first, so without a terminal or with `--no-input` it needs `--force`.
@@ -111,17 +111,17 @@ brew install devvmhq/tap/devvm
 
 #### With the install script
 
-To install a prerelease with the install script, run the copy of the script that comes with the prerelease, which installs that prerelease, or give its version to the newest release's script with `--version`:
+To install a prerelease with the install script, run the copy of the script that comes with the prerelease, which installs that prerelease, or give its version to the newest release's script with `--version`, where VERSION is the prerelease's version, such as `x.y.z-rc.1`:
 
 ```sh
-curl -fsSL https://github.com/devvmhq/devvm/releases/download/v0.2.0-rc.1/install.sh | bash
-curl -fsSL https://github.com/devvmhq/devvm/releases/latest/download/install.sh | bash -s -- --version 0.2.0-rc.1
+curl -fsSL https://github.com/devvmhq/devvm/releases/download/vVERSION/install.sh | bash
+curl -fsSL https://github.com/devvmhq/devvm/releases/latest/download/install.sh | bash -s -- --version VERSION
 ```
 
-When the install script installed the devvm you have, `devvm upgrade --to 0.2.0-rc.1` installs the prerelease too. Both check a prerelease's signature and checksum as they check a release's.
+When the install script installed the devvm you have, `devvm upgrade --to VERSION` also installs the prerelease. Both check a prerelease's signature and checksum as they check a release's.
 
-- While you run a prerelease that the install script installed, devvm upgrade offers the release it comes before once that release is out, and the daily check says so. It never offers a newer prerelease, such as `0.2.0-rc.2`, so install one with `devvm upgrade --to 0.2.0-rc.2`.
-- To go back to the newest release before the prerelease's own release is out, name the newest release's version, such as `devvm upgrade --to 0.1.0`. devvm upgrade asks first, because that release is older than the prerelease you have.
+- While you run a prerelease that the install script installed, devvm upgrade offers the release it comes before once that release is out, and the daily check says so. It never offers a newer prerelease, such as an `rc.2` after an `rc.1`, so install one with `devvm upgrade --to VERSION`.
+- To go back to the newest release before the prerelease's own release is out, name the newest release's version, such as `devvm upgrade --to 0.2.1`. devvm upgrade asks first, because that release is older than the prerelease you have.
 
 ### devvm upgrade --json
 
