@@ -9,9 +9,9 @@
 # its own mise, is resolved again with today's at app's first launch,
 # before any update and with no daily check. app stays legacy under the
 # sandbox's DEVVM_LAYOUT=legacy, and then devvm's own layout builds a slim
-# base and moves app to it. web, a
-# --clone VM, is refused before anything changes, so its clone's work
-# stays, and devvm layer add moves scratch to a slim layer of its own.
+# base and moves app to it. web, a --clone VM, is refused before anything
+# changes, so its clone's work stays, and devvm layer add moves scratch to
+# a slim layer of its own.
 [!darwin] [!linux] skip 'a fixture for macOS and Linux only'
 env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 mkdir $HOME/src/db $HOME/src/app $HOME/src/web $HOME/src/scratch

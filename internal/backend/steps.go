@@ -197,8 +197,9 @@ const takeDrain = time.Minute
 // build's that writes a tar stream of what it gives back: failed when the
 // command fails, and take's own error when it refuses what came back,
 // which wins when take refused while the command still ran, because
-// closing the pipe on a refusal fails the command. The output goes through an OS pipe, which the command writes itself, so
-// it waits for take however slowly take writes and checks the files. An
+// closing the pipe on a refusal fails the command. The output goes
+// through an OS pipe, which the command writes itself, so it waits for
+// take however slowly take writes and checks the files. An
 // io.Pipe would leave exec copying into it, and the backend's grace for a
 // command's output after it ends (Lima's Exec gives a second) would cut a
 // slow take's last bytes off.
@@ -255,7 +256,9 @@ func takeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) e
 	err = r.Exec(ctx, argv, ExecOpts{Stdout: pw, Stderr: r.Log()})
 	// Read before pw closes: a take still reading gets its end only then,
 	// so a refusal of a tar cut short, which the command's own failure
-	// explains, is never early.
+	// explains, is never early. That holds because Exec never closes the
+	// Stdout it's given or hands it to a copier that does, so pw stays
+	// open until here.
 	early := refused.Load()
 	_ = pw.Close()
 	until(time.Now().Add(drain))
