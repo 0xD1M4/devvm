@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -253,6 +254,35 @@ func TestTakeOutDrainBound(t *testing.T) {
 	p := &procSteps{ran: make(chan struct{}), script: "(sleep 5 2>/dev/null &); printf files"}
 	if err := takeWithin(t.Context(), t, p, 300*time.Millisecond, 3*time.Second, takeFiles); err != nil {
 		t.Errorf("%v; logged %q", err, p.log.String())
+	}
+}
+
+// A take that reads to the end, while a child the build's command left
+// behind holds its output, is still reading when the command ends: the
+// drain's bound from then ends the read, with the read's error, though
+// the child holds the pipe for longer.
+func TestTakeOutDrainAfterCommand(t *testing.T) {
+	p := &procSteps{ran: make(chan struct{}), script: "(sleep 5 2>/dev/null &); printf files"}
+	err := takeWithin(t.Context(), t, p, 300*time.Millisecond, 3*time.Second, func(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("a take still reading when the command ended: %v; logged %q", err, p.log.String())
+	}
+}
+
+// A take that refuses what came back while the VM goes on writing ends
+// at once, with no drain, and its refusal is the error, not the broken
+// pipe that it gave the VM's command.
+func TestTakeOutRefusedWhileWriting(t *testing.T) {
+	p := &procSteps{ran: make(chan struct{}), script: "printf files; while printf x; do :; done"}
+	refused := errors.New("refused")
+	err := takeWithin(t.Context(), t, p, time.Minute, 3*time.Second, func(r io.Reader) error {
+		if err := takeFiles(r); err != nil {
+			return err
+		}
+		return refused
+	})
+	if !errors.Is(err, refused) {
+		t.Errorf("a refused take: %v; logged %q", err, p.log.String())
 	}
 }
 

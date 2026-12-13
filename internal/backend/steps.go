@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/devvmhq/devvm/internal/image"
@@ -186,7 +187,7 @@ func TakeSlim(ctx context.Context, r Steps, s *Slim) (SlimFiles, error) {
 
 // takeDrain is how long take may still read the command's output once
 // the command has ended, and how long what take leaves unread is drained
-// once it returns: what's left then is what the pipe holds, but a child
+// once it returns without refusing: what's left then is what the pipe holds, but a child
 // the command left behind, such as limactl shell's ssh, can hold the pipe
 // open, or the VM can go on writing past its tar's end, and the take ends
 // at most this long after.
@@ -194,7 +195,9 @@ const takeDrain = time.Minute
 
 // TakeOut hands take the standard output of argv, a command of the
 // build's that writes a tar stream of what it gives back: failed when the
-// command fails, and take's own error when it refuses what came back.
+// command fails, and take's own error when it refuses what came back,
+// which wins when take refused while the command still ran, because
+// closing the pipe on a refusal fails the command.
 // The output goes through an OS pipe, which the command writes itself, so
 // it waits for take however slowly take writes and checks the files. An
 // io.Pipe would leave exec copying into it, and the backend's grace for a
@@ -206,7 +209,7 @@ func TakeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) e
 
 // takeOut is TakeOut, with drain for takeDrain. The read end's deadline
 // only ever moves closer: drain after the command ends, drain after take
-// returns, and now once ctx ends, so an interrupted build stops reading
+// returns, and now once ctx ends; a refusal closes it at once, so an interrupted build stops reading
 // at once though a child of the command still writes.
 func takeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) error, failed msg.M, drain time.Duration) error {
 	pr, pw, err := os.Pipe()
@@ -227,26 +230,37 @@ func takeOut(ctx context.Context, r Steps, argv []string, take func(io.Reader) e
 	stop := context.AfterFunc(ctx, func() { until(time.Now()) })
 	defer stop()
 	taken := make(chan error, 1)
+	var refused atomic.Bool
 	go func() {
 		err := take(pr)
+		if err != nil {
+			// Nothing of a refused stream is used, so the read end closes
+			// at once, and a VM still writing gets a broken pipe, which
+			// ends its command. A refusal before the command ended is
+			// what failed it, unless ctx ended first.
+			refused.Store(ctx.Err() == nil)
+			_ = pr.Close()
+			taken <- err
+			return
+		}
 		// What's left unread is drained, so the build's tar ends, for at
-		// most drain: then the read end closes, and a VM still writing
-		// gets a broken pipe, which ends its command.
+		// most drain: then the read end closes, as above.
 		until(time.Now().Add(drain))
 		_, _ = io.Copy(io.Discard, pr)
 		_ = pr.Close()
-		taken <- err
+		taken <- nil
 	}()
 	// The tar's own error output goes to the run log, and so does either
 	// side's failure.
 	err = r.Exec(ctx, argv, ExecOpts{Stdout: pw, Stderr: r.Log()})
 	_ = pw.Close()
+	early := refused.Load()
 	until(time.Now().Add(drain))
 	terr := <-taken
 	if err != nil || terr != nil {
 		_, _ = fmt.Fprintf(r.Log(), "taking what the build gave back out of %s: the VM's tar: %v; reading it: %v\n", r.VM(), err, terr)
 	}
-	if err != nil {
+	if err != nil && !early {
 		return failed.Because(err)
 	}
 	return terr
