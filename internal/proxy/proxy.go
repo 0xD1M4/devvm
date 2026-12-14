@@ -554,14 +554,88 @@ func (e *egress) dial(ctx context.Context, host string, port int) (net.Conn, err
 	if port < 1 || port > 65535 { // the policy allows none of these; never dial one wrapped around
 		return nil, fmt.Errorf("port %d", port)
 	}
-	for _, a := range addrs {
-		c, err2 := e.connect(ctx, "tcp", netip.AddrPortFrom(a, uint16(port)).String())
-		if err2 == nil {
-			return c, nil
-		}
-		err = err2
+	return e.race(ctx, interleave(addrs), uint16(port))
+}
+
+// dialStagger is how long a connection attempt has before the next address's starts alongside it
+// (RFC 8305's Happy Eyeballs), so an address that never answers costs this, not dialWait.
+const dialStagger = 250 * time.Millisecond
+
+// race connects to the first of addrs that answers: each attempt starts dialStagger after the last,
+// or at once when the last failed, and none starts once ctx has ended. The rest are cancelled, and
+// race waits for each, closing any that connected meanwhile, so none outlives it. When none
+// connects, the error is the first address's, as Go's dialer reports.
+func (e *egress) race(ctx context.Context, addrs []netip.Addr, port uint16) (net.Conn, error) {
+	if len(addrs) == 0 {
+		return nil, errors.New("no address to connect to")
 	}
-	return nil, err
+	ctx, cancel := context.WithCancel(ctx)
+	results := make(chan net.Conn, len(addrs))
+	errs := make([]error, len(addrs))
+	stagger := time.NewTimer(dialStagger)
+	defer stagger.Stop()
+	next, pending := 0, 0
+	more := func() bool { return next < len(addrs) && ctx.Err() == nil }
+	start := func() {
+		i := next
+		next, pending = next+1, pending+1
+		stagger.Reset(dialStagger)
+		go func() {
+			c, err := e.connect(ctx, "tcp", netip.AddrPortFrom(addrs[i], port).String())
+			errs[i] = err
+			results <- c
+		}()
+	}
+	start()
+	var won net.Conn
+	for won == nil && pending > 0 {
+		var tick <-chan time.Time
+		if more() {
+			tick = stagger.C
+		}
+		select {
+		case won = <-results:
+			pending--
+			if won == nil && more() {
+				start()
+			}
+		case <-tick:
+			start()
+		}
+	}
+	cancel()
+	for ; pending > 0; pending-- {
+		if c := <-results; c != nil {
+			_ = c.Close()
+		}
+	}
+	if won != nil {
+		return won, nil
+	}
+	return nil, errs[0]
+}
+
+// interleave is addrs, in the resolver's order, alternating between the first address's family and
+// the other, so a family whose addresses never answer delays the other by one dialStagger at most.
+func interleave(addrs []netip.Addr) []netip.Addr {
+	var first, other []netip.Addr
+	for _, a := range addrs {
+		if a.Is4() == addrs[0].Is4() {
+			first = append(first, a)
+		} else {
+			other = append(other, a)
+		}
+	}
+	out := make([]netip.Addr, 0, len(addrs))
+	for i := range max(len(first), len(other)) {
+		if i < len(first) {
+			out = append(out, first[i])
+		}
+		if i < len(other) {
+			out = append(out, other[i])
+		}
+	}
+	return out
 }
 
 // --- the proxy ---
